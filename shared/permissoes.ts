@@ -3,7 +3,6 @@ export const GRUPOS_PERMISSAO = [
     ['vendas.criar', 'Vender e fazer orçamentos'],
     ['vendas.prazo', 'Vender fiado (a prazo)'],
     ['vendas.acima_limite', 'Liberar fiado acima do limite ou para cliente em atraso'],
-    ['vendas.desconto_livre', 'Dar desconto acima do limite do usuário'],
     ['vendas.alterar_preco', 'Alterar o preço do item na venda'],
     ['vendas.estoque_negativo', 'Vender sem saldo em estoque'],
     ['vendas.cancelar', 'Cancelar venda'],

@@ -126,4 +126,4 @@ export function usuarioDoPasse(bd: Banco, sessao: string, passe: string): Usuari
 }
 /** Só os nomes, para a pessoa saber a quem pedir. */
 export const quemPodeAutorizar = (bd: Banco, permissao: string) =>
-  bd.todos(`${SQL_USUARIO} WHERE u.ativo = 1 ORDER BY u.nome`).map(montarUsuario).filter((u) => u.permissoes.has(permissao)).map((u) => u.nome);
+  bd.todos(`${SQL_USUARIO} WHERE u.ativo = 1 ORDER BY u.nome`).map(montarUsuario).filter((u) => (permissao === 'master' ? u.admin : u.permissoes.has(permissao))).map((u) => u.nome);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { somaMeses } from '../../shared/numeros.ts';
+import { pct, somaMeses } from '../../shared/numeros.ts';
 import { FORMAS } from '../../shared/regras.ts';
 import type { Rotas } from '../app.ts';
 import { filtroBusca } from '../banco.ts';
@@ -7,6 +7,7 @@ import { agora, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { caixaAberto, exigirDinheiro, lancar } from '../servicos/caixa.ts';
 import { baixar } from '../servicos/fiado.ts';
 import { conferirCodigo } from '../servicos/compras.ts';
+import { definirMeta, metas } from '../servicos/metas.ts';
 import { comissoes, comissoesDe, compararVendas, fluxo, gerar, livroCaixa, painel, RELATORIOS, resultado } from '../servicos/relatorios.ts';
 import { curto, data, int, periodo, pos, texto } from './comum.ts';
 
@@ -59,6 +60,7 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
     if (!t) throw naoAchou('Conta');
     if (t.tipo === 'receber' && t.cliente_id) throw new Erro('Receba o fiado pela ficha do cliente, para sair o recibo.');
     if (corpo.data > hoje()) throw new Erro('A data do pagamento está no futuro.');
+    if (t.tipo === 'receber' && corpo.desconto * 10_000 > (t.valor - t.pago) * c.usuario.desconto_max) c.exigirMaster(`O desconto passa do limite de ${pct(c.usuario.desconto_max)}. Só o acesso master pode liberar.`);
     let caixa_id: number | null = null;
     const valor = corpo.principal + corpo.juros;
     if (corpo.do_caixa) {
@@ -104,5 +106,8 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
   /** Quem não vê relatórios da loja enxerga só a própria comissão. */
   rota('GET', '/comissoes', 'vendas.criar', ({ c, q }) => { const p = periodo(q); return comissoes(c, p.de, p.ate); });
   rota('GET', '/comissoes/:id', 'vendas.criar', ({ c, id, q }) => { const p = periodo(q); return comissoesDe(c, id, p.de, p.ate); });
+  /** Cada pessoa vê só a própria meta; quem vê relatórios acompanha a de todos. */
+  rota('GET', '/metas', 'vendas.criar', ({ c, q }) => metas(c, /^\d{4}-(0[1-9]|1[0-2])$/.test(q.mes ?? '') ? q.mes! : hoje().slice(0, 7)));
+  rota('PUT', '/metas/:id', 'usuarios.gerir', ({ c, id, corpo }) => definirMeta(c, id, corpo.valor, corpo.mes), z.object({ valor: pos, mes: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'mês inválido') }));
   rota('GET', '/relatorios/:nome', null, ({ c, q, p }) => { const d = periodo(q); return gerar(c, p.nome!, d.de, d.ate); });
 }

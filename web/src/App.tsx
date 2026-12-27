@@ -30,7 +30,7 @@ const MENU: { grupo?: string; itens: Item[] }[] = [
   { grupo: 'Vendas', itens: [
     { para: '/vendas', nome: 'Vendas', icone: ShoppingBasket, perm: 'vendas.criar' }, { para: '/orcamentos', nome: 'Orçamentos', icone: ClipboardList, perm: 'vendas.criar' },
     { para: '/entregas', nome: 'Entregas', icone: Truck, perm: 'entregas.gerir', selo: 'entregas' }, { para: '/caixas', nome: 'Caixa', icone: Wallet, perm: ['caixa.operar', 'caixa.ver_todos'] },
-    { para: '/comissoes', nome: 'Comissões', icone: HandCoins, perm: 'vendas.criar' },
+    { para: '/comissoes', nome: 'Comissões e metas', icone: HandCoins, perm: 'vendas.criar' },
   ] },
   { grupo: 'Clientes', itens: [{ para: '/clientes', nome: 'Clientes', icone: Users, perm: 'clientes.ver' }, { para: '/boletos', nome: 'Boletos', icone: ScanBarcode, perm: 'clientes.receber', selo: 'boletos_problema' }, { para: '/lembretes', nome: 'Pós-venda', icone: Bell, perm: 'clientes.ver', selo: 'lembretes' }] },
   { grupo: 'Mercadoria', itens: [
@@ -174,7 +174,7 @@ function Autorizacao() {
   if (!p) return null;
   const fim = (c: string | null) => { p.responder(c); setP(null); if (!c) setCodigo(''); };
   return (
-    <JanelaForm titulo="Precisa de liberação" botao="Liberar" aoFechar={() => fim(null)} aoGravar={() => fim(credencial(codigo, senha))}>
+    <JanelaForm titulo={p.permissao === 'master' ? 'Precisa do acesso master' : 'Precisa de liberação'} botao="Liberar" aoFechar={() => fim(null)} aoGravar={() => fim(credencial(codigo, senha))}>
       <div className="pilha">
         <p>{p.motivo}</p>
         {!!q.data?.usuarios.length && <p className="fraco">Quem pode liberar: {q.data.usuarios.join(', ')}.</p>}

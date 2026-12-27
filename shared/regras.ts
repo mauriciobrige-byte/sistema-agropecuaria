@@ -14,6 +14,27 @@ export function precoAutomatico(p: BasePreco, qtdMil: number): { preco: number; 
   return r;
 }
 
+/** Jeito de vender um produto: saco de 25 KG, fardo com 10, caixa com 12. `fator` é quanto sai do estoque, em milésimos da unidade do produto. */
+export type Embalagem = { id: number; nome: string; unidade: string; fator: number; preco: number | null; ean: string | null };
+/** Preço do que está sendo vendido. Sem preço próprio, a embalagem custa o proporcional, com atacado e promoção do produto. */
+export function precoVenda(p: BasePreco, e: Pick<Embalagem, 'fator' | 'preco'> | null | undefined, qtdMil: number): ReturnType<typeof precoAutomatico> {
+  if (!e) return precoAutomatico(p, qtdMil);
+  if (e.preco === null) {
+    const r = precoAutomatico(p, paraEstoque(e, qtdMil));
+    return { ...r, preco: Math.round((r.preco * e.fator) / 1000) };
+  }
+  // Promoção em % vale para todos os tamanhos; a de preço fixo é só da unidade do produto.
+  return precoAutomatico({ preco: e.preco, promocao: p.promocao?.tipo === 'percentual' ? p.promocao : null }, qtdMil);
+}
+/** Embalagens vendidas para a unidade do estoque: 3 sacos de 25 viram 75 KG. */
+export const paraEstoque = (e: Pick<Embalagem, 'fator'> | null | undefined, qtdMil: number) => (e ? Math.round((qtdMil * e.fator) / 1000) : qtdMil);
+/** Como mostrar um item gravado: "3 SC, Ração (Saco 25 kg)". Pedaço de embalagem (devolução parcial) volta para a unidade do produto. */
+export function comoVendido(i: { nome: string; unidade?: string; quantidade: number; emb_nome?: string | null; emb_unidade?: string | null; emb_fator?: number | null }) {
+  const nome = i.emb_nome ? `${i.nome} (${i.emb_nome})` : i.nome;
+  const inteira = !!i.emb_fator && i.quantidade % i.emb_fator === 0;
+  return { nome, inteira, quantidade: inteira ? (i.quantidade / i.emb_fator!) * 1000 : i.quantidade, unidade: (inteira ? i.emb_unidade : i.unidade) ?? '' };
+}
+
 /** Etiqueta de balança: 2 + código (n dígitos) + valor ou peso + dígito verificador. */
 export function lerEtiquetaBalanca(ean: string, cfg: { digitos_codigo: number; conteudo: 'preco' | 'peso' }) {
   if (!/^2\d{12}$/.test(ean)) return null;

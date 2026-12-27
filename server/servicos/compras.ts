@@ -2,7 +2,8 @@ import { XMLParser } from 'fast-xml-parser';
 import { lerBoleto } from '../../shared/boleto.ts';
 import { chaveValida, eanValido, limpaDoc } from '../../shared/documentos.ts';
 import { precoPorMargem, ratear } from '../../shared/numeros.ts';
-import { type Linha, normaliza } from '../banco.ts';
+import type { Embalagem } from '../../shared/regras.ts';
+import { type Banco, type Linha, normaliza } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import * as estoque from './estoque.ts';
@@ -39,7 +40,8 @@ export function lerXml(c: Contexto, xml: string) {
     const p = d.prod;
     const ean = [p.cEAN, p.cEANTrib].find((x: string) => x && eanValido(String(x))) ?? null;
     const vinculo = forn && c.bd.um('SELECT produto_id, fator FROM fornecedor_produtos WHERE fornecedor_id = ? AND codigo = ?', forn.id, String(p.cProd));
-    const porEan = !vinculo && ean ? c.bd.um('SELECT id FROM produtos WHERE ean = ?', ean) : null;
+    // O código da nota pode ser o do saco ou o do fardo: já entra convertido para a unidade do estoque.
+    const porEan = !vinculo && ean ? c.bd.um('SELECT id, 1000 AS fator FROM produtos WHERE ean = ?', ean) ?? c.bd.um('SELECT produto_id AS id, fator FROM produto_embalagens WHERE ean = ? AND ativo = 1', ean) : null;
     const imposto = JSON.stringify(d.imposto ?? {});
     const soma = (tag: string) => cent(new RegExp(`"${tag}":"([\\d.]+)"`).exec(imposto)?.[1]);
     const r = lista<any>(p.rastro)[0];
@@ -47,7 +49,7 @@ export function lerXml(c: Contexto, xml: string) {
       n: n + 1, codigo: String(p.cProd), nome: String(p.xProd), ean, ncm: String(p.NCM ?? ''), cest: p.CEST ? String(p.CEST) : null, unidade: String(p.uCom ?? 'UN').toUpperCase().slice(0, 6),
       quantidade: Math.round(Number(p.qCom) * 1000), valor: cent(p.vProd), acrescimo: cent(p.vFrete) + cent(p.vSeg) + cent(p.vOutro) + soma('vIPI') + soma('vICMSST') + soma('vFCPST'), desconto: cent(p.vDesc),
       lote: r?.nLote ? String(r.nLote) : null, validade: r?.dVal ? String(r.dVal).slice(0, 10) : null, varios_lotes: lista(p.rastro).length > 1,
-      origem: /"orig":"(\d)"/.exec(imposto)?.[1] ?? '0', produto_id: (vinculo?.produto_id ?? porEan?.id ?? null) as number | null, fator: (vinculo?.fator ?? 1000) as number,
+      origem: /"orig":"(\d)"/.exec(imposto)?.[1] ?? '0', produto_id: (vinculo?.produto_id ?? porEan?.id ?? null) as number | null, fator: (vinculo?.fator ?? porEan?.fator ?? 1000) as number,
     };
   });
   const ide = nfe.ide ?? {};
@@ -60,7 +62,7 @@ export function lerXml(c: Contexto, xml: string) {
 }
 
 export type ItemCompra = {
-  produto_id?: number | null; novo?: Linha | null; codigo_fornecedor?: string | null; quantidade: number; fator?: number;
+  precos_embalagens?: { id: number; preco: number }[]; produto_id?: number | null; novo?: Linha | null; codigo_fornecedor?: string | null; quantidade: number; fator?: number;
   valor: number; acrescimo?: number; desconto?: number; lote?: string | null; validade?: string | null; preco_novo?: number | null;
 };
 export type DadosCompra = {
@@ -166,6 +168,12 @@ export function lancar(c: Contexto, d: DadosCompra) {
           ON CONFLICT(fornecedor_id, codigo) DO UPDATE SET produto_id=excluded.produto_id, fator=excluded.fator, ultimo_custo4=excluded.ultimo_custo4, ultima_compra=excluded.ultima_compra`, forn, i.codigo_fornecedor, pid, fator, custo4, hoje());
       }
       estoque.pedidoRecebido(c, pid!);
+      for (const e of i.precos_embalagens ?? []) {
+        const v = c.bd.um('SELECT * FROM produto_embalagens WHERE id = ? AND produto_id = ? AND ativo = 1', e.id, pid);
+        if (!v || v.preco === e.preco || !(e.preco > 0)) continue;
+        c.bd.atualizar('produto_embalagens', e.id, { preco: e.preco });
+        c.auditar('produto.preco', 'produto', pid, { de: v.preco, para: e.preco, origem: `${v.nome}, compra ${d.numero ?? compra}` });
+      }
       if (i.preco_novo && i.preco_novo > 0) mudarPreco(c, pid!, i.preco_novo, `Compra ${d.numero ?? compra}`);
     });
     const cat = c.bd.valor(`SELECT id FROM categorias_fin WHERE nome = 'Compra de mercadorias'`);
@@ -201,6 +209,41 @@ export function mudarPreco(c: Contexto, id: number, preco: number, origem: strin
 
 const CAMPOS_PRODUTO = ['codigo', 'ean', 'nome', 'categoria_id', 'marca', 'unidade', 'preco', 'preco_atacado', 'qtd_atacado', 'margem', 'estoque_min', 'estoque_max', 'local', 'controla_estoque', 'controla_lote', 'fracionado', 'codigo_balanca', 'granel_origem_id', 'granel_fator', 'exige_receita', 'registro_mapa', 'principio_ativo', 'classe', 'carencia', 'indicacao', 'ciclo_dias', 'ciclo_texto', 'ncm', 'cest', 'origem', 'perfil_fiscal_id', 'favorito', 'ativo', 'obs'];
 
+const semEspaco = (s: string) => s.replace(/\s+/g, '');
+export const embalagensDe = (bd: Banco, produto_id: number) => bd.todos('SELECT id, nome, unidade, fator, preco, ean FROM produto_embalagens WHERE produto_id = ? AND ativo = 1 ORDER BY fator, id', produto_id) as Embalagem[];
+/** Junta as embalagens numa lista de produtos sem uma consulta por linha. */
+export function comEmbalagens<T extends Linha>(bd: Banco, l: T[], chave = 'id'): (T & { embalagens: Embalagem[] })[] {
+  const por = new Map<number, Embalagem[]>();
+  for (const { produto_id, ...e } of l.length ? bd.todos('SELECT produto_id, id, nome, unidade, fator, preco, ean FROM produto_embalagens WHERE ativo = 1 ORDER BY fator, id') : []) por.set(produto_id, [...(por.get(produto_id) ?? []), e as Embalagem]);
+  return l.map((x) => ({ ...x, embalagens: por.get(x[chave]) ?? [] }));
+}
+function salvarEmbalagens(c: Contexto, p: Linha, lista: Partial<Embalagem>[]) {
+  const antes = new Map(embalagensDe(c.bd, p.id).map((e) => [e.id, e]));
+  const nomes = new Set<string>();
+  // Primeiro tira as que saíram: o código de barras fica livre para outra.
+  for (const id of antes.keys()) if (!lista.some((e) => e.id === id)) c.bd.atualizar('produto_embalagens', id, { ativo: 0, ean: null });
+  for (const x of lista) {
+    const nome = x.nome?.trim() ?? '';
+    if (!nome) throw new Erro('Dê um nome para cada embalagem, como “Saco 25 kg”.');
+    if (nomes.has(normaliza(nome))) throw new Erro(`A embalagem “${nome}” está repetida.`);
+    nomes.add(normaliza(nome));
+    if (!x.fator || x.fator <= 0) throw new Erro(`Informe quantos ${p.unidade} tem em “${nome}”.`);
+    if (!p.fracionado && x.fator % 1000 !== 0) throw new Erro(`“${nome}” precisa ter uma quantidade inteira de ${p.unidade}.`);
+    if (x.preco === 0) x.preco = null;
+    const ean = x.ean?.trim() || null;
+    const o = ean && (c.bd.um('SELECT nome FROM produtos WHERE ean = ?', ean) ?? c.bd.um('SELECT p.nome FROM produto_embalagens e JOIN produtos p ON p.id = e.produto_id WHERE e.ean = ? AND e.id <> ?', ean, x.id ?? 0));
+    if (o) throw new Erro(`O código de barras de “${nome}” já está em ${o.nome}.`);
+    const v = x.id ? antes.get(x.id) : undefined;
+    if (x.id && !v) throw naoAchou('Embalagem');
+    const d = { nome, unidade: x.unidade ?? 'UN', fator: x.fator, preco: x.preco ?? null, ean };
+    if (v) {
+      c.bd.atualizar('produto_embalagens', v.id, d);
+      const valor = (e: { preco: number | null; fator: number }) => e.preco ?? Math.round((p.preco * e.fator) / 1000);
+      if (v.preco !== d.preco) c.auditar('produto.preco', 'produto', p.id, { de: valor(v), para: valor(d), origem: nome });
+    } else c.bd.inserir('produto_embalagens', { produto_id: p.id, ...d });
+  }
+}
+
 export function salvarProduto(c: Contexto, d: Linha, id?: number): number {
   const atual = id ? c.bd.um('SELECT * FROM produtos WHERE id = ?', id) : undefined;
   if (id && !atual) throw naoAchou('Produto');
@@ -216,15 +259,24 @@ export function salvarProduto(c: Contexto, d: Linha, id?: number): number {
     if (!(m.granel_fator > 0)) throw new Erro('Informe quanto rende cada embalagem fechada.');
     if (c.bd.um('SELECT granel_origem_id FROM produtos WHERE id = ?', m.granel_origem_id)?.granel_origem_id) throw new Erro('A embalagem fechada não pode ser outro produto a granel.');
   }
+  const naEmbalagem = m.ean && c.bd.um('SELECT e.nome, e.produto_id, p.nome AS produto FROM produto_embalagens e JOIN produtos p ON p.id = e.produto_id WHERE e.ean = ?', m.ean);
+  if (naEmbalagem && !(naEmbalagem.produto_id === id && d.embalagens)) throw new Erro(`Este código de barras já é da embalagem “${naEmbalagem.nome}” de ${naEmbalagem.produto}.`);
   for (const [campo, rotulo] of [['codigo', 'código'], ['ean', 'código de barras'], ['codigo_balanca', 'código de balança']] as const) {
     const o = m[campo] && c.bd.um(`SELECT id, nome FROM produtos WHERE ${campo} = ? AND id <> ?`, m[campo], id ?? 0);
     if (o) throw new Erro(`Já existe outro produto com este ${rotulo}: ${o.nome}.`);
   }
   if (atual && Number(m.controla_lote) !== atual.controla_lote && atual.estoque !== 0) throw new Erro('Zere o estoque antes de ligar ou desligar o controle de lote.');
-  p.busca = normaliza(m.nome, m.codigo, m.ean, m.marca, m.principio_ativo, m.registro_mapa);
+  // Achar por “ração 25kg” ou pelo código do saco, mesmo com um cadastro só.
+  const embs: Partial<Embalagem>[] = d.embalagens ?? (id ? embalagensDe(c.bd, id) : []);
+  p.busca = normaliza(m.nome, m.codigo, m.ean, m.marca, m.principio_ativo, m.registro_mapa, ...embs.flatMap((e) => [e.nome, semEspaco(e.nome ?? ''), e.ean]));
   p.atualizado_em = agora();
-  if (!id) return c.bd.inserir('produtos', { ...p, criado_em: agora() });
+  if (!id) {
+    const novo = c.bd.inserir('produtos', { ...p, criado_em: agora() });
+    if (embs.length) salvarEmbalagens(c, { ...m, id: novo }, embs);
+    return novo;
+  }
   c.bd.atualizar('produtos', id, p);
+  if (d.embalagens || !m.fracionado) salvarEmbalagens(c, { ...m, id }, embs);
   if (p.preco !== undefined && p.preco !== atual!.preco) c.auditar('produto.preco', 'produto', id, { de: atual!.preco, para: p.preco, origem: 'Cadastro' });
   return id;
 }

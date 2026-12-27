@@ -5,6 +5,7 @@ import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { type Contexto, Erro, hoje } from '../nucleo.ts';
 import { sugestaoCompra } from './estoque.ts';
+import { metas } from './metas.ts';
 
 const fim = (d: string) => `${d} 23:59:59`;
 const V = `v.status = 'concluida' AND v.concluida_em BETWEEN ? AND ?`;
@@ -16,7 +17,7 @@ const CUS = `ROUND(i.custo4 * (i.quantidade - i.devolvido) / 100000.0)`;
 const BASE = '(v.total - v.frete - v.devolvido)';
 const COM = `ROUND(${BASE} * COALESCE(v.comissao_pct, 0) / 10000.0)`;
 const FIADO = `(SELECT COALESCE(SUM(t.valor - t.pago), 0) FROM titulos t WHERE t.venda_id = v.id AND t.status = 'aberto')`;
-const porVendedor = (bd: Banco, de: string, ate: string, id: number | null = null) =>
+export const porVendedor = (bd: Banco, de: string, ate: string, id: number | null = null) =>
   bd.todos(`SELECT u.id, u.nome, COUNT(*) AS n, SUM(v.desconto) AS desconto, SUM(v.devolvido) AS devolvido, SUM(${BASE}) AS total, SUM(${FIADO}) AS em_aberto, SUM(${COM}) AS comissao FROM vendas v JOIN usuarios u ON u.id=v.vendedor_id WHERE ${V} ${id ? 'AND u.id = ?' : ''} GROUP BY u.id ORDER BY total DESC`, de, fim(ate), ...(id ? [id] : []))
     .map((x): Linha => ({ ...x, pct: x.total ? Math.round((x.comissao / x.total) * 10_000) : 0 }));
 
@@ -78,6 +79,10 @@ export const RELATORIOS: Record<string, Relatorio> = {
       let ac = 0;
       return l.map((x) => { const antes = ac / t; ac += x.total; return { ...x, parte: Math.round((x.total / t) * 10_000), classe: antes < 0.8 ? 'A' : antes < 0.95 ? 'B' : 'C' }; });
     } },
+  vendas_embalagem: { nome: 'Vendas por embalagem', descricao: 'Quanto de cada produto saiu solto, em saco, fardo ou caixa', grupo: 'Vendas', periodo: true,
+    colunas: [col('nome', 'Produto'), col('embalagem', 'Como foi vendido'), col('vendidas', 'Vendidas', 'qtd'), col('quantidade', 'Saiu do estoque', 'qtd'), col('unidade', 'Un.'), col('total', 'Total', 'dinheiro'), ...lucro],
+    dados: (bd, de, ate) => comMargem(bd.todos(`SELECT p.nome, COALESCE(i.emb_nome, 'Solto (' || p.unidade || ')') AS embalagem, SUM((i.quantidade-i.devolvido)*1000.0/COALESCE(i.emb_fator, 1000)) AS vendidas, SUM(i.quantidade-i.devolvido) AS quantidade, p.unidade, SUM(${LIQ}) AS total, SUM(${CUS}) AS custo
+      FROM venda_itens i JOIN vendas v ON v.id=i.venda_id JOIN produtos p ON p.id=i.produto_id WHERE ${V} AND EXISTS (SELECT 1 FROM produto_embalagens e WHERE e.produto_id = p.id) GROUP BY p.id, embalagem HAVING quantidade > 0 ORDER BY p.nome, total DESC`, de, fim(ate))) },
   vendas_categoria: { nome: 'Vendas por categoria', descricao: 'Faturamento e margem por setor da loja', grupo: 'Vendas', periodo: true,
     colunas: [col('nome', 'Categoria'), col('total', 'Total', 'dinheiro'), ...lucro],
     dados: (bd, de, ate) => comMargem(bd.todos(`SELECT COALESCE(c.nome,'Sem categoria') AS nome, SUM(${LIQ}) AS total, SUM(${CUS}) AS custo FROM venda_itens i JOIN vendas v ON v.id=i.venda_id JOIN produtos p ON p.id=i.produto_id LEFT JOIN categorias c ON c.id=p.categoria_id WHERE ${V} GROUP BY c.id ORDER BY total DESC`, de, fim(ate))) },
@@ -180,6 +185,7 @@ export function painel(c: Contexto) {
     mes_anterior: vendas(antes, fim(somaMeses(h, -1))),
     dias: bd.todos(`SELECT substr(v.concluida_em,1,10) AS dia, SUM(v.total-v.devolvido) AS total, COUNT(*) AS n FROM vendas v WHERE ${V} ${meu} GROUP BY dia`, somaDias(h, -29), fim(h)),
   });
+  if (geral || c.pode('vendas.criar')) r.metas = metas(c).linhas.filter((x) => x.meta > 0);
   if (c.pode('entregas.gerir')) r.entregas = bd.valor(`SELECT COUNT(*) FROM vendas WHERE entrega_status IN ('pendente','em_rota') AND status='concluida'`);
   if (c.pode('clientes.ver')) r.lembretes = bd.valor(`SELECT COUNT(*) FROM lembretes WHERE status='pendente' AND data <= ?`, h);
   if (geral) {

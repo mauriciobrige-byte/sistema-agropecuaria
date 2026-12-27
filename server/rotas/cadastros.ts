@@ -5,7 +5,7 @@ import type { Rotas } from '../app.ts';
 import { filtroBusca, type Linha, normaliza } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
-import { importarProdutos, proximoCodigo, salvarProduto } from '../servicos/compras.ts';
+import { comEmbalagens, embalagensDe, importarProdutos, proximoCodigo, salvarProduto } from '../servicos/compras.ts';
 import { entrar } from '../servicos/estoque.ts';
 import { situacao, veFiado } from '../servicos/fiado.ts';
 import { promocaoVigente } from '../servicos/vendas.ts';
@@ -24,7 +24,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
   const paraVenda = (c: Contexto, p: Linha) => {
     const s = p.granel_origem_id ? bd.um('SELECT nome, unidade, estoque FROM produtos WHERE id = ?', p.granel_origem_id) : null;
     return {
-      ...semCusto(c, p), promocao: promocaoVigente(bd, p), fechado: s,
+      ...semCusto(c, p), promocao: promocaoVigente(bd, p), fechado: s, embalagens: embalagensDe(bd, p.id),
       disponivel: p.estoque + (s && p.granel_fator ? Math.floor(Math.max(0, s.estoque) / 1000) * p.granel_fator : 0),
       proximo_lote: p.controla_lote ? bd.um('SELECT lote, validade, quantidade FROM lotes WHERE produto_id = ? AND quantidade > 0 AND (validade IS NULL OR validade >= ?) ORDER BY validade IS NULL, validade LIMIT 1', p.id, hoje()) : null,
     };
@@ -42,6 +42,8 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     }
     const ex = bd.um('SELECT * FROM produtos WHERE ativo = 1 AND (ean = ? OR codigo = ?) ORDER BY ean = ? DESC LIMIT 1', t, t, t);
     if (ex) return { exato: true, itens: [paraVenda(c, ex)] };
+    const emb = bd.um('SELECT e.id, e.produto_id FROM produto_embalagens e JOIN produtos p ON p.id = e.produto_id WHERE e.ean = ? AND e.ativo = 1 AND p.ativo = 1', t);
+    if (emb) return { exato: true, embalagem_id: emb.id, itens: [paraVenda(c, bd.um('SELECT * FROM produtos WHERE id = ?', emb.produto_id)!)] };
     const f = filtroBusca('busca', t);
     return { exato: false, itens: bd.todos(`SELECT * FROM produtos WHERE ativo = 1 AND ${f.sql} ORDER BY favorito DESC, busca LIKE ? DESC, estoque > 0 DESC, nome LIMIT 30`, ...f.args, `${normaliza(t)}%`).map((p) => paraVenda(c, p)) };
   });
@@ -60,7 +62,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     const w = onde.join(' AND ');
     return {
       total: bd.valor(`SELECT COUNT(*) FROM produtos p WHERE ${w}`, ...args),
-      itens: bd.todos(`SELECT p.*, c.nome AS categoria FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id WHERE ${w} ORDER BY p.nome LIMIT ? OFFSET ?`, ...args, Math.min(limite, 1000), pular).map((p) => semCusto(c, p)),
+      itens: comEmbalagens(bd, bd.todos(`SELECT p.*, c.nome AS categoria FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id WHERE ${w} ORDER BY p.nome LIMIT ? OFFSET ?`, ...args, Math.min(limite, 1000), pular).map((p) => semCusto(c, p))),
     };
   });
   rota('GET', '/produtos/proximo-codigo', 'produtos.editar', ({ c }) => ({ codigo: proximoCodigo(c) }));
@@ -82,6 +84,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     granel_origem_id: int.nullish(), granel_fator: pos.nullish(), exige_receita: z.enum(Object.keys(RECEITAS) as [string, ...string[]]).default('nao'), registro_mapa: opc, principio_ativo: opc, classe: opc, carencia: opc, indicacao: texto.nullish(),
     ciclo_dias: pos.nullish(), ciclo_texto: opc, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), perfil_fiscal_id: int.nullish(), favorito: bool.default(false), ativo: bool.default(true), obs: texto.nullish(),
     custo4: pos.optional(), estoque_inicial: pos.optional(), lote: opc, validade: data.nullish(),
+    embalagens: z.array(z.object({ id: int.nullish(), nome: curto, unidade: z.enum(UNIDADES), fator: pos, preco: pos.nullish(), ean: opc })).max(20).optional(),
   });
   rota('POST', '/produtos', 'produtos.editar', ({ c, corpo }) => bd.transacao(() => {
     const { custo4, estoque_inicial, lote, validade, ...p } = corpo;

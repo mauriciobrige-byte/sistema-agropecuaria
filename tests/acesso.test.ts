@@ -41,6 +41,23 @@ test('banco antigo ganha códigos e permissões novas sem trancar ninguém', () 
   for (const s of ['', '-wal', '-shm']) rmSync(arq + s, { force: true });
 });
 
+test('a permissão de desconto livre sai de quem já tinha, sem mexer no resto', () => {
+  const arq = path.join(tmpdir(), `migra4-${process.pid}.db`);
+  const velho = new DatabaseSync(arq);
+  for (const n of ['', '-2', '-3']) velho.exec(readFileSync(new URL(`../server/esquema${n}.sql`, import.meta.url), 'utf8'));
+  velho.exec(`INSERT INTO perfis (id, nome, permissoes, sistema) VALUES (1,'Gerente','["vendas.criar","vendas.desconto_livre","relatorios.ver"]',0);
+    INSERT INTO usuarios (nome, login, codigo, senha, perfil_id, ajustes, criado_em) VALUES
+      ('A','101',101,'x',1,'{"mais":["vendas.desconto_livre"],"menos":[]}','2026'),('B','102',102,'x',1,'{"mais":["estoque.ajustar"],"menos":["vendas.desconto_livre","relatorios.ver"]}','2026'),('C','103',103,'x',1,NULL,'2026');
+    INSERT INTO produtos (codigo, nome, busca, criado_em, atualizado_em) VALUES (1,'Milho','milho','2026','2026'); PRAGMA user_version = 3;`);
+  velho.close();
+  const bd = new Banco(arq);
+  assert.equal(bd.valor('SELECT permissoes FROM perfis'), '["vendas.criar","relatorios.ver"]');
+  assert.deepEqual(bd.todos('SELECT ajustes FROM usuarios ORDER BY id').map((x) => x.ajustes), [null, '{"mais":["estoque.ajustar"],"menos":["relatorios.ver"]}', null]);
+  assert.equal(bd.valor('SELECT COUNT(*) FROM produtos'), 1);
+  bd.fechar();
+  for (const s of ['', '-wal', '-shm']) rmSync(arq + s, { force: true });
+});
+
 test('cada pessoa entra com código e senha; o nome antigo continua valendo', async () => {
   const l = loja();
   const ana = usuario(l.bd, 'Ana', 'Vendedor');

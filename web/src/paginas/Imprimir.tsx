@@ -3,7 +3,7 @@ import { Route, Routes, useParams, useSearchParams } from 'react-router';
 import { barrasItf, formataLinha, lerBoleto } from '../../../shared/boleto.ts';
 import { eanValido, formataDoc, formataFone } from '../../../shared/documentos.ts';
 import { dataBr, dataHoraBr, numero2, qtd, reais } from '../../../shared/numeros.ts';
-import { nomeForma } from '../../../shared/regras.ts';
+import { comoVendido, nomeForma, precoVenda } from '../../../shared/regras.ts';
 import { Campo, Carregando, Lista, Numero, useDados, Vazio } from '../componentes/base.tsx';
 import { useSessao } from '../lib/sessao.tsx';
 
@@ -17,7 +17,7 @@ function Topo() {
   const e = useSessao().eu.config.empresa;
   return <div className="c"><h1>{e.nome}</h1>{e.razao && <div>{e.razao}</div>}{e.cnpj && <div>CNPJ {formataDoc(e.cnpj)}{e.ie && ` IE ${e.ie}`}</div>}{e.logradouro && <div>{e.logradouro}, {e.numero}, {e.bairro}, {e.municipio}/{e.uf}</div>}{e.telefone && <div>{formataFone(e.telefone)}</div>}</div>;
 }
-const Itens = ({ v }: { v: any }) => <table><tbody>{v.itens.map((i: any) => <tr key={i.id}><td style={{ width: '100%' }}>{i.codigo} {i.nome}<div className="num">{qtd(i.quantidade)} {i.unidade}{!v.so_entrega && ` x ${numero2(i.preco)}`}</div>{i.lotes && <div>Lote {i.lotes}</div>}</td><td className="dir num" style={{ verticalAlign: 'bottom' }}>{!v.so_entrega && numero2(i.bruto)}</td></tr>)}</tbody></table>;
+const Itens = ({ v }: { v: any }) => <table><tbody>{v.itens.map((i: any) => <tr key={i.id}><td style={{ width: '100%' }}>{i.codigo} {comoVendido(i).nome}<div className="num">{qtd(comoVendido(i).quantidade)} {comoVendido(i).unidade}{!v.so_entrega && ` x ${numero2(i.preco)}`}</div>{i.lotes && <div>Lote {i.lotes}</div>}</td><td className="dir num" style={{ verticalAlign: 'bottom' }}>{!v.so_entrega && numero2(i.bruto)}</td></tr>)}</tbody></table>;
 const Par = ({ a, b, c = '' }: { a: ReactNode; b: ReactNode; c?: string }) => <div className={`linha fixa entre num ${c}`} style={{ gap: 6 }}><span>{a}</span><span>{b}</span></div>;
 
 function Cupom({ entrega }: { entrega?: boolean }) {
@@ -46,7 +46,7 @@ function Cupom({ entrega }: { entrega?: boolean }) {
 function Orcamento() {
   const { id } = useParams();
   const v = useDados<any>(`/vendas/${id}`).data;
-  return <Folha pronto={!!v} tipo="a4">{v && <div className="pilha"><Topo /><div className="linha entre"><h2>Orçamento {v.id}</h2><span>{dataBr(v.criado_em)}, válido até {dataBr(v.valido_ate)}</span></div>{v.cliente && <div>Cliente: <b>{v.cliente}</b> {formataDoc(v.cliente_doc)} {formataFone(v.cliente_fone)}</div>}<table><thead><tr><th>Código</th><th>Produto</th><th className="dir">Quantidade</th><th className="dir">Preço</th><th className="dir">Total</th></tr></thead><tbody>{v.itens.map((i: any) => <tr key={i.id}><td>{i.codigo}</td><td>{i.nome}</td><td className="dir num">{qtd(i.quantidade)} {i.unidade}</td><td className="dir num">{reais(i.preco)}</td><td className="dir num">{reais(i.bruto)}</td></tr>)}</tbody></table><div className="lista-def num" style={{ marginLeft: 'auto', width: 260 }}>{v.desconto > 0 && <div><span>Desconto</span><span>−{reais(v.desconto)}</span></div>}{v.frete > 0 && <div><span>Frete</span><span>{reais(v.frete)}</span></div>}<div className="total"><span>Total</span><span>{reais(v.total)}</span></div></div>{v.obs && <p>{v.obs}</p>}<p>Atendimento: {v.vendedor}</p></div>}</Folha>;
+  return <Folha pronto={!!v} tipo="a4">{v && <div className="pilha"><Topo /><div className="linha entre"><h2>Orçamento {v.id}</h2><span>{dataBr(v.criado_em)}, válido até {dataBr(v.valido_ate)}</span></div>{v.cliente && <div>Cliente: <b>{v.cliente}</b> {formataDoc(v.cliente_doc)} {formataFone(v.cliente_fone)}</div>}<table><thead><tr><th>Código</th><th>Produto</th><th className="dir">Quantidade</th><th className="dir">Preço</th><th className="dir">Total</th></tr></thead><tbody>{v.itens.map((i: any) => <tr key={i.id}><td>{i.codigo}</td><td>{comoVendido(i).nome}</td><td className="dir num">{qtd(comoVendido(i).quantidade)} {comoVendido(i).unidade}</td><td className="dir num">{reais(i.preco)}</td><td className="dir num">{reais(i.bruto)}</td></tr>)}</tbody></table><div className="lista-def num" style={{ marginLeft: 'auto', width: 260 }}>{v.desconto > 0 && <div><span>Desconto</span><span>−{reais(v.desconto)}</span></div>}{v.frete > 0 && <div><span>Frete</span><span>{reais(v.frete)}</span></div>}<div className="total"><span>Total</span><span>{reais(v.total)}</span></div></div>{v.obs && <p>{v.obs}</p>}<p>Atendimento: {v.vendedor}</p></div>}</Folha>;
 }
 
 function Recibo() {
@@ -111,8 +111,12 @@ function Etiquetas() {
   if (!ids.length) return <Vazio>Nenhum produto escolhido.</Vazio>;
   return <div style={{ background: '#fff', minHeight: '100%', padding: 12 }}><div className="nao-imprime linha" style={{ paddingBottom: 12 }}><Campo rotulo="Tamanho (mm)"><Lista valor={tam} aoMudar={(x) => setTam(x as '60x40')} opcoes={Object.keys(TAM).map((k) => [k, k.replace('x', ' x ')])} /></Campo><Campo rotulo="Cópias de cada"><Numero casas={0} valor={n} aoMudar={setN} /></Campo><button className="bt pri" style={{ alignSelf: 'end' }} onClick={() => window.print()}>Imprimir</button></div><div className="etiquetas">{ids.flatMap((id) => Array.from({ length: Math.min(n || 1, 200) }, (_, i) => <Etiqueta key={`${id}-${i}`} id={id} w={w} h={h} />))}</div></div>;
 }
+/** `12` é o produto; `12e5`, a embalagem 5 dele. */
 function Etiqueta({ id, w, h }: { id: string; w: number; h: number }) {
-  const p = useDados<any>(`/produtos/${id}`).data;
+  const [prod, emb] = id.split('e');
+  const d = useDados<any>(`/produtos/${prod}`).data;
+  const e = emb && d?.embalagens.find((x: any) => x.id === Number(emb));
+  const p = d && (e ? { ...d, nome: `${d.nome}, ${e.nome}`, preco: precoVenda({ preco: d.preco }, e, 0).preco, unidade: e.unidade, ean: e.ean, preco_atacado: null } : d);
   return <div className="etiqueta" style={{ width: `${w}mm`, height: `${h}mm` }}>{p && <><div style={{ fontWeight: 650, fontSize: h >= 40 ? 13 : 11.5, lineHeight: 1.15, maxHeight: '2.4em', overflow: 'hidden' }}>{p.nome}</div><div className="num" style={{ fontSize: h >= 40 ? 25 : 19, fontWeight: 800, lineHeight: 1 }}>{reais(p.preco)}<span style={{ fontSize: 11, fontWeight: 500 }}> /{p.unidade}</span></div>{p.preco_atacado && <div style={{ fontSize: 10.5 }}>{reais(p.preco_atacado)} a partir de {qtd(p.qtd_atacado)}</div>}{p.ean?.length === 13 && eanValido(p.ean) ? <div><Barras ean={p.ean} /><div className="num" style={{ fontSize: 9, textAlign: 'center' }}>{p.ean}</div></div> : <div style={{ fontSize: 10 }}>Cód. {p.codigo}</div>}</>}</div>;
 }
 

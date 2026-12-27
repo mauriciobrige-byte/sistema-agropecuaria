@@ -1,12 +1,13 @@
 import { dvEan } from '../shared/documentos.ts';
-import { somaDias } from '../shared/numeros.ts';
-import type { Forma } from '../shared/regras.ts';
+import { somaDias, totalItem } from '../shared/numeros.ts';
+import { type Embalagem, type Forma, precoVenda } from '../shared/regras.ts';
 import { cifrar, montarUsuario, proximoCodigo, SQL_USUARIO } from './autenticacao.ts';
 import { contar, gerar } from './servicos/conferencia.ts';
 import { type Banco, type Linha, normaliza } from './banco.ts';
 import { gravarConfig, lerConfig } from './config.ts';
 import { agora, Contexto, hoje } from './nucleo.ts';
 import * as caixa from './servicos/caixa.ts';
+import { definirMeta } from './servicos/metas.ts';
 import { salvarProduto } from './servicos/compras.ts';
 import { Boletos } from './servicos/boletos.ts';
 import { entrar, estoqueBaixo, sinalizar } from './servicos/estoque.ts';
@@ -35,10 +36,8 @@ function cpf(n: number) {
 const PRODUTOS: [string, string, string, number, number, number, Linha?][] = [
   ['Ração Bovinos Engorda 18% 40kg', 'Rações', 'SC', 9890, 7800, 85, { estoque_min: 30000, preco_atacado: 9490, qtd_atacado: 10000, favorito: 1, local: 'Depósito A', ncm: '23099010' }],
   ['Ração Poedeiras 40kg', 'Rações', 'SC', 9490, 7450, 42, { estoque_min: 20000, local: 'Depósito A', ncm: '23099010', ciclo_dias: 30, ciclo_texto: 'A ração das poedeiras deve estar acabando' }],
-  ['Ração Cães Adultos Carne 25kg', 'Rações', 'SC', 15990, 11800, 28, { estoque_min: 10000, local: 'Depósito B', ncm: '23091000', ciclo_dias: 35, ciclo_texto: 'A ração do cachorro deve estar acabando' }],
-  ['Ração Cães Adultos Carne (granel)', 'Rações', 'KG', 890, 0, 0, { fracionado: 1, codigo_balanca: '101', favorito: 1, granel: 'Ração Cães Adultos Carne 25kg', granel_fator: 25000, ncm: '23091000' }],
-  ['Milho em Grão 50kg', 'Rações', 'SC', 7490, 5900, 60, { estoque_min: 25000, favorito: 1, local: 'Depósito A', ncm: '10059010' }],
-  ['Milho em Grão (granel)', 'Rações', 'KG', 220, 0, 0, { fracionado: 1, codigo_balanca: '102', favorito: 1, granel: 'Milho em Grão 50kg', granel_fator: 50000, ncm: '10059010' }],
+  ['Ração Cães Adultos Carne', 'Rações', 'KG', 890, 472, 700, { estoque_min: 250000, fracionado: 1, codigo_balanca: '101', favorito: 1, local: 'Depósito B', ncm: '23091000', ciclo_dias: 35, ciclo_texto: 'A ração do cachorro deve estar acabando', embalagens: [['Saco 10 kg', 'SC', 10000, 7490], ['Saco 25 kg', 'SC', 25000, 15990]] }],
+  ['Milho em Grão', 'Rações', 'KG', 220, 118, 3000, { estoque_min: 1000000, fracionado: 1, codigo_balanca: '102', favorito: 1, local: 'Depósito A', ncm: '10059010', embalagens: [['Saco 10 kg', 'SC', 10000, null], ['Saco 25 kg', 'SC', 25000, 4290], ['Saco 50 kg', 'SC', 50000, 7490]] }],
   ['Sal Mineral 80 25kg', 'Rações', 'SC', 11990, 9100, 36, { estoque_min: 15000, favorito: 1, local: 'Depósito A', ncm: '23099020', ciclo_dias: 45, ciclo_texto: 'O sal mineral do gado deve estar acabando' }],
   ['Farelo de Soja 46% 50kg', 'Rações', 'SC', 14900, 12300, 8, { estoque_min: 15000, local: 'Depósito A', ncm: '23040010' }],
   ['Vermífugo Ivermectina 1% 500ml', 'Medicamentos veterinários', 'FR', 7990, 4900, 24, { estoque_min: 8000, controla_lote: 1, principio_ativo: 'Ivermectina', registro_mapa: 'MAPA 0000/01', carencia: 'Carne: 35 dias. Não usar em vacas leiteiras.', local: 'Vitrine 1', favorito: 1, ncm: '30049069', lote: 'IV2309', val: 240, ciclo_dias: 90, ciclo_texto: 'Está na hora de repetir o vermífugo do rebanho' }],
@@ -51,7 +50,7 @@ const PRODUTOS: [string, string, string, number, number, number, Linha?][] = [
   ['Inseticida Cipermetrina 1L', 'Defensivos', 'L', 8990, 6400, 9, { estoque_min: 4000, controla_lote: 1, exige_receita: 'agronomica', principio_ativo: 'Cipermetrina', registro_mapa: 'MAPA 0000/06', classe: 'Classe 4', local: 'Depósito de defensivos', ncm: '38089199', lote: 'CP09', val: 25 }],
   ['Semente Braquiária Marandu 20kg', 'Sementes', 'SC', 38900, 29800, 22, { estoque_min: 10000, controla_lote: 1, local: 'Depósito B', ncm: '12092900', lote: 'BR26-1', val: 330 }],
   ['Semente Milho Híbrido 60 mil sementes', 'Sementes', 'SC', 64900, 52000, 11, { estoque_min: 5000, controla_lote: 1, local: 'Depósito B', ncm: '10051000', lote: 'MH14', val: 280 }],
-  ['Sementes de Hortaliças Sortidas', 'Sementes', 'UN', 450, 190, 180, { estoque_min: 50000, local: 'Expositor', ncm: '12099100' }],
+  ['Sementes de Hortaliças Sortidas', 'Sementes', 'UN', 450, 190, 180, { estoque_min: 50000, local: 'Expositor', ncm: '12099100', embalagens: [['Caixa com 50', 'CX', 50000, 19900]] }],
   ['Adubo NPK 10-10-10 50kg', 'Adubos e fertilizantes', 'SC', 21900, 17800, 33, { estoque_min: 15000, local: 'Depósito C', ncm: '31052000', preco_atacado: 20900, qtd_atacado: 10000 }],
   ['Ureia Agrícola 50kg', 'Adubos e fertilizantes', 'SC', 23900, 19900, 12, { estoque_min: 15000, local: 'Depósito C', ncm: '31021010' }],
   ['Arame Farpado 500m', 'Ferragens e cercas', 'RL', 42900, 32500, 16, { estoque_min: 6000, local: 'Pátio', ncm: '73130000' }],
@@ -106,9 +105,10 @@ export function popularDemo(bd: Banco, usuario_id: number) {
   const pf = bd.valor('SELECT MIN(id) FROM perfis_fiscais');
   const ids = new Map<string, number>();
   PRODUTOS.forEach(([nome, categoria, unidade, preco, custo, est, x = {}], k) => {
-    const { granel, lote, val, ...extra } = x;
+    const { embalagens = [], lote, val, ...extra } = x;
     const corpo = `789000${String(k + 1).padStart(6, '0')}`;
-    const id = salvarProduto(c, { nome: nome.trim(), categoria_id: cat(categoria), unidade, preco, perfil_fiscal_id: pf, ean: granel ? null : corpo + dvEan(corpo), ...extra, granel_origem_id: granel ? ids.get(granel) : null });
+    const id = salvarProduto(c, { nome: nome.trim(), categoria_id: cat(categoria), unidade, preco, perfil_fiscal_id: pf, ean: corpo + dvEan(corpo), ...extra,
+      embalagens: embalagens.map(([nome, unidade, fator, preco]: [string, string, number, number | null], n: number) => { const e = `7891${String(k + 1).padStart(6, '0')}${String(n).padStart(2, '0')}`; return { nome, unidade, fator, preco, ean: e + dvEan(e) }; }) });
     ids.set(nome, id);
     if (est) entrar(c, id, 'implantacao', { quantidade: est * 1000, custo4: custo * 100, lote, validade: val ? somaDias(hoje(), val) : null }, { obs: 'Estoque inicial' });
   });
@@ -120,7 +120,7 @@ export function popularDemo(bd: Banco, usuario_id: number) {
   for (const [nome, prazo] of [['Nutri Campo Distribuidora', 5], ['AgroVet Atacado', 8], ['Ferragens do Interior', 12]] as const) {
     const f = bd.inserir('fornecedores', { nome, busca: normaliza(nome), telefone: '(00) 3000-0000', prazo_entrega: prazo, criado_em: agora() });
     const cats = nome.startsWith('Nutri') ? ['Rações', 'Sementes', 'Adubos e fertilizantes'] : nome.startsWith('AgroVet') ? ['Medicamentos veterinários', 'Pet', 'Defensivos'] : ['Ferramentas', 'Ferragens e cercas', 'Selaria', 'Irrigação'];
-    bd.exec(`INSERT INTO fornecedor_produtos (fornecedor_id, codigo, produto_id, ultimo_custo4, ultima_compra) SELECT ?, 'F' || p.codigo, p.id, p.ultimo_custo4, ? FROM produtos p JOIN categorias k ON k.id = p.categoria_id WHERE k.nome IN (${cats.map(() => '?').join(',')}) AND p.granel_origem_id IS NULL`, f, hoje(), ...cats);
+    bd.exec(`INSERT INTO fornecedor_produtos (fornecedor_id, codigo, produto_id, ultimo_custo4, ultima_compra) SELECT ?, 'F' || p.codigo, p.id, p.ultimo_custo4, ? FROM produtos p JOIN categorias k ON k.id = p.categoria_id WHERE k.nome IN (${cats.map(() => '?').join(',')})`, f, hoje(), ...cats);
   }
 
   /* Vendas dos últimos 45 dias */
@@ -131,6 +131,8 @@ export function popularDemo(bd: Banco, usuario_id: number) {
   }
   const vendedores = bd.todos(`SELECT id FROM usuarios WHERE login <> 'carla.demo'`).map((x) => x.id as number);
   const livres = bd.todos(`SELECT id, preco, fracionado, unidade FROM produtos WHERE exige_receita = 'nao' AND preco < 45000`);
+  for (const [login, meta] of [['ana.demo', 1200000], ['bruno.demo', 900000]] as const) definirMeta(c, bd.valor('SELECT id FROM usuarios WHERE login = ?', login), meta);
+  const sacos = bd.todos('SELECT id, produto_id FROM produto_embalagens');
   historico(bd, r, vendedores, livres);
   for (let d = 45; d >= 1; d--) {
     const dia = somaDias(hoje(), -d);
@@ -141,13 +143,16 @@ export function popularDemo(bd: Banco, usuario_id: number) {
     for (let k = 0; k < n; k++) {
       const itens = Array.from({ length: 1 + Math.floor(r() * 3) }, () => livres[Math.floor(r() * livres.length)]!)
         .filter((p, i, a) => a.findIndex((x) => x.id === p.id) === i)
-        .map((p) => ({ produto_id: p.id, quantidade: p.unidade === 'M' ? 5000 + Math.floor(r() * 20) * 1000 : p.fracionado ? 500 + Math.floor(r() * 12) * 250 : 1000 }));
+        .map((p) => {
+          const emb = sacos.filter((e) => e.produto_id === p.id);
+          if (emb.length && r() < 0.7) return { produto_id: p.id, embalagem_id: emb[Math.floor(r() * emb.length)]!.id as number, quantidade: 1000 };
+          return { produto_id: p.id, quantidade: p.unidade === 'M' ? 5000 + Math.floor(r() * 20) * 1000 : p.fracionado ? 500 + Math.floor(r() * 12) * 250 : 1000 };
+        });
       const cliente = r() < 0.55 ? clientes[Math.floor(r() * clientes.length)]! : null;
       let total = 0;
       try {
         bd.transacao(() => {
-          const prev = itens.map((i) => { const p = livres.find((x) => x.id === i.produto_id)!; return Math.round((p.preco * i.quantidade) / 1000); });
-          total = prev.reduce((a, b) => a + b, 0);
+          total = itens.reduce((s, i) => s + totalItem(precoVenda(livres.find((x) => x.id === i.produto_id) as any, i.embalagem_id ? bd.um('SELECT * FROM produto_embalagens WHERE id = ?', i.embalagem_id) as unknown as Embalagem : null, i.quantidade).preco, i.quantidade), 0);
           const fiado = cliente && bd.valor('SELECT limite FROM clientes WHERE id = ?', cliente) > 200000 && r() < 0.35;
           const forma: Forma = fiado ? 'prazo' : (['pix', 'dinheiro', 'debito', 'credito', 'pix'] as const)[Math.floor(r() * 5)]!;
           const v = finalizar(c, { itens, cliente_id: cliente, vendedor_id: vendedores[Math.floor(r() * vendedores.length)], pagamentos: [{ forma, valor: total }] });
@@ -180,7 +185,7 @@ export function popularDemo(bd: Banco, usuario_id: number) {
   bd.exec(`UPDATE usuarios SET ajustes = ? WHERE login = 'ana.demo'`, JSON.stringify({ mais: ['estoque.inventario'], menos: [] }));
   const ana = new Contexto(bd, montarUsuario(bd.um(`${SQL_USUARIO} WHERE u.login = 'ana.demo'`)!));
   gerar(carla, 10);
-  bd.todos(`SELECT x.id, p.estoque FROM conferencias x JOIN produtos p ON p.id = x.produto_id WHERE p.estoque >= 5000 ORDER BY x.id LIMIT 4`)
+  bd.todos(`SELECT x.id, p.estoque FROM conferencias x JOIN produtos p ON p.id = x.produto_id WHERE p.estoque >= 5000 AND p.fracionado = 0 ORDER BY x.id LIMIT 4`)
     .forEach((x, i) => { contar(carla, x.id, x.estoque - [0, 3000, 1000, 0][i]!); if (i === 1) contar(ana, x.id, x.estoque - 3000); });
   const v = lerConfig(bd).vendas;
   if (!v.pix_chave) gravarConfig(bd, 'vendas', { ...v, pix_chave: 'exemplo@loja.com.br' });

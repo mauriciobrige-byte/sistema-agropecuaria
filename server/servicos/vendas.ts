@@ -1,6 +1,6 @@
 import { limpaDoc, docValido } from '../../shared/documentos.ts';
-import { custoTotal, diasEntre, ratear, reais, somaDias, totalItem } from '../../shared/numeros.ts';
-import { type Forma, FORMAS, precoAutomatico, type Promocao, RECEITAS } from '../../shared/regras.ts';
+import { custoTotal, diasEntre, pct, ratear, reais, somaDias, totalItem } from '../../shared/numeros.ts';
+import { type Embalagem, type Forma, FORMAS, paraEstoque, precoAutomatico, precoVenda, type Promocao, RECEITAS } from '../../shared/regras.ts';
 import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
@@ -8,7 +8,8 @@ import { exigirCaixa, exigirDinheiro, lancar } from './caixa.ts';
 import * as estoque from './estoque.ts';
 import { baixar, situacao, verificarCredito } from './fiado.ts';
 
-export type ItemVenda = { produto_id: number; quantidade: number; preco?: number | null; receita?: number | null };
+/** Com embalagem, `quantidade` e `preco` são de embalagens. */
+export type ItemVenda = { produto_id: number; embalagem_id?: number | null; quantidade: number; preco?: number | null; receita?: number | null };
 export type Receita = { tipo: string; numero: string; emissao: string; profissional: string; registro: string; uf?: string; art?: string; comprador?: string; comprador_doc?: string; propriedade?: string; alvo?: string; area?: string; obs?: string; retida?: boolean };
 export type Pagamento = { forma: Forma; valor: number; parcelas?: number; vencimentos?: { data: string; valor: number }[]; detalhe?: string };
 export type DadosVenda = {
@@ -28,34 +29,48 @@ export function promocaoVigente(bd: Banco, p: Linha): Promocao | null {
   return melhor;
 }
 
+const mesmoItem = (produto_id: number, emb: number | null | undefined, quantidade: number) => `${produto_id}/${emb ?? 0}/${quantidade}`;
+/** O orçamento já passou pelo limite de quem fez (ou pelo master). Fechado igual e dentro da validade, não pede liberação de novo. */
+function orcamentoAprovado(c: Contexto, d: DadosVenda) {
+  const v = d.orcamento_id && c.bd.um(`SELECT * FROM vendas WHERE id = ? AND status = 'orcamento' AND valido_ate >= ?`, d.orcamento_id, hoje());
+  if (!v || (v.cliente_id && v.cliente_id !== d.cliente_id)) return null;
+  const itens = c.bd.todos('SELECT * FROM venda_itens WHERE venda_id = ?', v.id);
+  const antes = itens.map((i) => mesmoItem(i.produto_id, i.embalagem_id, i.emb_fator ? (i.quantidade / i.emb_fator) * 1000 : i.quantidade)).sort();
+  if (JSON.stringify(antes) !== JSON.stringify(d.itens.map((i) => mesmoItem(i.produto_id, i.embalagem_id, i.quantidade)).sort())) return null;
+  return { precos: new Set(itens.map((i) => `${i.produto_id}/${i.embalagem_id ?? 0}/${i.preco}`)), liquido: v.subtotal - v.desconto };
+}
+
 /** Calcula tudo no servidor. O que a tela manda é só intenção: produto, quantidade, preço pedido e desconto. */
 function montar(c: Contexto, d: DadosVenda) {
   if (!d.itens.length) throw new Erro('Adicione pelo menos um produto.');
+  const orc = orcamentoAprovado(c, d);
   const itens = d.itens.map((i) => {
     const p = estoque.produto(c, i.produto_id);
     if (!p.ativo) throw new Erro(`"${p.nome}" está inativo.`);
     if (i.quantidade <= 0) throw new Erro(`Quantidade inválida em "${p.nome}".`);
-    if (!p.fracionado && i.quantidade % 1000 !== 0) throw new Erro(`"${p.nome}" não pode ser vendido fracionado.`);
-    const auto = precoAutomatico({ ...(p as any), promocao: promocaoVigente(c.bd, p) }, i.quantidade).preco;
+    const e = i.embalagem_id ? c.bd.um('SELECT * FROM produto_embalagens WHERE id = ? AND produto_id = ? AND ativo = 1', i.embalagem_id, p.id) as Embalagem | undefined : null;
+    if (e === undefined) throw new Erro(`"${p.nome}" não é mais vendido nesta embalagem.`);
+    if ((e || !p.fracionado) && i.quantidade % 1000 !== 0) throw new Erro(`"${p.nome}"${e ? ` (${e.nome})` : ''} não pode ser vendido fracionado.`);
+    const auto = precoVenda({ ...(p as any), promocao: promocaoVigente(c.bd, p) }, e, i.quantidade).preco;
     let preco = auto;
     if (i.preco !== undefined && i.preco !== null && i.preco !== auto) {
       if (i.preco < 0) throw new Erro('Preço inválido.');
-      c.exigir('vendas.alterar_preco', `Alterar o preço de "${p.nome}" precisa de autorização.`);
+      if (!orc?.precos.has(`${p.id}/${e?.id ?? 0}/${i.preco}`)) c.exigir('vendas.alterar_preco', `Alterar o preço de "${p.nome}" precisa de autorização.`);
       preco = i.preco;
     }
     if (preco === 0) throw new Erro(`"${p.nome}" está sem preço de venda.`);
-    return { p, quantidade: i.quantidade, preco_tabela: auto, preco, bruto: totalItem(preco, i.quantidade), receita: i.receita ?? null };
+    return { p, e, vendida: i.quantidade, quantidade: paraEstoque(e, i.quantidade), preco_tabela: auto, preco, bruto: totalItem(preco, i.quantidade), receita: i.receita ?? null };
   });
   const subtotal = itens.reduce((s, i) => s + i.bruto, 0);
   const desconto = d.desconto ?? 0;
   const frete = d.frete ?? 0;
   if (desconto < 0 || frete < 0 || desconto >= subtotal && desconto > 0) throw new Erro('Desconto ou frete inválido.');
   // O limite considera o desconto geral mais o abatimento feito nos preços dos itens.
-  const cheio = itens.reduce((s, i) => s + totalItem(Math.max(i.preco_tabela, i.preco), i.quantidade), 0);
+  const cheio = itens.reduce((s, i) => s + totalItem(Math.max(i.preco_tabela, i.preco), i.vendida), 0);
   const abatido = cheio - (subtotal - desconto);
-  const limite = Math.max(c.usuario.desconto_max, c.autorizador?.desconto_max ?? 0);
-  if (abatido * 10_000 > cheio * limite) {
-    c.exigir('vendas.desconto_livre', `Desconto acima do seu limite de ${limite / 100}%.`);
+  const limite = c.usuario.desconto_max;
+  if (abatido * 10_000 > cheio * limite && !(orc && subtotal - desconto >= orc.liquido)) {
+    c.exigirMaster(`O desconto passa do limite de ${pct(limite)}. Só o acesso master pode liberar.`);
   }
   const partes = ratear(desconto, itens.map((i) => i.bruto));
   return { itens: itens.map((i, k) => ({ ...i, desconto: partes[k]!, total: i.bruto - partes[k]! })), subtotal, desconto, frete, total: subtotal - desconto + frete };
@@ -78,12 +93,13 @@ const gravarItem = (c: Contexto, venda_id: number, i: ReturnType<typeof montar>[
   c.bd.inserir('venda_itens', {
     venda_id, produto_id: i.p.id, nome: i.p.nome, unidade: i.p.unidade, quantidade: i.quantidade, preco_tabela: i.preco_tabela, preco: i.preco,
     bruto: i.bruto, desconto: i.desconto, total: i.total, custo4: i.p.custo4, receita_id,
+    embalagem_id: i.e?.id ?? null, emb_nome: i.e?.nome ?? null, emb_unidade: i.e?.unidade ?? null, emb_fator: i.e?.fator ?? null,
   });
 
 export function salvarOrcamento(c: Contexto, d: DadosVenda, id?: number) {
   c.exigir('vendas.criar');
   return c.bd.transacao(() => {
-    const m = montar(c, d);
+    const m = montar(c, { ...d, orcamento_id: id ?? null });
     const cab = { ...cabecalho(c, id ? { ...d, orcamento_id: id } : d, m), entrega_status: null, valido_ate: somaDias(hoje(), lerConfig(c.bd).vendas.orcamento_dias) };
     if (id) {
       const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
@@ -251,6 +267,7 @@ export function devolverVenda(c: Contexto, d: Devolucao) {
     for (const x of d.itens.filter((i) => i.quantidade > 0)) {
       const i = c.bd.um('SELECT * FROM venda_itens WHERE id = ? AND venda_id = ?', x.item_id, v.id);
       if (!i) throw naoAchou('Item');
+      if (!c.bd.valor('SELECT fracionado FROM produtos WHERE id = ?', i.produto_id) && x.quantidade % 1000 !== 0) throw new Erro(`"${i.nome}" não pode ser devolvido fracionado.`);
       if (x.quantidade > i.quantidade - i.devolvido) throw new Erro(`Quantidade maior que a vendida em "${i.nome}".`);
       // Diferença entre acumulados: devolver em partes soma exatamente o total pago.
       const antes = Math.round((i.total * i.devolvido) / i.quantidade);
@@ -270,7 +287,7 @@ export function devolverVenda(c: Contexto, d: Devolucao) {
         custo += custoTotal(i.custo4, x.quantidade);
       }
       c.bd.atualizar('venda_itens', i.id, { devolvido: i.devolvido + x.quantidade });
-      itens.push({ item_id: i.id, produto_id: i.produto_id, nome: i.nome, quantidade: x.quantidade, valor, volta_estoque: x.volta_estoque });
+      itens.push({ item_id: i.id, produto_id: i.produto_id, nome: i.nome, unidade: i.unidade, emb_nome: i.emb_nome, emb_unidade: i.emb_unidade, emb_fator: i.emb_fator, quantidade: x.quantidade, valor, volta_estoque: x.volta_estoque });
     }
     if (!itens.length) throw new Erro('Escolha o que está sendo devolvido.');
     let resto = total;

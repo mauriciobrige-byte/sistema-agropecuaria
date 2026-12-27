@@ -6,6 +6,7 @@
  *  - quem contou não acerta o próprio estoque: outra pessoa analisa, diz a causa e decide.
  */
 import { custoTotal, diasEntre, somaDias } from '../../shared/numeros.ts';
+import { comEmbalagens, embalagensDe } from './compras.ts';
 import { CAUSAS } from '../../shared/regras.ts';
 import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
@@ -122,7 +123,7 @@ export function paraContar(c: Contexto) {
   const itens = c.bd.todos(`SELECT x.id, x.produto_id, x.motivo, x.status, x.criada_em, p.nome, p.codigo, p.ean, p.unidade, p.local, p.fracionado, p.controla_lote, k.nome AS categoria,
       (SELECT usuario_id FROM conferencia_contagens t WHERE t.conferencia_id = x.id ORDER BY t.id DESC LIMIT 1) AS contou
     FROM conferencias x JOIN produtos p ON p.id = x.produto_id LEFT JOIN categorias k ON k.id = p.categoria_id WHERE x.status IN ('pendente','recontar') ORDER BY p.local IS NULL, p.local, p.nome`);
-  return itens.map(({ contou, motivo, ...x }) => ({ ...x, motivo: c.pode('estoque.divergencias') ? motivo : null, de_outra: x.status === 'recontar' && contou === c.usuario.id && haOutra(c.bd, 'estoque.inventario', contou) }));
+  return comEmbalagens(c.bd, itens, 'produto_id').map(({ contou, motivo, ...x }: Linha) => ({ ...x, motivo: c.pode('estoque.divergencias') ? motivo : null, de_outra: x.status === 'recontar' && contou === c.usuario.id && haOutra(c.bd, 'estoque.inventario', contou) }));
 }
 
 export function contar(c: Contexto, id: number, contado: number) {
@@ -137,7 +138,9 @@ export function contar(c: Contexto, id: number, contado: number) {
     const dif = contado - p.estoque;
     c.bd.inserir('conferencia_contagens', { conferencia_id: id, produto_id: p.id, contado, sistema: p.estoque, custo4: p.custo4, movimento_id: c.bd.valor('SELECT COALESCE(MAX(id),0) FROM movimentos'), quando: agora(), usuario_id: c.usuario.id });
     // No granel, 1% é diferença normal de pesagem. Como o saldo não muda, um sumiço aos poucos acaba passando disso.
-    const certo = dif === 0 || (!!p.fracionado && Math.abs(dif) * 100 <= Math.abs(p.estoque));
+    // Um saco inteiro nunca passa por diferença de pesagem.
+    const menor = embalagensDe(c.bd, p.id)[0]?.fator ?? Infinity;
+    const certo = dif === 0 || (!!p.fracionado && Math.abs(dif) < menor && Math.abs(dif) * 100 <= Math.abs(p.estoque));
     const status = certo ? 'conferido' : !antes.length && grande(c.bd, p, dif, p.estoque) ? 'recontar' : 'analise';
     c.bd.atualizar('conferencias', id, { status, diferenca: dif, valor: valorDe(p, dif), ...(certo ? { fechada_em: agora(), fechada_por: c.usuario.id } : {}) });
     c.auditar('estoque.contagem', 'produto', p.id, { produto: p.nome, contado: contado / 1000, diferenca_qtd: dif / 1000, vez: antes.length + 1 });

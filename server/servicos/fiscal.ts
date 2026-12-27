@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto';
 import { chaveValida, limpaDoc, soDigitos } from '../../shared/documentos.ts';
 import { aplicaPct, ratear } from '../../shared/numeros.ts';
-import { FORMAS, type Forma, OPERACOES_NOTA, type OperacaoNota, RECEITAS } from '../../shared/regras.ts';
+import { comoVendido, FORMAS, type Forma, OPERACOES_NOTA, type OperacaoNota, RECEITAS } from '../../shared/regras.ts';
 import { Banco, type Linha } from '../banco.ts';
 import { type Config, lerConfig } from '../config.ts';
 import { TZ, agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
@@ -53,7 +53,7 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
     const st = ['404', '405'].includes(String(p.cfop ?? '').slice(1));
     const cfop = i.cfop || (st ? op!.cfop_st : op!.cfop);
     return { ...p, icms_cst: av.icms_cst || p.icms_cst, cfop_avulso: (fora ? '6' : '5') + cfop.slice(1), quantidade: i.quantidade, bruto: i.total, total: i.total, desconto: 0, unitario: comFracao(i.total, i.quantidade), lotes: (i.partes ?? []).map((x) => bd.um('SELECT lote, validade FROM lotes WHERE id = ?', x.lote_id)!) };
-  }) : bd.todos(`SELECT i.*, ${SQL_ITEM} FROM venda_itens i JOIN produtos p ON p.id = i.produto_id LEFT JOIN perfis_fiscais f ON f.id = p.perfil_fiscal_id WHERE i.venda_id = ? ORDER BY i.id`, v.id);
+  }) : bd.todos(`SELECT i.*, x.ean AS emb_ean, ${SQL_ITEM} FROM venda_itens i JOIN produtos p ON p.id = i.produto_id LEFT JOIN perfis_fiscais f ON f.id = p.perfil_fiscal_id LEFT JOIN produto_embalagens x ON x.id = i.embalagem_id WHERE i.venda_id = ? ORDER BY i.id`, v.id);
   if (devolucao) {
     itens = (JSON.parse(devolucao.itens) as Linha[]).map((d) => {
       const i = itens.find((x) => x.id === d.item_id)!;
@@ -84,9 +84,13 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
     const cfop = av ? i.cfop_avulso : devolucao ? (cfopVenda.slice(1) === '405' || cfopVenda.slice(1) === '404' ? `${fora ? 2 : 1}411` : `${fora ? 2 : 1}202`) : cfopVenda;
     const lotes = av ? i.lotes : bd.todos('SELECT l.lote, l.validade, x.quantidade FROM venda_item_lotes x JOIN lotes l ON l.id = x.lote_id WHERE x.item_id = ?', i.id);
     const info = [listarLotes(lotes), i.registro_mapa && `Reg. MAPA ${i.registro_mapa}`].filter(Boolean).join(' - ');
+    // Vendido em embalagem: a nota mostra sacos (comercial) e quilos (tributável). A SEFAZ recusa um código de barras sem o outro.
+    const u = comoVendido(i as any);
+    const barras = u.inteira ? (i.emb_ean && i.ean ? [i.emb_ean, i.ean] : []) : [i.ean, i.ean];
+    const unCom = u.inteira ? comFracao(i.bruto, u.quantidade) : i.unitario ?? (i.emb_fator ? comFracao(i.bruto, i.quantidade) : v2(i.preco));
     const it: Linha = {
-      numero_item: k + 1, codigo_produto: i.codigo, codigo_barras_comercial: i.ean || undefined, codigo_barras_tributavel: i.ean || undefined, descricao: i.nome.slice(0, 120), cfop, codigo_ncm: i.ncm, cest: i.cest || undefined, codigo_beneficio_fiscal: i.codigo_beneficio || undefined,
-      unidade_comercial: i.unidade, quantidade_comercial: q3(i.quantidade), valor_unitario_comercial: i.unitario ?? v2(i.preco), unidade_tributavel: i.unidade, quantidade_tributavel: q3(i.quantidade), valor_unitario_tributavel: i.unitario ?? v2(i.preco),
+      numero_item: k + 1, codigo_produto: i.codigo, codigo_barras_comercial: barras[0] || undefined, codigo_barras_tributavel: barras[1] || undefined, descricao: u.nome.slice(0, 120), cfop, codigo_ncm: i.ncm, cest: i.cest || undefined, codigo_beneficio_fiscal: i.codigo_beneficio || undefined,
+      unidade_comercial: u.unidade, quantidade_comercial: q3(u.quantidade), valor_unitario_comercial: unCom, unidade_tributavel: i.unidade, quantidade_tributavel: q3(i.quantidade), valor_unitario_tributavel: u.inteira ? comFracao(i.bruto, i.quantidade) : unCom,
       valor_bruto: v2(i.bruto), valor_desconto: i.desconto ? v2(i.desconto) : undefined, valor_frete: fretes[k] ? v2(fretes[k]!) : undefined, inclui_no_total: 1,
       icms_origem: i.origem, icms_situacao_tributaria: i.icms_cst, pis_situacao_tributaria: i.pis_cst, cofins_situacao_tributaria: i.cofins_cst, informacoes_adicionais_item: info || undefined,
     };

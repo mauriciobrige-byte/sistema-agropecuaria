@@ -42,12 +42,12 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 | Agropecuária | Saco que abre sozinho quando o granel acaba, lote e validade (sai primeiro o que vence primeiro, e o vencido é barrado), receita obrigatória por produto, livro de controlados, carência na tela, rastreio de quem comprou um lote, pós-venda (repor ração, repetir dose) |
 | Fiado | Limite por cliente, prazo de safra, juros e multa, bloqueio por atraso, pagamento parcial, extrato e cobrança pelo WhatsApp, quem retirou |
 | Boletos | Emissão pelo Asaas a partir da venda, da ficha do cliente ou em lote, envio pelo WhatsApp, baixa automática quando o cliente paga, cancelamento automático se ele pagar na loja |
-| Estoque | Validade, estoque baixo, lista de **produtos a pedir** que o estoquista sinaliza e quem compra envia ao fornecedor (sai sozinha quando a nota entra), custo médio, sugestão de compra com pedido pelo WhatsApp, perdas, **conferência diária às cegas** dos produtos com mais risco de desvio, inventário por categoria no celular |
+| Estoque | Um cadastro em KG ou UN vendido solto, em saco, fardo ou caixa, com baixa proporcional, validade, estoque baixo, lista de **produtos a pedir** que o estoquista sinaliza e quem compra envia ao fornecedor (sai sozinha quando a nota entra), custo médio, sugestão de compra com pedido pelo WhatsApp, perdas, **conferência diária às cegas** dos produtos com mais risco de desvio, inventário por categoria no celular |
 | Notas de entrada | Mercadoria pelo XML da nota ou digitada, e notas de despesa que vão direto para contas a pagar. Do XML saem produtos, lote, custo com IPI, ST e frete, conversão de fardo em unidade e parcelas |
 | Financeiro | Contas a pagar e receber, leitura do código de barras dos boletos de fornecedores, contas mensais, entradas e saídas, previsão de caixa, resultado do mês, sangria, suprimento e fechamento cego |
 | Fiscal | NFC-e e NF-e de venda, NF-e sem venda (devolução ao fornecedor, brinde, conserto, demonstração), devolução, cancelamento, carta de correção, inutilização, XML do mês para o contador |
-| Gestão | Painel, comparativo de vendas mês a mês e ano a ano em tabela e gráfico, comissões por pessoa e por venda, relatórios com exportação para Excel, curva ABC, entregas, promoções, atacado |
-| Segurança | Entrada por código e senha, seis perfis editáveis com 36 permissões e ajuste individual por pessoa, liberação na hora por quem tem a permissão, auditoria, backup diário |
+| Gestão | Painel, comparativo de vendas mês a mês e ano a ano em tabela e gráfico, comissões e **meta mensal** por pessoa, relatórios com exportação para Excel, curva ABC, entregas, promoções, atacado |
+| Segurança | Entrada por código e senha, seis perfis editáveis com 35 permissões e ajuste individual por pessoa, liberação na hora por quem tem a permissão, auditoria, backup diário |
 
 ## Trazer os dados do MaxData (ou de outro sistema)
 
@@ -67,6 +67,21 @@ O perfil preenche as permissões, e você marca ou desmarca o que quiser só par
 Para vender no computador que está no acesso de outra pessoa, digite seu código e senha em **Vender** (F10). A venda, a comissão e a auditoria ficam no seu nome. O dinheiro entra no caixa de quem está logado; se essa pessoa não opera caixa, entra no de quem vendeu. O PIN é opcional: um atalho mais curto que a senha, que serve só para vender e liberar, não para entrar.
 
 A comissão de cada pessoa é definida em **Usuários**. Mudar o percentual vale só para as próximas vendas.
+
+**Desconto:** cada pessoa dá desconto até o próprio limite, definido no perfil ou em **Usuários**. Baixar o preço do item na venda conta no mesmo limite. Acima dele, só com o código e a senha do acesso master (Administrador); nenhum outro perfil libera. Um orçamento já liberado fecha sem nova liberação enquanto estiver na validade e não mudar. A mesma regra vale para desconto ao dar baixa em contas a receber.
+
+**Meta:** defina quanto cada pessoa deve vender por mês em **Usuários** ou em **Comissões e metas > Metas**. Ela vale daquele mês em diante, e os meses fechados não mudam. Cada pessoa vê só a própria meta; quem tem a permissão de relatórios vê a de todos. Conta igual à comissão: sem frete e sem o que foi devolvido.
+
+## Um produto, várias embalagens
+
+Cadastre o produto uma vez, na menor unidade que você vende (KG, L, UN). Em **Embalagens**, acrescente os tamanhos: Saco 10 kg, Saco 25 kg, Saco 50 kg, Fardo com 6, Caixa com 12.
+
+- **Estoque:** é um só. Vender 3 sacos de 25 kg tira 75 kg, com o custo de 75 kg.
+- **Preço:** cada embalagem pode ter o próprio. Em branco, acompanha o preço do produto, com atacado e promoção. Quando tem preço próprio, só entram as promoções em %.
+- **Código de barras:** cada tamanho pode ter o seu. No caixa, o leitor já escolhe o tamanho certo.
+- **Compra, contagem e devolução:** aceitam embalagens. Na contagem dá para informar "8 sacos de 25 e 12 kg soltos".
+- **Embalagem é vendida inteira.** Meio saco sai como produto solto.
+- **Nota fiscal:** vai o saco na unidade comercial e o quilo na tributável. Peça ao contador para conferir na primeira nota de teste.
 
 ## Conferência de estoque
 

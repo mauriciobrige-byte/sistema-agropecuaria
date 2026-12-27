@@ -4,15 +4,16 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formataDoc, linkWhats, UFS } from '../../../shared/documentos.ts';
 import { aplicaPct, dataBr, lerQtd, numero2, pct, qtd, ratear, reais, somaDias, somaMeses, totalItem } from '../../../shared/numeros.ts';
-import { type Forma, nomeForma, precoAutomatico, type Promocao, RECEITAS, type TipoReceita } from '../../../shared/regras.ts';
+import { comoVendido, type Embalagem, type Forma, nomeForma, paraEstoque, precoVenda, type Promocao, RECEITAS, type TipoReceita } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, Escolher, Faixa, hojeIso, Janela, JanelaForm, Lista, Marcar, Numero, Segmento, Texto, useAtraso, useDados } from '../componentes/base.tsx';
 import { api, imprimir, pegar, usarPasse } from '../lib/api.ts';
 import { type Eu, SessaoCtx, usePode, useSessao } from '../lib/sessao.tsx';
 import { GerarBoletos } from './Boletos.tsx';
 import { FormCliente } from './Clientes.tsx';
 
-type Prod = { id: number; nome: string; codigo: string; unidade: string; preco: number; preco_atacado: number | null; qtd_atacado: number | null; estoque: number; disponivel: number; controla_estoque: number; fracionado: number; exige_receita: TipoReceita; promocao: Promocao | null; carencia: string | null; indicacao: string | null; local: string | null; proximo_lote: { lote: string; validade: string | null } | null };
-type Item = { chave: string; p: Prod; quantidade: number; preco: number | null };
+type Prod = { id: number; nome: string; codigo: string; unidade: string; preco: number; preco_atacado: number | null; qtd_atacado: number | null; estoque: number; disponivel: number; controla_estoque: number; fracionado: number; exige_receita: TipoReceita; promocao: Promocao | null; carencia: string | null; indicacao: string | null; local: string | null; proximo_lote: { lote: string; validade: string | null } | null; embalagens?: Embalagem[] };
+/** `quantidade` e `preco` são da embalagem escolhida (`e`), ou da unidade do produto quando vai solto. */
+type Item = { chave: string; p: Prod; e?: Embalagem | null; quantidade: number; preco: number | null };
 type Cli = { id: number; nome: string; doc?: string | null; telefone?: string | null; /** Sem permissão para ver o fiado, estes três não chegam. */ limite?: number; devendo?: number; vencido?: number; bloqueado: number; credito: number; prazo_dias: number; propriedade?: string | null; autorizados?: string | null };
 type Carrinho = { chave: string; itens: Item[]; cliente: Cli | null; desconto: number; frete: number; obs: string; retirado_por: string; vendedor_id: number | null; doc_nota: string; entrega: { data: string; endereco: string } | null; orcamento_id: number | null };
 
@@ -21,7 +22,11 @@ const novo = (): Carrinho => ({ chave: uid(), itens: [], cliente: null, desconto
 function guardado<T>(k: string, padrao: T): T {
   try { return JSON.parse(localStorage.getItem(k) ?? '') as T; } catch { return padrao; }
 }
-const precoDe = (i: Item) => i.preco ?? precoAutomatico(i.p, i.quantidade).preco;
+const precoDe = (i: Item) => i.preco ?? precoVenda(i.p, i.e, i.quantidade).preco;
+const nomeDe = (i: { p: Prod; e?: Embalagem | null }) => (i.e ? `${i.p.nome}, ${i.e.nome}` : i.p.nome);
+type Opcao = { p: Prod; e: Embalagem | null };
+/** Cada jeito de vender vira uma linha da busca: solto e cada embalagem. Código de barras de um saco traz só ele. */
+const opcoesDe = (r?: { embalagem_id?: number; itens: Prod[] }): Opcao[] => (r?.itens ?? []).flatMap((p) => (r!.embalagem_id ? [{ p, e: p.embalagens!.find((e) => e.id === r!.embalagem_id)! }] : [{ p, e: null }, ...(p.embalagens ?? []).map((e) => ({ p, e }))]));
 const totalDe = (i: Item) => totalItem(precoDe(i), i.quantidade);
 
 /**
@@ -94,28 +99,28 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   const partes = /^\s*([\d.,]+)\s*[*x]\s*(.*)$/i.exec(termo);
   const mult = partes ? lerQtd(partes[1]) : null;
   const busca = partes ? partes[2]! : termo;
-  const q = useDados<{ exato: boolean; quantidade?: number; itens: Prod[] }>(`/produtos/busca?q=${encodeURIComponent(busca.trim())}`);
+  const q = useDados<{ exato: boolean; quantidade?: number; embalagem_id?: number; itens: Prod[] }>(`/produtos/busca?q=${encodeURIComponent(busca.trim())}`);
   const cx = useDados<{ aberto: any }>('/caixa');
   const livre = !pausado && !tela && !editar && !feita;
   const focar = () => setTimeout(() => campo.current?.focus(), 30);
   useEffect(() => { if (livre && matchMedia('(min-width: 961px)').matches) focar(); }, [livre]);
 
-  const adicionar = (p: Prod, quantidade = 1000) => {
-    if (!p.fracionado && quantidade % 1000) return avisarErro(`${p.nome} é vendido inteiro, não por fração.`);
+  const adicionar = ({ p, e }: Opcao, quantidade = 1000) => {
+    if ((e || !p.fracionado) && quantidade % 1000) return avisarErro(`${nomeDe({ p, e })} é vendido inteiro, não por fração.`);
     setC((a) => {
-      const ja = a.itens.find((i) => i.p.id === p.id && i.preco === null);
+      const ja = a.itens.find((i) => i.p.id === p.id && (i.e?.id ?? null) === (e?.id ?? null) && i.preco === null);
       if (ja) { setAtivo(ja.chave); return { ...a, itens: a.itens.map((i) => (i === ja ? { ...i, p, quantidade: i.quantidade + quantidade } : i)) }; }
-      const i = { chave: uid(), p, quantidade, preco: null };
+      const i: Item = { chave: uid(), p, e, quantidade, preco: null };
       setAtivo(i.chave);
       return { ...a, itens: [...a.itens, i] };
     });
     setT(''); setSel(0);
   };
   /** Granel digitado sem peso abre a janela para informar o peso ou o valor em reais. */
-  const escolher = (p: Prod, quantidade?: number | null) => {
-    if (quantidade) adicionar(p, quantidade);
-    else if (p.fracionado) { setEditar({ chave: '', p, quantidade: 1000, preco: null }); setT(''); }
-    else adicionar(p);
+  const escolher = (o: Opcao, quantidade?: number | null) => {
+    if (quantidade) adicionar(o, quantidade);
+    else if (!o.e && o.p.fracionado) { setEditar({ chave: '', ...o, quantidade: 1000, preco: null }); setT(''); }
+    else adicionar(o);
   };
   const confirmar = async () => {
     const texto = campo.current?.value.trim() ?? '';
@@ -127,9 +132,9 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
     try {
       // Leitor de código de barras é mais rápido que a busca da tela: consulta na hora.
       const r = b === busca.trim() && q.data && !q.isPlaceholderData ? q.data : await qc.fetchQuery({ queryKey: [`/produtos/busca?q=${encodeURIComponent(b)}`], queryFn: () => pegar(`/produtos/busca?q=${encodeURIComponent(b)}`), staleTime: 0 });
-      const p = r.exato ? r.itens[0] : r.itens[sel];
-      if (!p) return avisarErro(`Nenhum produto encontrado para “${b}”.`);
-      escolher(p, r.quantidade ?? n);
+      const o = opcoesDe(r)[sel];
+      if (!o) return avisarErro(`Nenhum produto encontrado para “${b}”.`);
+      escolher(o, r.quantidade ?? n);
     } catch (e) { avisarErro(e); }
   };
   const mudar = (chave: string, f: (i: Item) => Item | null) => setC((a) => ({ ...a, itens: a.itens.flatMap((i) => (i.chave === chave ? (f(i) ?? []) : i)) }));
@@ -151,11 +156,11 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
     const rs: any[] = [];
     const itens = c.itens.map((i) => {
       const r = receitas[i.chave];
-      if (!r) return { produto_id: i.p.id, quantidade: i.quantidade, preco: i.preco };
+      if (!r) return { produto_id: i.p.id, embalagem_id: i.e?.id, quantidade: i.quantidade, preco: i.preco };
       const s = JSON.stringify(r);
       let n = rs.findIndex((x) => JSON.stringify(x) === s);
       if (n < 0) n = rs.push(r) - 1;
-      return { produto_id: i.p.id, quantidade: i.quantidade, preco: i.preco, receita: n };
+      return { produto_id: i.p.id, embalagem_id: i.e?.id, quantidade: i.quantidade, preco: i.preco, receita: n };
     });
     return { chave: c.chave, cliente_id: c.cliente?.id ?? null, vendedor_id: c.vendedor_id, orcamento_id: c.orcamento_id, desconto, frete: c.frete, obs: c.obs, retirado_por: c.retirado_por, doc_nota: c.doc_nota, entrega: c.entrega, itens, receitas: rs };
   };
@@ -186,8 +191,11 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
           const p = (await pegar(`/produtos/busca?q=${encodeURIComponent(i.codigo)}`)).itens.find((x: Prod) => x.id === i.produto_id);
           if (!p) { avisarErro(`${i.nome} não está mais disponível.`); continue; }
           // No orçamento vale o preço combinado; ao repetir, vale o preço de hoje.
-          const auto = precoAutomatico(p, i.quantidade).preco;
-          itens.push({ chave: uid(), p, quantidade: i.quantidade, preco: orc && i.preco !== auto ? i.preco : null });
+          const e: Embalagem | null = i.embalagem_id ? p.embalagens.find((x: Embalagem) => x.id === i.embalagem_id && x.fator === i.emb_fator) ?? null : null;
+          if (i.embalagem_id && !e) avisarErro(`${i.nome} não é mais vendido em ${i.emb_nome}. Confira a quantidade e o preço.`);
+          const quantidade = e ? comoVendido(i).quantidade : i.quantidade;
+          const auto = precoVenda(p, e, quantidade).preco;
+          itens.push({ chave: uid(), p, e, quantidade, preco: orc && i.preco !== auto && (e || !i.embalagem_id) ? i.preco : null });
         }
         const cliente = v.cliente_id ? (await pegar(`/clientes?q=${encodeURIComponent(v.cliente)}&tam=50`)).itens.find((x: Cli) => x.id === v.cliente_id) ?? null : null;
         setC((a) => { if (a.itens.length) setEspera((e) => [...e, a]); return { ...novo(), itens, cliente, desconto: orc ? v.desconto : 0, frete: orc ? v.frete : 0, obs: orc ? v.obs ?? '' : '', orcamento_id: orc ? v.id : null }; });
@@ -205,7 +213,9 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   };
   useEffect(() => { const f = (e: KeyboardEvent) => teclas.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, []);
 
-  const lista = q.data?.itens ?? [];
+  const lista = opcoesDe(q.data);
+  /** Solto e em sacos, tudo sai do mesmo saldo. */
+  const pedido = (p: Prod) => c.itens.reduce((s, i) => s + (i.p.id === p.id ? paraEstoque(i.e, i.quantidade) : 0), 0);
   return (
     <div className="pdv">
       <div className="barra">
@@ -224,13 +234,13 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
           </div>
           {busca.trim() ? (
             <div className="achados">
-              {lista.map((p, i) => <Achado key={p.id} p={p} on={i === sel} aoClicar={() => escolher(p, q.data?.quantidade ?? mult)} />)}
+              {lista.map((o, i) => <Achado key={`${o.p.id}/${o.e?.id ?? 0}`} {...o} on={i === sel} aoClicar={() => escolher(o, q.data?.quantidade ?? mult)} />)}
               {q.data && !q.isPlaceholderData && !lista.length && <div className="vazio">Nenhum produto com “{busca}”.{pode('produtos.editar') && <Link className="bt" to="/produtos/novo">Cadastrar produto</Link>}</div>}
             </div>
           ) : (
             <div className="achados">
               {!!lista.length && <span className="fraco">Mais usados. Marque produtos como favoritos no cadastro para aparecerem aqui.</span>}
-              <div className="favs">{lista.map((p) => <button key={p.id} className="fav" onClick={() => escolher(p)}><span className="forte">{p.nome}</span><span className="linha entre"><span className="num forte bom">{reais(precoAutomatico(p, 0).preco)}<span className="fraco mini"> /{p.unidade}</span></span></span></button>)}</div>
+              <div className="favs">{(q.data?.itens ?? []).map((p) => <button key={p.id} className="fav" onClick={() => (p.embalagens?.length ? setEditar({ chave: '', p, e: null, quantidade: 1000, preco: null }) : escolher({ p, e: null }))}><span className="forte">{p.nome}</span><span className="linha entre"><span className="num forte bom">{reais(precoVenda(p, null, 0).preco)}<span className="fraco mini"> /{p.unidade}</span></span>{!!p.embalagens?.length && <span className="fraco mini">+ {p.embalagens.length} {p.embalagens.length === 1 ? 'embalagem' : 'embalagens'}</span>}</span></button>)}</div>
               {q.data && !lista.length && <div className="vazio">Digite ou passe um produto para começar.<span>Dica: <kbd>3*enxada</kbd> lança três enxadas de uma vez.</span></div>}
             </div>
           )}
@@ -243,23 +253,23 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
           <div className="itens">
             {!c.itens.length && <div className="vazio"><ShoppingCart size={30} />Os produtos da venda aparecem aqui.</div>}
             {c.itens.map((i) => {
-              const a = precoAutomatico(i.p, i.quantidade);
+              const a = precoVenda(i.p, i.e, i.quantidade);
               return (
                 <div key={i.chave} className={`item ${ativo === i.chave ? 'on' : ''}`} onClick={() => setAtivo(i.chave)}>
-                  <div><div className="forte">{i.p.nome}</div>
+                  <div><div className="forte">{nomeDe(i)}</div>
                     <div className="linha mini" style={{ gap: 6 }}>
                       {i.preco !== null ? <span className="selo info">Preço alterado</span> : a.motivo === 'atacado' ? <span className="selo bom">Atacado</span> : a.motivo === 'promocao' && <span className="selo bom">Promoção</span>}
                       {i.p.exige_receita !== 'nao' && <button className={`selo ${receitas[i.chave] ? 'bom' : 'alerta'}`} style={{ border: 0 }} onClick={() => setTela('receita')}>{receitas[i.chave] ? 'Receita informada' : 'Exige receita'}</button>}
-                      {!!i.p.controla_estoque && i.quantidade > i.p.disponivel && <span className="selo ruim">Só há {qtd(i.p.disponivel)}</span>}
+                      {!!i.p.controla_estoque && pedido(i.p) > i.p.disponivel && <span className="selo ruim">Só há {qtd(i.p.disponivel)} {i.p.unidade}</span>}
                     </div></div>
                   <div className="num forte dir">{reais(totalDe(i))}</div>
                   <div className="linha">
                     <div className="qtd"><button onClick={() => mudar(i.chave, (x) => (x.quantidade > 1000 ? { ...x, quantidade: x.quantidade - 1000 } : null))} aria-label="Diminuir"><Minus size={15} /></button>
-                      <button style={{ width: 'auto', minWidth: 62, padding: '0 8px' }} className="num forte" onClick={() => setEditar(i)}>{qtd(i.quantidade)} {i.p.unidade}</button>
+                      <button style={{ width: 'auto', minWidth: 62, padding: '0 8px' }} className="num forte" onClick={() => setEditar(i)}>{qtd(i.quantidade)} {i.e?.unidade ?? i.p.unidade}</button>
                       <button onClick={() => mudar(i.chave, (x) => ({ ...x, quantidade: x.quantidade + 1000 }))} aria-label="Aumentar"><Plus size={15} /></button></div>
                     <button className="bt leve p num fraco" onClick={() => setEditar(i)}>× {reais(precoDe(i))}</button>
                   </div>
-                  <button className="bt leve p" onClick={() => mudar(i.chave, () => null)} aria-label={`Tirar ${i.p.nome}`}><Trash2 size={16} /></button>
+                  <button className="bt leve p" onClick={() => mudar(i.chave, () => null)} aria-label={`Tirar ${nomeDe(i)}`}><Trash2 size={16} /></button>
                 </div>
               );
             })}
@@ -280,46 +290,51 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
       </div>
       <div className="atalhos">{[['F2', 'produto'], ['F3', 'cliente'], ['F4', 'desconto'], ['F6', 'quantidade e preço'], ['F7', 'guardar venda'], ['F8', 'orçamento'], ['F9', 'receber'], ['F10', 'trocar vendedor'], ['3*nome', 'várias unidades']].map(([a, b]) => <span key={a}><kbd>{a}</kbd> {b}</span>)}</div>
 
-      {editar && <EditarItem item={editar} aoFechar={() => setEditar(null)} aoSalvar={(quantidade, preco) => { if (editar.chave) mudar(editar.chave, (x) => ({ ...x, quantidade, preco })); else adicionar(editar.p, quantidade); setEditar(null); }} />}
+      {editar && <EditarItem item={editar} aoFechar={() => setEditar(null)} aoSalvar={(e, quantidade, preco) => { if (editar.chave) mudar(editar.chave, (x) => ({ ...x, e, quantidade, preco })); else adicionar({ p: editar.p, e }, quantidade); setEditar(null); }} />}
       {tela === 'cliente' && <EscolherCliente atual={c.cliente} aoFechar={() => setTela(null)} aoEscolher={(cliente) => { setC({ ...c, cliente }); setTela(null); }} />}
       {tela === 'desconto' && <Desconto subtotal={subtotal} atual={desconto} aoFechar={() => setTela(null)} aoSalvar={(d) => { setC({ ...c, desconto: d }); setTela(null); }} />}
       {tela === 'mais' && <Mais c={c} aoFechar={() => setTela(null)} aoSalvar={(x) => { setC({ ...c, ...x }); setTela(null); }} />}
       {tela === 'caixa' && <AbrirCaixa aoFechar={() => setTela(null)} aoAbrir={() => { void cx.refetch(); setTela(null); }} />}
       {tela === 'receita' && <FormReceita itens={comReceita} valores={receitas} cliente={c.cliente} aoFechar={() => setTela(null)} aoSalvar={(r) => { setReceitas(r); setTela(null); avisar('Receita anotada na venda.'); }} />}
-      {tela === 'espera' && <Janela titulo="Vendas em espera" aoFechar={() => setTela(null)}><div className="pilha p">{espera.map((e, n) => <div key={e.chave} className="linha fixa"><button className="bt cresce" style={{ justifyContent: 'space-between' }} onClick={() => { setEspera([...espera.filter((x) => x !== e), ...(c.itens.length ? [c] : [])]); setC(e); setReceitas({}); setTela(null); }}><span className="corta">{e.cliente?.nome ?? `Cliente ${n + 1}`}: {e.itens.map((i) => i.p.nome).join(', ')}</span><span className="num">{reais(e.itens.reduce((s, i) => s + totalDe(i), 0))}</span></button><button className="bt leve" aria-label="Descartar" onClick={() => setEspera(espera.filter((x) => x !== e))}><Trash2 size={16} /></button></div>)}{!espera.length && <p className="fraco">Nenhuma venda guardada.</p>}</div></Janela>}
+      {tela === 'espera' && <Janela titulo="Vendas em espera" aoFechar={() => setTela(null)}><div className="pilha p">{espera.map((e, n) => <div key={e.chave} className="linha fixa"><button className="bt cresce" style={{ justifyContent: 'space-between' }} onClick={() => { setEspera([...espera.filter((x) => x !== e), ...(c.itens.length ? [c] : [])]); setC(e); setReceitas({}); setTela(null); }}><span className="corta">{e.cliente?.nome ?? `Cliente ${n + 1}`}: {e.itens.map(nomeDe).join(', ')}</span><span className="num">{reais(e.itens.reduce((s, i) => s + totalDe(i), 0))}</span></button><button className="bt leve" aria-label="Descartar" onClick={() => setEspera(espera.filter((x) => x !== e))}><Trash2 size={16} /></button></div>)}{!espera.length && <p className="fraco">Nenhuma venda guardada.</p>}</div></Janela>}
       {tela === 'pagar' && <Pagar total={total} cliente={c.cliente} pedido={corpo} chave={c.chave} aoFechar={() => setTela(null)} pedirCliente={() => setTela('cliente')} aoConcluir={(r) => { setFeita({ ...r, total, cliente: c.cliente }); tirar(); setTela(null); setVerCarrinho(false); void qc.invalidateQueries(); }} />}
       {feita && <Concluida v={feita} aoFechar={() => { setFeita(null); aoTerminar(); }} />}
     </div>
   );
 }
 
-function Achado({ p, on, aoClicar }: { p: Prod; on: boolean; aoClicar: () => void }) {
-  const a = precoAutomatico(p, 0);
+function Achado({ p, e, on, aoClicar }: Opcao & { on: boolean; aoClicar: () => void }) {
+  const a = precoVenda(p, e, 0);
+  const cheias = e ? Math.floor(p.disponivel / e.fator) : 0;
   const l = p.proximo_lote;
   return (
     <button className={`achado ${on ? 'on' : ''}`} onClick={aoClicar}>
-      <span className="forte">{p.nome}</span><span className="preco num dir">{reais(a.preco)}<span className="fraco mini"> /{p.unidade}</span></span>
+      <span className="forte">{p.nome}{e && <span className="selo info" style={{ marginLeft: 8 }}>{e.nome}</span>}</span><span className="preco num dir">{reais(a.preco)}<span className="fraco mini"> /{e?.unidade ?? p.unidade}</span></span>
       <span className="linha mini fraco" style={{ gap: 6 }}><span>Cód. {p.codigo}</span>{p.local && <span>· {p.local}</span>}{l?.validade && <span>· vence {l.validade.slice(5, 7)}/{l.validade.slice(0, 4)}</span>}
-        {p.exige_receita !== 'nao' && <span className="selo alerta">{RECEITAS[p.exige_receita]}</span>}{a.motivo === 'promocao' && <span className="selo bom">Promoção, era {reais(p.preco)}</span>}{p.preco_atacado && p.qtd_atacado && <span className="selo">{reais(p.preco_atacado)} a partir de {qtd(p.qtd_atacado)}</span>}{p.carencia && <span>· Carência: {p.carencia}</span>}</span>
-      <span className="mini num dir">{p.controla_estoque ? p.disponivel > 0 ? <span className="fraco">{qtd(p.disponivel)} {p.unidade} em estoque</span> : <span className="ruim forte">Sem estoque</span> : ''}</span>
+        {p.exige_receita !== 'nao' && <span className="selo alerta">{RECEITAS[p.exige_receita]}</span>}{a.motivo === 'promocao' && <span className="selo bom">Promoção, era {reais(e ? e.preco ?? Math.round((p.preco * e.fator) / 1000) : p.preco)}</span>}{e && <span className="num">· {reais(Math.round((a.preco * 1000) / e.fator))} por {p.unidade}</span>}{!e && p.preco_atacado && p.qtd_atacado && <span className="selo">{reais(p.preco_atacado)} a partir de {qtd(p.qtd_atacado)}</span>}{p.carencia && <span>· Carência: {p.carencia}</span>}</span>
+      <span className="mini num dir">{p.controla_estoque ? (e ? cheias > 0 : p.disponivel > 0) ? <span className="fraco">{e ? `${cheias} ${e.unidade}` : `${qtd(p.disponivel)} ${p.unidade}`} em estoque</span> : <span className="ruim forte">Sem estoque</span> : ''}</span>
     </button>
   );
 }
 
-function EditarItem({ item, aoFechar, aoSalvar }: { item: Item; aoFechar: () => void; aoSalvar: (q: number, preco: number | null) => void }) {
-  const [quantidade, setQ] = useState<number | null>(item.chave ? item.quantidade : null);
-  const auto = precoAutomatico(item.p, quantidade ?? 0).preco;
+function EditarItem({ item, aoFechar, aoSalvar }: { item: Item; aoFechar: () => void; aoSalvar: (e: Embalagem | null, q: number, preco: number | null) => void }) {
+  const [e, setE] = useState<Embalagem | null>(item.e ?? null);
+  const [quantidade, setQ] = useState<number | null>(item.chave || !item.p.fracionado ? item.quantidade : null);
+  const auto = precoVenda(item.p, e, quantidade ?? 0).preco;
+  const un = e?.unidade ?? item.p.unidade;
+  const solto = !e && !!item.p.fracionado;
   const [preco, setPreco] = useState<number | null>(item.preco);
   const [valor, setValor] = useState<number | null>(null);
   const [vp, setVp] = useState(0);
   const fim = preco ?? auto;
   return (
-    <JanelaForm titulo={item.p.nome} aoFechar={aoFechar} botao={item.chave ? 'Atualizar' : 'Adicionar'} aoGravar={() => { if (!quantidade || quantidade <= 0) return avisarErro('Informe a quantidade.'); if (!item.p.fracionado && quantidade % 1000) return avisarErro('Este produto é vendido inteiro.'); aoSalvar(quantidade, preco === auto ? null : preco); }}>
+    <JanelaForm titulo={item.p.nome} aoFechar={aoFechar} botao={item.chave ? 'Atualizar' : 'Adicionar'} aoGravar={() => { if (!quantidade || quantidade <= 0) return avisarErro('Informe a quantidade.'); if (!solto && quantidade % 1000) return avisarErro('Informe uma quantidade inteira.'); aoSalvar(e, quantidade, preco === auto ? null : preco); }}>
       <div className="form">
-        <Campo rotulo={`Quantidade (${item.p.unidade})`} classe="c6"><Numero key={`q${vp}`} casas={3} valor={quantidade} aoMudar={(v) => { setQ(v); setValor(null); }} className="grande" autoFocus /></Campo>
-        {item.p.fracionado ? <Campo rotulo="Ou o valor em R$" classe="c6" dica="“Me vê vinte reais de milho”"><Numero valor={valor} aoMudar={(v) => { setValor(v); if (v && fim) { setQ(Math.round((v * 1000) / fim)); setVp((x) => x + 1); } }} className="grande" /></Campo> : <Campo rotulo="Preço unitário" classe="c6" dica={`Preço automático: ${reais(auto)}`}><Numero valor={fim} aoMudar={(v) => setPreco(v)} className="grande" /></Campo>}
-        {!!item.p.fracionado && !!item.chave && <Campo rotulo={`Preço por ${item.p.unidade}`} classe="c6" dica={`Preço automático: ${reais(auto)}`}><Numero valor={fim} aoMudar={(v) => setPreco(v)} /></Campo>}
-        <div className="linha entre"><span className="fraco">{qtd(quantidade ?? 0)} {item.p.unidade} × {reais(fim)}</span><b className="num" style={{ fontSize: 24 }}>{reais(totalItem(fim, quantidade ?? 0))}</b></div>
+        {!!item.p.embalagens?.length && <div className="jeitos">{[null, ...item.p.embalagens].map((x) => <button type="button" key={x?.id ?? 0} aria-pressed={x?.id === e?.id} onClick={() => { setE(x); setPreco(null); setValor(null); setQ(x || !item.p.fracionado ? 1000 : null); setVp((n) => n + 1); }}><b>{x?.nome ?? (item.p.fracionado ? `Solto, por ${item.p.unidade}` : item.p.unidade)}</b><span className="num">{reais(precoVenda(item.p, x, 0).preco)}</span></button>)}</div>}
+        <Campo rotulo={`Quantidade (${un})`} classe="c6"><Numero key={`q${vp}`} casas={3} valor={quantidade} aoMudar={(v) => { setQ(v); setValor(null); }} className="grande" autoFocus /></Campo>
+        {solto ? <Campo rotulo="Ou o valor em R$" classe="c6" dica="“Me vê vinte reais de milho”"><Numero valor={valor} aoMudar={(v) => { setValor(v); if (v && fim) { setQ(Math.round((v * 1000) / fim)); setVp((x) => x + 1); } }} className="grande" /></Campo> : <Campo rotulo="Preço unitário" classe="c6" dica={`Preço automático: ${reais(auto)}`}><Numero valor={fim} aoMudar={(v) => setPreco(v)} className="grande" /></Campo>}
+        {solto && !!item.chave && <Campo rotulo={`Preço por ${item.p.unidade}`} classe="c6" dica={`Preço automático: ${reais(auto)}`}><Numero valor={fim} aoMudar={(v) => setPreco(v)} /></Campo>}
+        <div className="linha entre"><span className="fraco">{qtd(quantidade ?? 0)} {un} × {reais(fim)}{e && <><br />Sai do estoque: {qtd(paraEstoque(e, quantidade ?? 0))} {item.p.unidade}</>}</span><b className="num" style={{ fontSize: 24 }}>{reais(totalItem(fim, quantidade ?? 0))}</b></div>
         {item.p.indicacao && <p className="fraco mini pre">{item.p.indicacao}</p>}
       </div>
     </JanelaForm>
@@ -349,7 +364,7 @@ function Desconto({ subtotal, atual, aoFechar, aoSalvar }: { subtotal: number; a
         <Segmento valor={tipo} aoMudar={(x) => { setTipo(x); setV(null); }} opcoes={[['pct', 'Em %'], ['valor', 'Em R$'], ['final', 'Fechar por']]} />
         <Numero key={tipo} valor={v} aoMudar={setV} className="grande" autoFocus aria-label="Desconto" />
         <div className="linha entre"><span>De {reais(subtotal)} por</span><b className="num" style={{ fontSize: 24 }}>{reais(subtotal - d)}</b></div>
-        {p > eu.desconto_max && <Faixa tipo="alerta">São {pct(p)} de desconto, acima do seu limite de {pct(eu.desconto_max)}. Um gerente vai precisar liberar.</Faixa>}
+        {p > eu.desconto_max && <Faixa tipo="alerta">São {pct(p)} de desconto, acima do seu limite de {pct(eu.desconto_max)}. Só o acesso master pode liberar.</Faixa>}
       </div>
     </JanelaForm>
   );

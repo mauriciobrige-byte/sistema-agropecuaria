@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { formataDoc, lerChave } from '../../../shared/documentos.ts';
 import { dataBr, dataHoraBr, margemDe, pct, precoPorMargem, qtd, ratear, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
-import { UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
+import { type Embalagem, UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
 import { avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { CampoChave, type Parc, Parcelas } from '../componentes/documentos.tsx';
 import { api, consulta, pegar } from '../lib/api.ts';
@@ -80,7 +80,7 @@ export function NovaDespesa() {
   );
 }
 
-type It = { k: number; codigo: string | null; nomeNota: string; produto: any; novo: any; quantidade: number | null; fator: number; valor: number | null; acrescimo: number; desconto: number; lote: string | null; validade: string | null; preco: number | null; varios?: boolean };
+type It = { k: number; codigo: string | null; nomeNota: string; produto: any; novo: any; quantidade: number | null; fator: number; valor: number | null; acrescimo: number; desconto: number; lote: string | null; validade: string | null; preco: number | null; precosEmb?: Record<number, number | null>; varios?: boolean };
 let seq = 0;
 const vazio = (): It => ({ k: ++seq, codigo: null, nomeNota: '', produto: null, novo: null, quantidade: 1000, fator: 1000, valor: null, acrescimo: 0, desconto: 0, lote: null, validade: null, preco: null });
 
@@ -131,7 +131,7 @@ export function NovaCompra() {
     if (semLote) return avisarErro(`Informe o lote de “${semLote.produto?.nome ?? semLote.novo.nome}”.`);
     g.mutate(['POST', '/compras', {
       fornecedor_id: n.fornecedor.id, fornecedor: n.fornecedor.id ? null : n.fornecedor, numero: n.numero, serie: n.serie, chave: n.chave || null, emissao: n.emissao || undefined, frete: n.frete || 0, xml: n.xml, parcelas: parc,
-      itens: itens.map((i) => ({ produto_id: i.produto?.id ?? null, novo: i.produto ? null : { ...i.novo, preco: i.preco ?? 0, fracionado: UNIDADES_FRACIONADAS.includes(i.novo.unidade) }, codigo_fornecedor: i.codigo, quantidade: i.quantidade, fator: i.fator, valor: i.valor, acrescimo: i.acrescimo, desconto: i.desconto, lote: i.lote, validade: i.validade || null, preco_novo: i.produto ? i.preco : null })),
+      itens: itens.map((i) => ({ produto_id: i.produto?.id ?? null, novo: i.produto ? null : { ...i.novo, preco: i.preco ?? 0, fracionado: UNIDADES_FRACIONADAS.includes(i.novo.unidade) }, codigo_fornecedor: i.codigo, quantidade: i.quantidade, fator: i.fator, valor: i.valor, acrescimo: i.acrescimo, desconto: i.desconto, lote: i.lote, validade: i.validade || null, preco_novo: i.produto ? i.preco : null, precos_embalagens: Object.entries(i.precosEmb ?? {}).filter(([, v]) => v).map(([id, preco]) => ({ id: Number(id), preco: preco! })) })),
     }]);
   };
   return (
@@ -151,15 +151,17 @@ export function NovaCompra() {
             <div className="linha entre"><div className="cresce"><b>{i.nomeNota || `Item ${k + 1}`}</b> {i.produto ? <span className="selo bom">Já cadastrado</span> : i.novo ? <span className="selo info">Produto novo</span> : null}</div>{n.manual && <button className="bt p leve" aria-label="Tirar item" onClick={() => setItens(itens.filter((x) => x !== i))}><Trash2 size={16} /></button>}</div>
             {i.varios && <Faixa tipo="alerta">Este item veio com mais de um lote. Foi preenchido só o primeiro; confira as embalagens.</Faixa>}
             <div className="form">
-              <Campo rotulo="Produto no seu cadastro" classe="c6" dica={!i.produto && i.novo && 'Se você já tem este produto, busque aqui para não duplicar.'}><Escolher url="/produtos" placeholder="Buscar produto" valor={i.produto?.nome} aoEscolher={(x: any) => mudar(i.k, { produto: x ? { ...x, margem: x.margem ?? cats.data?.find((y) => y.id === x.categoria_id)?.margem } : null, preco: null, novo: x ? null : { nome: i.nomeNota, unidade: 'UN', perfil_fiscal_id: fis.data?.[0]?.id ?? null } })} /></Campo>
+              <Campo rotulo="Produto no seu cadastro" classe="c6" dica={!i.produto && i.novo && 'Se você já tem este produto, busque aqui para não duplicar.'}><Escolher url="/produtos" placeholder="Buscar produto" valor={i.produto?.nome} aoEscolher={(x: any) => mudar(i.k, { produto: x ? { ...x, margem: x.margem ?? cats.data?.find((y) => y.id === x.categoria_id)?.margem } : null, preco: null, precosEmb: {}, novo: x ? null : { nome: i.nomeNota, unidade: 'UN', perfil_fiscal_id: fis.data?.[0]?.id ?? null } })} /></Campo>
               {!i.produto && i.novo && <><Campo rotulo="Nome do produto novo" classe="c6"><Texto valor={i.novo.nome} aoMudar={(nome) => mudar(i.k, { novo: { ...i.novo, nome } })} /></Campo><Campo rotulo="Categoria" classe="c4"><Lista vazio="Sem categoria" valor={i.novo.categoria_id} aoMudar={(v) => mudar(i.k, { novo: { ...i.novo, categoria_id: v ? Number(v) : null } })} opcoes={(cats.data ?? []).map((x) => [x.id, x.nome])} /></Campo><Campo rotulo="Vendido por" classe="c2"><Lista valor={i.novo.unidade} aoMudar={(unidade) => mudar(i.k, { novo: { ...i.novo, unidade } })} opcoes={UNIDADES.map((u) => [u, u])} /></Campo><div className="c6" style={{ alignSelf: 'end', paddingBottom: 9 }}><Marcar valor={i.novo.controla_lote} aoMudar={(controla_lote) => mudar(i.k, { novo: { ...i.novo, controla_lote } })}>Controlar lote e validade</Marcar></div></>}
               {!i.produto && !i.novo && <div className="c6" style={{ alignSelf: 'end' }}><button className="bt" onClick={() => mudar(i.k, { novo: { nome: '', unidade: 'UN', perfil_fiscal_id: fis.data?.[0]?.id ?? null } })}><Plus size={16} />Cadastrar novo</button></div>}
               <Campo rotulo="Veio na nota" classe="c2"><Numero casas={3} valor={i.quantidade} aoMudar={(quantidade) => mudar(i.k, { quantidade })} /></Campo>
+              {!!i.produto?.embalagens?.length && <Campo rotulo="Veio em" classe="c3"><Lista valor={i.produto.embalagens.some((e: Embalagem) => e.fator === i.fator) || i.fator === 1000 ? i.fator : ''} vazio={i.fator !== 1000 && !i.produto.embalagens.some((e: Embalagem) => e.fator === i.fator) ? 'Outra' : undefined} aoMudar={(v) => v && mudar(i.k, { fator: Number(v) })} opcoes={[[1000, `Solto (${un})`], ...i.produto.embalagens.map((e: Embalagem) => [e.fator, e.nome] as [number, string])]} /></Campo>}
               <Campo rotulo={`${un} em cada`} classe="c2" dica={i.fator !== 1000 && `Entram ${qtd(Math.round(((i.quantidade ?? 0) * i.fator) / 1000))} ${un}`}><Numero casas={3} valor={i.fator} aoMudar={(v) => mudar(i.k, { fator: v || 1000 })} title="Fardo com 10 sacos: digite 10" /></Campo>
               <Campo rotulo="Valor total" classe="c2" dica={i.acrescimo > 0 && `+ ${reais(i.acrescimo)} de IPI, ST e frete`}><Numero valor={i.valor} aoMudar={(valor) => mudar(i.k, { valor })} /></Campo>
               {!!lote && <><Campo rotulo="Lote" classe="c3"><Texto valor={i.lote} aoMudar={(x) => mudar(i.k, { lote: x })} /></Campo><Campo rotulo="Validade" classe="c3"><Texto type="date" valor={i.validade} aoMudar={(validade) => mudar(i.k, { validade })} /></Campo></>}
               <Campo rotulo="Preço de venda" classe="c3" dica={<span className="num">Custo {reaisCusto(c)}{preco > 0 && c > 0 && <>, margem <span className={margemDe(preco, c) < 500 ? 'ruim forte' : ''}>{pct(Math.round(margemDe(preco, c) / 10) * 10)}</span></>}</span>}><Numero valor={preco} aoMudar={(v) => mudar(i.k, { preco: v })} /></Campo>
               {sug && sug !== preco && <div className="c3" style={{ alignSelf: 'center' }}><button className="bt p" onClick={() => mudar(i.k, { preco: sug })}>Sugestão: {reais(sug)}</button></div>}
+              {!i.produto?.embalagens ? null : i.produto.embalagens.filter((e: Embalagem) => e.preco !== null).map((e: Embalagem) => { const v = i.precosEmb?.[e.id] ?? e.preco!; const ce = Math.round((c * e.fator) / 1000); return <Campo key={e.id} rotulo={`Preço do ${e.nome}`} classe="c3" dica={c > 0 && <span className="num">Custo {reaisCusto(ce)}, margem <span className={margemDe(v, ce) < 500 ? 'ruim forte' : ''}>{pct(Math.round(margemDe(v, ce) / 10) * 10)}</span></span>}><Numero valor={v} aoMudar={(x) => mudar(i.k, { precosEmb: { ...i.precosEmb, [e.id]: x } })} /></Campo>; })}
             </div>
           </section>
         );

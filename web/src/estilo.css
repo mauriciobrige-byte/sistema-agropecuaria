@@ -86,7 +86,7 @@ textarea.ent { min-height: 76px; resize: vertical; }
 .marca-op small { display: block; color: var(--tinta2); }
 .form { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 13px; }
 .form > * { grid-column: span 12; }
-.c2 { grid-column: span 2 !important; } .c3 { grid-column: span 3 !important; } .c4 { grid-column: span 4 !important; } .c5 { grid-column: span 5 !important; } .c6 { grid-column: span 6 !important; } .c8 { grid-column: span 8 !important; } .c9 { grid-column: span 9 !important; }
+.c1 { grid-column: span 1 !important; padding-top: 24px; } .c2 { grid-column: span 2 !important; } .c3 { grid-column: span 3 !important; } .c4 { grid-column: span 4 !important; } .c5 { grid-column: span 5 !important; } .c6 { grid-column: span 6 !important; } .c8 { grid-column: span 8 !important; } .c9 { grid-column: span 9 !important; }
 .selo { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 99px; font-size: 12.5px; font-weight: 600; background: #e9eee7; color: var(--tinta2); white-space: nowrap; }
 .selo.bom { background: var(--verde-claro); color: var(--verde2); } .selo.ruim { background: var(--ruim-claro); color: var(--ruim); } .selo.alerta { background: var(--alerta-claro); color: var(--alerta); } .selo.info { background: var(--info-claro); color: var(--info); }
 .faixa { display: flex; gap: 10px; align-items: flex-start; padding: 11px 14px; border-radius: var(--raio); background: var(--info-claro); color: #16365c; }
@@ -222,7 +222,7 @@ footer:empty { display: none !important; }
   .pdv .barra { padding: 9px 10px; gap: 6px; } .pdv kbd, .pdv .fecha .bt.pri .mini { display: none; }
   .topo .menu { display: inline-flex; } .topo kbd, .topo .nome { display: none; }
   .conteudo { padding: 16px 14px 60px; }
-  .c2, .c3 { grid-column: span 6 !important; } .c4, .c5, .c6, .c8, .c9 { grid-column: span 12 !important; }
+  .c1 { padding-top: 0; } .c1, .c2, .c3 { grid-column: span 6 !important; } .c4, .c5, .c6, .c8, .c9 { grid-column: span 12 !important; }
   .pdv .meio { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
   .pdv .meio.carrinho .esq, .pdv .meio:not(.carrinho) .dirt { display: none; }
   .pdv .atalhos, .pdv .barra .some { display: none; }
@@ -233,5 +233,9 @@ footer:empty { display: none !important; }
 
 .permissoes { border: 1px solid var(--linha); border-radius: 10px; padding: 14px; margin: 0; align-content: start; min-width: 0; }
 .conta { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--linha); } .conta:last-child { border-bottom: 0; }
-.conta .qt { display: flex; align-items: center; gap: 6px; } .conta .qt .ent { width: 110px; text-align: right; }
-@media (max-width: 700px) { .conta { flex-wrap: wrap; } .conta > .cresce { flex-basis: 100%; } .conta .qt { flex: 1; } .conta .qt .ent { width: 100%; } }
+.qtdest { display: flex; align-items: center; gap: 6px; } .qtdest .ent { min-width: 80px; } .conta .qtdest .ent { width: 110px; text-align: right; }
+.partes { display: flex; flex-direction: column; gap: 6px; min-width: 250px; } .parte { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .partes .ent { width: 96px; text-align: right; }
+.embalagem { border-bottom: 1px solid var(--linha); padding-bottom: 12px; }
+.jeitos { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; } .jeitos button { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--linha2); border-radius: 10px; background: var(--papel); color: inherit; text-align: left; } .jeitos button[aria-pressed=true] { border-color: var(--verde); background: var(--verde-claro); }
+.medidor { flex: 1; min-width: 80px; height: 10px; border-radius: 5px; background: var(--linha); overflow: hidden; } .medidor i { display: block; height: 100%; border-radius: 5px; background: var(--verde); print-color-adjust: exact; }
+@media (max-width: 700px) { .conta { flex-wrap: wrap; } .conta > .cresce { flex-basis: 100%; } .conta .qt { flex: 1; } .conta .qtdest .ent { flex: 1; width: auto; } .partes { width: 100%; } }

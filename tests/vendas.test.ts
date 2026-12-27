@@ -83,14 +83,16 @@ test('receituário: controle especial, agronômica e prazo', () => {
   assert.equal(l.bd.valor('SELECT COUNT(*) FROM vendas'), 2);
 });
 
-test('desconto acima do limite precisa de gerente', () => {
+test('desconto acima do limite só com o Administrador', () => {
   const l = loja();
   const a = l.prod({ preco: 10_000 }, 9000);
   const cx = new Contexto(l.bd, usuario(l.bd, 'Caixa', 'Caixa'));
   caixa.abrir(cx, 0);
   const d = (desconto: number, preco?: number) => ({ itens: [{ produto_id: a, quantidade: 1000, preco }], desconto, pagamentos: din(10_000) });
   vendas.finalizar(cx, d(300));
-  assert.throws(() => vendas.finalizar(cx, d(301)), /Desconto acima/);
+  assert.throws(() => vendas.finalizar(cx, d(301)), /acesso master/);
+  // Nem quem tem limite maior libera.
+  assert.throws(() => vendas.finalizar(new Contexto(l.bd, cx.usuario, usuario(l.bd, 'Gerente', 'Gerente')), d(301)), /Gerente não tem o acesso master/);
   assert.throws(() => vendas.finalizar(cx, d(0, 9_900)), /autorização/);
   const liberado = new Contexto(l.bd, cx.usuario, l.dono.usuario);
   const v = vendas.finalizar(liberado, d(3000));

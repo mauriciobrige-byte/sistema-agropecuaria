@@ -55,6 +55,12 @@ export class Contexto {
       throw new Erro(motivo ?? `Você não tem permissão para: ${nomePermissao(p).toLowerCase()}.`, 403, 'AUTORIZACAO', { permissao: p });
     }
   }
+  /** Só o Administrador (acesso master). Nenhuma outra permissão substitui. */
+  exigirMaster(motivo: string) {
+    if (this.usuario.admin || this.autorizador?.admin) return;
+    const quem = this.autorizador ? `${this.autorizador.nome} não tem o acesso master. ` : '';
+    throw new Erro(`${quem}${motivo}`, 403, 'AUTORIZACAO', { permissao: 'master' });
+  }
   auditar(acao: string, entidade?: string, entidade_id?: number | null, detalhes?: Linha) {
     this.bd.inserir('auditoria', {
       quando: agora(), usuario_id: this.usuario.id, autorizador_id: this.autorizador?.id ?? null, acao, entidade, entidade_id,

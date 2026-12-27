@@ -51,7 +51,7 @@ export function rotasEstoque({ bd, rota }: Rotas) {
     return {
       ...i,
       itens: bd.todos('SELECT x.*, p.nome, p.codigo, p.unidade, p.custo4 FROM inventario_itens x JOIN produtos p ON p.id = x.produto_id WHERE x.inventario_id = ? ORDER BY x.contado_em DESC', id).map((x) => asCegas(c, x)),
-      faltam: bd.todos(`SELECT p.id, p.codigo, p.nome, p.local, p.unidade FROM produtos p WHERE p.ativo = 1 AND p.controla_estoque = 1 ${cat} AND NOT EXISTS (SELECT 1 FROM inventario_itens x WHERE x.inventario_id = ? AND x.produto_id = p.id) ORDER BY p.local IS NULL, p.local, p.nome LIMIT 1000`, ...(i.categoria_id ? [i.categoria_id, id] : [id])),
+      faltam: compras.comEmbalagens(bd, bd.todos(`SELECT p.id, p.codigo, p.nome, p.local, p.unidade FROM produtos p WHERE p.ativo = 1 AND p.controla_estoque = 1 ${cat} AND NOT EXISTS (SELECT 1 FROM inventario_itens x WHERE x.inventario_id = ? AND x.produto_id = p.id) ORDER BY p.local IS NULL, p.local, p.nome LIMIT 1000`, ...(i.categoria_id ? [i.categoria_id, id] : [id]))),
     };
   });
   rota('POST', '/inventarios/:id/contagem', 'estoque.inventario', ({ c, id, corpo }) => estoque.contarInventario(c, id, corpo.produto_id, corpo.contado), z.object({ produto_id: int, contado: pos }));
@@ -81,13 +81,13 @@ export function rotasEstoque({ bd, rota }: Rotas) {
   });
   rota('POST', '/compras/ler-xml', 'compras.gerir', ({ c, corpo }) => {
     const n = compras.lerXml(c, corpo.xml);
-    return { ...n, itens: n.itens.map((i) => ({ ...i, produto: i.produto_id ? bd.um('SELECT p.id, p.codigo, p.nome, p.unidade, p.preco, p.custo4, p.ultimo_custo4, p.controla_lote, COALESCE(p.margem, c.margem) AS margem FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id WHERE p.id = ?', i.produto_id) : null })) };
+    return { ...n, itens: n.itens.map((i) => ({ ...i, produto: i.produto_id ? compras.comEmbalagens(bd, [bd.um('SELECT p.id, p.codigo, p.nome, p.unidade, p.preco, p.custo4, p.ultimo_custo4, p.controla_lote, COALESCE(p.margem, c.margem) AS margem FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id WHERE p.id = ?', i.produto_id)!])[0] : null })) };
   }, z.object({ xml: z.string().min(50).max(5_000_000) }));
   const novo = z.object({ nome: curto.min(2), codigo: opc, ean: opc, unidade: curto, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), categoria_id: int.nullish(), perfil_fiscal_id: int.nullish(), preco: pos.default(0), controla_lote: bool.default(false), fracionado: bool.default(false), exige_receita: z.string().default('nao') });
   const fornecedor = z.object({ nome: curto, fantasia: opc, doc: opc, ie: opc, telefone: opc, cep: opc, logradouro: opc, numero: opc, bairro: opc, municipio: opc, uf: opc });
   rota('POST', '/compras', 'compras.gerir', ({ c, corpo }) => compras.lancar(c, corpo), z.object({
     fornecedor_id: int.nullish(), fornecedor: fornecedor.nullish(), numero: curto.optional(), serie: curto.optional(), chave: curto.nullish(), emissao: data.optional(), frete: pos.optional(), desconto: pos.optional(), obs: texto.optional(), xml: z.string().max(5_000_000).nullish(),
-    itens: z.array(z.object({ produto_id: int.nullish(), novo: novo.nullish(), codigo_fornecedor: curto.nullish(), quantidade: int.min(1), fator: int.min(1).optional(), valor: pos, acrescimo: pos.optional(), desconto: pos.optional(), lote: opc, validade: data.nullish(), preco_novo: pos.nullish() })).min(1).max(1000),
+    itens: z.array(z.object({ produto_id: int.nullish(), novo: novo.nullish(), codigo_fornecedor: curto.nullish(), quantidade: int.min(1), fator: int.min(1).optional(), valor: pos, acrescimo: pos.optional(), desconto: pos.optional(), lote: opc, validade: data.nullish(), preco_novo: pos.nullish(), precos_embalagens: z.array(z.object({ id: int, preco: pos })).max(20).optional() })).min(1).max(1000),
     parcelas: z.array(z.object({ vencimento: data, valor: pos, documento: curto.optional(), paga: z.boolean().optional(), codigo_barras: curto.nullish() })).max(60).optional(),
   }));
   /** Luz, frete, conserto, material de escritório: nota que vira conta a pagar e não mexe no estoque. */

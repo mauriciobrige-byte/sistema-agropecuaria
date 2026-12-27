@@ -6,6 +6,7 @@ import { nomeForma } from '../../../shared/regras.ts';
 import { Cartao, Estado, Pagina, periodoPadrao, useDados } from '../componentes/base.tsx';
 import { BarrasLista, BarrasPorDia } from '../componentes/graficos.tsx';
 import { usePode, useSessao } from '../lib/sessao.tsx';
+import { CartaoMeta, Medidor, situacaoMeta } from './Comparar.tsx';
 
 function Compara({ agora, antes, com }: { agora: number; antes: number; com: string }) {
   if (!antes) return <span className="fraco mini">{com.includes('semana') ? 'Sem vendas neste dia da semana passada' : 'Sem vendas no mês passado para comparar'}</span>;
@@ -33,6 +34,7 @@ export function Painel() {
           <div className="cartao dado"><span className="fraco">Vendas do mês</span><b className="num">{reais(d.mes.total)}</b><Compara agora={d.mes.total} antes={d.mes_anterior.total} com="que no mesmo período do mês passado" /></div>
           {d.mes.custo !== undefined && <div className="cartao dado"><span className="fraco">Lucro bruto do mês</span><b className="num">{reais(d.mes.total - d.mes.custo)}</b><span className="mini fraco">Margem de {pct(d.mes.total ? Math.round(((d.mes.total - d.mes.custo) / d.mes.total) * 1000) * 10 : 0)}</span></div>}
         </div>}
+        {!d.geral && d.metas?.map((x: any) => <CartaoMeta key={x.id} x={x} titulo="Sua meta do mês" />)}
         <div className="grade dois">
           <Cartao titulo="Precisa da sua atenção" dentro={false}>
             {d.notas_problema > 0 && <Alerta para="/notas?situacao=problema" icone={<FileWarning size={19} className="ruim" />}>{s(d.notas_problema, 'nota fiscal com problema', 'notas fiscais com problema')}</Alerta>}
@@ -50,6 +52,7 @@ export function Painel() {
             {![d.notas_problema, d.vencidos, d.pagar_hoje?.n, d.receber_vencido?.n, d.vencendo, d.acabando, d.a_pedir, d.diferencas, d.a_conferir, d.boletos_problema, d.entregas, d.lembretes].some((x) => x > 0) && <div className="vazio">Tudo em dia.</div>}
           </Cartao>
           {d.dias && <Cartao titulo="Vendas nos últimos 30 dias" acoes={pode('relatorios.ver') && <Link className="bt p" to="/comparar">Comparar meses e anos</Link>}><BarrasPorDia dados={d.dias} de={per.de} ate={per.ate} /></Cartao>}
+          {d.geral && d.metas?.length > 0 && <Cartao titulo="Metas do mês" acoes={<Link className="bt p" to="/comissoes?aba=metas">Ver metas</Link>}><div className="pilha">{d.metas.map((x: any) => <div key={x.id} className="pilha p"><div className="linha entre"><b>{x.nome}</b><span className="num">{reais(x.vendido)} de {reais(x.meta)}</span></div><Medidor pct={x.pct} /><span className={`mini num ${x.falta ? 'fraco' : 'bom forte'}`}>{situacaoMeta(x)}</span></div>)}</div></Cartao>}
           {d.top && <Cartao titulo="Mais vendidos do mês" acoes={<Link className="bt p" to="/relatorios/vendas_produto">Curva ABC</Link>}>{d.top.length ? <BarrasLista dados={d.top.map((x: any) => ({ chave: x.id, nome: x.nome, valor: x.total, texto: reais(x.total) }))} /> : <p className="fraco">Ainda sem vendas neste mês.</p>}</Cartao>}
           {d.formas && <Cartao titulo="Como os clientes pagaram no mês">{d.formas.length ? <BarrasLista dados={d.formas.map((x: any) => ({ chave: x.forma, nome: nomeForma(x.forma), valor: x.total, texto: reais(x.total) }))} /> : <p className="fraco">Ainda sem vendas neste mês.</p>}</Cartao>}
         </div>

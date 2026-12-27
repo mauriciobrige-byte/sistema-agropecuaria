@@ -14,7 +14,7 @@ import { curto, data, int, opc, periodo, pos, texto } from './comum.ts';
 const forma = z.enum(Object.keys(FORMAS) as [keyof typeof FORMAS, ...(keyof typeof FORMAS)[]]);
 const venda = z.object({
   chave: z.string().max(64).optional(), cliente_id: int.nullish(), vendedor_id: int.nullish(), orcamento_id: int.nullish(), desconto: pos.optional(), frete: pos.optional(), obs: texto.optional(), retirado_por: curto.optional(), doc_nota: curto.optional(),
-  itens: z.array(z.object({ produto_id: int, quantidade: int.min(1), preco: pos.nullish(), receita: pos.nullish() })).min(1, 'adicione um produto').max(500),
+  itens: z.array(z.object({ produto_id: int, embalagem_id: int.nullish(), quantidade: int.min(1), preco: pos.nullish(), receita: pos.nullish() })).min(1, 'adicione um produto').max(500),
   receitas: z.array(z.object({ tipo: curto, numero: curto, emissao: data, profissional: curto, registro: curto, uf: curto.optional(), art: curto.optional(), comprador: curto.optional(), comprador_doc: curto.optional(), propriedade: curto.optional(), alvo: curto.optional(), area: curto.optional(), obs: curto.optional(), retida: z.boolean().optional() })).max(50).optional(),
   pagamentos: z.array(z.object({ forma, valor: int.min(1), parcelas: int.min(1).max(48).optional(), detalhe: curto.optional(), vencimentos: z.array(z.object({ data, valor: int.min(1) })).max(48).optional() })).max(10).optional(),
   entrega: z.object({ data: data.optional(), endereco: curto.min(3, 'informe o endereço da entrega') }).nullish(),
@@ -79,7 +79,7 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   rota('GET', '/entregas', null, ({ c, q }) => {
     if (!c.pode('entregas.gerir')) c.exigir('vendas.criar');
     return bd.todos(`SELECT v.id, v.total, v.frete, v.vendedor_id, v.entrega_status, v.entrega_data, v.entrega_endereco, v.entregador, v.entregue_em, v.obs, c.nome AS cliente, c.telefone, c.propriedade,
-      (SELECT GROUP_CONCAT(printf('%g', i.quantidade/1000.0) || ' ' || i.unidade || ' ' || i.nome, char(10)) FROM venda_itens i WHERE i.venda_id = v.id) AS itens
+      (SELECT GROUP_CONCAT(printf('%g', i.quantidade*1.0/COALESCE(i.emb_fator, 1000)) || ' ' || COALESCE(i.emb_unidade, i.unidade) || ' ' || i.nome || COALESCE(' (' || i.emb_nome || ')', ''), char(10)) FROM venda_itens i WHERE i.venda_id = v.id) AS itens
       FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id WHERE v.status='concluida' ${c.pode('entregas.gerir') ? '' : `AND ${c.usuario.id} IN (v.vendedor_id, v.usuario_id)`} AND ${q.feitas === '1' ? `v.entrega_status = 'entregue'` : `v.entrega_status IN ('pendente','em_rota')`} ORDER BY ${q.feitas === '1' ? 'v.entregue_em DESC' : 'v.entrega_data, v.id'} LIMIT 200`).map((v) => { if (!c.pode('vendas.ver_todas') && v.vendedor_id !== c.usuario.id) delete v.total; return v; });
   });
   rota('PUT', '/entregas/:id', 'entregas.gerir', ({ c, id, corpo }) => {

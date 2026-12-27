@@ -3,7 +3,8 @@ import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { dataBr, dataHoraBr, pct, qtd, reais } from '../../../shared/numeros.ts';
 import { CAUSAS } from '../../../shared/regras.ts';
-import { avisar, avisarErro, Campo, Cartao, Escolher, Estado, Faixa, Janela, JanelaForm, Lista, Numero, Periodo, periodoPadrao, Segmento, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { avisar, avisarErro, Campo, Cartao, Escolher, Estado, Faixa, Janela, JanelaForm, Lista, Periodo, periodoPadrao, Segmento, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { QtdEstoque } from '../componentes/embalagens.tsx';
 import { consulta, imprimir } from '../lib/api.ts';
 import { usePode } from '../lib/sessao.tsx';
 
@@ -52,7 +53,7 @@ function Contar() {
         <div className="cresce"><div className="forte">{x.nome}</div><div className="mini fraco">{[`Cód. ${x.codigo}`, x.local && `Local: ${x.local}`, x.categoria].filter(Boolean).join(' · ')}</div>
           <div className="linha" style={{ gap: 6, marginTop: 4 }}>{x.status === 'recontar' && <span className="selo alerta">Segunda contagem</span>}{x.motivo && <span className={`selo ${MOTIVO[x.motivo]?.[1]}`}>{MOTIVO[x.motivo]?.[0] ?? x.motivo}</span>}{!!x.controla_lote && <span className="selo">Some todos os lotes</span>}</div></div>
         {x.de_outra ? <span className="fraco mini">Você já contou. Outra pessoa precisa contar também.</span> : <>
-          <div className="qt"><Numero casas={3} aria-label={`Quantidade de ${x.nome}`} valor={n[x.id] ?? null} aoMudar={(v) => setN({ ...n, [x.id]: v })} /><span className="mini fraco">{x.unidade}</span></div>
+          <div className="qt"><QtdEstoque p={x} rotulo={`Quantidade de ${x.nome}`} valor={n[x.id] ?? null} aoMudar={(v) => setN((a) => ({ ...a, [x.id]: v }))} /></div>
           <button className="bt pri" disabled={g.isPending}><Check size={16} />Anotar</button></>}
         {analisa && x.status === 'pendente' && <button type="button" className="bt leve" aria-label={`Tirar ${x.nome} da lista`} title="Tirar da lista" onClick={() => confirm(`Tirar ${x.nome} da lista? Fica registrado.`) && g.mutate(['POST', `/conferencias/${x.id}/decidir`, { acao: 'retirar' }])}><X size={16} /></button>}
       </form>)}

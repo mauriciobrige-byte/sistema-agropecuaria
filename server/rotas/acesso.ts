@@ -6,6 +6,7 @@ import { COOKIE, type Rotas } from '../app.ts';
 import { CONFIG_PADRAO, gravarConfig, lerConfig } from '../config.ts';
 import { popularDemo } from '../demo.ts';
 import { agora, type Contexto, Erro, naoAchou, type Usuario } from '../nucleo.ts';
+import { definirMeta, metaDe } from '../servicos/metas.ts';
 import { bool, curto, int, pos } from './comum.ts';
 
 const publico = (u: Usuario) => ({ id: u.id, nome: u.nome, codigo: u.codigo, perfil: u.perfil, permissoes: [...u.permissoes], desconto_max: u.desconto_max, trocar_senha: u.trocar_senha });
@@ -90,12 +91,12 @@ export function rotasAcesso({ app, bd, rota }: Rotas) {
   };
   rota('GET', '/usuarios', 'usuarios.gerir', () => ({
     usuarios: bd.todos(`SELECT u.*, p.nome AS perfil, p.permissoes, p.sistema, p.desconto_max AS perfil_desconto, (SELECT MAX(criada_em) FROM sessoes s WHERE s.usuario_id = u.id) AS ultimo_acesso FROM usuarios u JOIN perfis p ON p.id = u.perfil_id ORDER BY u.ativo DESC, u.nome`)
-      .map((u) => ({ id: u.id, nome: u.nome, codigo: u.codigo, login: u.login === String(u.codigo) ? null : u.login, perfil_id: u.perfil_id, perfil: u.perfil, desconto_max: u.desconto_max, comissao: u.comissao, ativo: u.ativo, tem_pin: !!u.pin, provisoria: !!u.trocar_senha, ultimo_acesso: u.ultimo_acesso, permissoes: [...montarUsuario(u).permissoes], ajustes: u.ajustes ? (JSON.parse(u.ajustes) as Ajustes) : null })),
+      .map((u) => ({ id: u.id, nome: u.nome, codigo: u.codigo, login: u.login === String(u.codigo) ? null : u.login, perfil_id: u.perfil_id, perfil: u.perfil, desconto_max: u.desconto_max, comissao: u.comissao, meta: metaDe(bd, u.id), ativo: u.ativo, tem_pin: !!u.pin, provisoria: !!u.trocar_senha, ultimo_acesso: u.ultimo_acesso, permissoes: [...montarUsuario(u).permissoes], ajustes: u.ajustes ? (JSON.parse(u.ajustes) as Ajustes) : null })),
     perfis: bd.todos('SELECT p.*, (SELECT COUNT(*) FROM usuarios u WHERE u.perfil_id = p.id AND u.ativo = 1) AS usuarios FROM perfis p ORDER BY p.id').map((p) => ({ ...p, permissoes: doPerfil(p.id).permissoes })),
     proximo_codigo: proximoCodigo(bd),
   }));
   const permissao = z.enum(TODAS_PERMISSOES as [string, ...string[]]);
-  const usuario = z.object({ nome: curto.min(2), codigo: codigo.optional(), senha: senha.optional(), pin: z.string().optional(), perfil_id: int, permissoes: z.array(permissao).optional(), desconto_max: pos.max(10_000).nullish(), comissao: pos.max(10_000).default(0), ativo: bool.default(true) });
+  const usuario = z.object({ nome: curto.min(2), codigo: codigo.optional(), senha: senha.optional(), pin: z.string().optional(), perfil_id: int, permissoes: z.array(permissao).optional(), desconto_max: pos.max(10_000).nullish(), comissao: pos.max(10_000).default(0), meta: pos.optional(), ativo: bool.default(true) });
   const garantirAdmin = () => {
     if (!bd.valor('SELECT COUNT(*) FROM usuarios u JOIN perfis p ON p.id = u.perfil_id WHERE u.ativo = 1 AND p.sistema = 1')) throw new Erro('A loja precisa de pelo menos um administrador ativo.');
   };
@@ -133,6 +134,7 @@ export function rotasAcesso({ app, bd, rota }: Rotas) {
       if (!d.senha) throw new Erro('Defina uma senha inicial.');
       id = bd.inserir('usuarios', { ...dados, criado_em: agora() });
     }
+    if (d.meta !== undefined && d.meta !== metaDe(bd, id)) definirMeta(c, id, d.meta);
     garantirAdmin();
     const podia = antes ? montarUsuario(antes).permissoes : new Set<string>();
     c.auditar('usuario.salvar', 'usuario', id, { nome: d.nome, codigo: cod, ativo: d.ativo, ...(antes?.perfil_id !== d.perfil_id ? { perfil: bd.valor<string>('SELECT nome FROM perfis WHERE id = ?', d.perfil_id) } : {}), ...(d.senha ? { senha: 'trocada' } : {}), ganhou: agoraPode.filter((p) => !podia.has(p)), perdeu: [...podia].filter((p) => !agoraPode.includes(p)) });

@@ -45,19 +45,23 @@ test('quem não pode ver custo não recebe custo em lugar nenhum', async () => {
   }
 });
 
-test('venda com liberação por PIN do gerente', async () => {
+test('desconto acima do limite: só o acesso master libera', async () => {
   const l = loja();
   const p = l.prod({ preco: 10_000 }, 5000);
   usuario(l.bd, 'Caixa', 'Caixa');
+  usuario(l.bd, 'Gerente', 'Gerente');
   const a = await api(l.bd);
   const cookie = await entrar(a, 'caixa');
   await a('POST', '/caixa/abrir', { cookie, corpo: { valor: 0 } });
   const corpo = { itens: [{ produto_id: p, quantidade: 1000 }], desconto: 2000, pagamentos: [{ forma: 'pix', valor: 8000 }], emitir: '65' };
   const r = await a('POST', '/vendas', { cookie, corpo });
-  assert.deepEqual([r.status, r.j.codigo, r.j.permissao], [403, 'AUTORIZACAO', 'vendas.desconto_livre']);
-  const quem = (await a('GET', '/autorizadores/vendas.desconto_livre', { cookie })).j.usuarios;
+  assert.deepEqual([r.status, r.j.codigo, r.j.permissao], [403, 'AUTORIZACAO', 'master']);
+  const quem = (await a('GET', '/autorizadores/master', { cookie })).j.usuarios;
   assert.deepEqual(quem, ['Dono']);
   assert.equal((await a('POST', '/vendas', { cookie, corpo, cab: { 'x-autorizacao': 'dono:0000' } })).status, 401);
+  const ger = await a('POST', '/vendas', { cookie, corpo, cab: { 'x-autorizacao': 'gerente:2580' } });
+  assert.deepEqual([ger.status, ger.j.permissao], [403, 'master']);
+  assert.match(ger.j.erro, /Gerente não tem o acesso master/);
   const ok = await a('POST', '/vendas', { cookie, corpo, cab: { 'x-autorizacao': 'dono:2580' } });
   assert.equal(ok.j.nota.status, 'autorizada');
   // caixa às cegas: o operador não vê quanto deveria ter
