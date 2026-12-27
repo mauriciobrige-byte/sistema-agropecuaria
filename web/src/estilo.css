@@ -157,6 +157,8 @@ tfoot td { font-weight: 700; background: var(--suave); border-top: 2px solid var
 .grupo-col:hover .dica, .grupo-col:focus .dica { display: grid; }
 .grupo-col:nth-last-child(-n+4):not(:first-child) .dica { left: auto; right: calc(50% + 18px); }
 
+footer:empty { display: none !important; }
+
 /* Caixa */
 .pdv { height: 100%; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; background: var(--fundo); }
 .pdv .barra { display: flex; align-items: center; gap: 10px; padding: 9px 16px; background: var(--mata); color: #fff; }
@@ -208,7 +210,7 @@ tfoot td { font-weight: 700; background: var(--suave); border-top: 2px solid var
 .a4 { width: 190mm; padding: 8mm 0; }
 .etiquetas { display: flex; flex-wrap: wrap; gap: 2mm; align-content: flex-start; }
 .etiqueta { border: 1px dashed #999; padding: 1.5mm 2mm; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
-@media print { .nao-imprime { display: none !important; } @page { margin: 4mm; } body { background: #fff; } .etiqueta { border-color: transparent; break-inside: avoid; } }
+@media print { .nao-imprime, .lateral, .topo, .avisos { display: none !important; } html, body, #raiz, .app, .principal, .conteudo { display: block; height: auto !important; min-height: 0; overflow: visible !important; } .rolagem, .cartao { overflow: visible; } .colunas i, .legenda i, .hbar i, .barras .col { print-color-adjust: exact; -webkit-print-color-adjust: exact; } tr, .cartao.dado { break-inside: avoid; } @page { margin: 4mm; } body { background: #fff; } .etiqueta { border-color: transparent; break-inside: avoid; } }
 
 @media (max-width: 960px) {
   .app { grid-template-columns: minmax(0, 1fr); }

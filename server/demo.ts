@@ -7,7 +7,8 @@ import { gravarConfig, lerConfig } from './config.ts';
 import { agora, Contexto, hoje } from './nucleo.ts';
 import * as caixa from './servicos/caixa.ts';
 import { salvarProduto } from './servicos/compras.ts';
-import { entrar } from './servicos/estoque.ts';
+import { Boletos } from './servicos/boletos.ts';
+import { entrar, estoqueBaixo, sinalizar } from './servicos/estoque.ts';
 import { finalizar } from './servicos/vendas.ts';
 
 /** Sorteio com semente fixa: a demonstração sai sempre igual. */
@@ -70,6 +71,32 @@ const CLIENTES: [string, string, string, string, number, string?][] = [
   ['Raimundo Nonato Alves', 'Sítio Bom Jesus', 'Suínos e aves', '94', 100000], ['Luciana Ferreira', 'Haras Estrela', 'Equinos', '93', 300000], ['Sebastião Rocha', 'Fazenda Três Irmãos', 'Soja e milho', '92', 1500000, 'Edson (gerente)'],
 ];
 
+/** Vendas antigas, só para os comparativos terem o que mostrar: não passam por caixa nem estoque. */
+function historico(bd: Banco, r: () => number, vendedores: number[], livres: Linha[]) {
+  // O movimento da loja sobe no plantio e cai no meio do ano.
+  const epoca = [1, 0.95, 1.05, 0.9, 0.85, 0.75, 0.7, 0.85, 1.15, 1.3, 1.25, 1.1];
+  const comissao = new Map(bd.todos('SELECT id, comissao FROM usuarios').map((x) => [x.id, x.comissao]));
+  const custos = new Map(bd.todos('SELECT id, nome, custo4 FROM produtos').map((x) => [x.id, x]));
+  const inicio = `${Number(hoje().slice(0, 4)) - 2}-01-01`;
+  for (let dia = somaDias(hoje(), -46); dia >= inicio; dia = somaDias(dia, -1)) {
+    if (new Date(`${dia}T12:00:00Z`).getUTCDay() === 0) continue;
+    const anos = Number(hoje().slice(0, 4)) - Number(dia.slice(0, 4));
+    const n = Math.round((3 + r() * 5) * epoca[Number(dia.slice(5, 7)) - 1]! * 0.9 ** anos);
+    for (let k = 0; k < n; k++) {
+      const vendedor = vendedores[Math.floor(r() * vendedores.length)]!;
+      const itens = Array.from({ length: 1 + Math.floor(r() * 3) }, () => livres[Math.floor(r() * livres.length)]!).filter((p) => !p.fracionado);
+      if (!itens.length) continue;
+      const preco = (p: Linha) => Math.round(p.preco * 0.95 ** anos);
+      const total = itens.reduce((s, p) => s + preco(p), 0);
+      const custo4 = (p: Linha) => Math.round(custos.get(p.id)!.custo4 * 0.95 ** anos);
+      const quando = `${dia} ${String(8 + (k % 10)).padStart(2, '0')}:${String(Math.floor(r() * 60)).padStart(2, '0')}:00`;
+      const id = bd.inserir('vendas', { status: 'concluida', vendedor_id: vendedor, usuario_id: vendedor, subtotal: total, total, custo: Math.round(itens.reduce((s, p) => s + custo4(p), 0) / 100), comissao_pct: comissao.get(vendedor), criado_em: quando, concluida_em: quando });
+      for (const p of itens) bd.inserir('venda_itens', { venda_id: id, produto_id: p.id, nome: custos.get(p.id)!.nome, unidade: p.unidade, quantidade: 1000, preco_tabela: preco(p), preco: preco(p), bruto: preco(p), total: preco(p), custo4: custo4(p) });
+      bd.inserir('venda_pagamentos', { venda_id: id, forma: (['pix', 'dinheiro', 'debito', 'credito'] as const)[Math.floor(r() * 4)]!, valor: total });
+    }
+  }
+}
+
 export function popularDemo(bd: Banco, usuario_id: number) {
   const r = sorteador(7);
   const u = montarUsuario(bd.um('SELECT u.*, p.nome AS perfil, p.permissoes, p.desconto_max AS perfil_desconto FROM usuarios u JOIN perfis p ON p.id=u.perfil_id WHERE u.id=?', usuario_id)!);
@@ -97,12 +124,13 @@ export function popularDemo(bd: Banco, usuario_id: number) {
 
   /* Vendas dos últimos 45 dias */
   if (!bd.valor(`SELECT COUNT(*) FROM usuarios WHERE login='ana.demo'`)) {
-    for (const [nome, login, perfil, comissao] of [['Ana (exemplo)', 'ana.demo', 'Caixa', 100], ['Bruno (exemplo)', 'bruno.demo', 'Vendedor', 200]] as const) {
-      bd.inserir('usuarios', { nome, login, senha: cifrar(crypto.randomUUID()), perfil_id: bd.valor('SELECT id FROM perfis WHERE nome = ?', perfil), comissao, ativo: 1, criado_em: agora() });
+    for (const [nome, login, perfil, comissao, pin] of [['Ana (exemplo)', 'ana.demo', 'Caixa', 100, '1111'], ['Bruno (exemplo)', 'bruno.demo', 'Vendedor', 200, '2222'], ['Carla (exemplo)', 'carla.demo', 'Estoquista', 0, null]] as const) {
+      bd.inserir('usuarios', { nome, login, senha: cifrar(crypto.randomUUID()), pin: pin && cifrar(pin), perfil_id: bd.valor('SELECT id FROM perfis WHERE nome = ?', perfil), comissao, ativo: 1, criado_em: agora() });
     }
   }
-  const vendedores = bd.todos('SELECT id FROM usuarios').map((x) => x.id as number);
+  const vendedores = bd.todos(`SELECT id FROM usuarios WHERE login <> 'carla.demo'`).map((x) => x.id as number);
   const livres = bd.todos(`SELECT id, preco, fracionado, unidade FROM produtos WHERE exige_receita = 'nao' AND preco < 45000`);
+  historico(bd, r, vendedores, livres);
   for (let d = 45; d >= 1; d--) {
     const dia = somaDias(hoje(), -d);
     const semana = new Date(`${dia}T12:00:00Z`).getUTCDay();
@@ -141,6 +169,12 @@ export function popularDemo(bd: Banco, usuario_id: number) {
   for (const [desc, categoria, valor, dia, fixo] of [['Aluguel da loja', 'Aluguel', 280000, 5, 1], ['Conta de luz', 'Energia, água e internet', 64000, 2, 0], ['Internet', 'Energia, água e internet', 12990, 9, 1], ['Contador', 'Contabilidade', 60000, 12, 1], ['Boleto Nutri Campo', 'Compra de mercadorias', 685000, -1, 0]] as const) {
     bd.inserir('titulos', { tipo: 'pagar', descricao: desc, categoria_id: fin(categoria), valor, vencimento: somaDias(hoje(), dia), emissao: hoje(), recorrente: fixo, criado_em: agora() });
   }
+  /* Boletos de teste e uma lista de pedidos começada */
+  const contas = bd.todos(`SELECT id, vencimento FROM titulos WHERE tipo = 'receber' AND status = 'aberto' ORDER BY id DESC LIMIT 5`);
+  if (contas.length) new Boletos(bd).criar(c, contas.map((t) => t.id), somaDias(hoje(), 5)); // O sistema registra sozinho ao abrir.
+  const baixos = (estoqueBaixo(c) as Linha[]).filter((x) => x.sugerido > 0).slice(0, 3);
+  const carla = new Contexto(bd, montarUsuario(bd.um(`SELECT u.*, p.nome AS perfil, p.permissoes, p.desconto_max AS perfil_desconto FROM usuarios u JOIN perfis p ON p.id=u.perfil_id WHERE u.login='carla.demo'`)!));
+  baixos.forEach((x, i) => sinalizar(carla, { produto_id: x.id, quantidade: x.sugerido, urgente: i === 0 }));
   const v = lerConfig(bd).vendas;
   if (!v.pix_chave) gravarConfig(bd, 'vendas', { ...v, pix_chave: 'exemplo@loja.com.br' });
 }

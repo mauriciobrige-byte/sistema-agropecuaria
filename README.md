@@ -1,6 +1,6 @@
 # Sistema de gestão para loja agropecuária
 
-Caixa, estoque, fiado, compras, financeiro, receituário e notas fiscais em um só lugar. Roda no computador da loja e é usado pelo navegador, inclusive no celular ligado ao Wi-Fi da loja. Continua vendendo sem internet.
+Caixa, estoque, fiado, boletos, compras, financeiro, comissões, receituário e notas fiscais em um só lugar. Roda no computador da loja e é usado pelo navegador, inclusive no celular ligado ao Wi-Fi da loja. Continua vendendo sem internet.
 
 ## Experimentar em 2 minutos
 
@@ -18,7 +18,7 @@ npm run build
 npm run demo
 ```
 
-Abra http://localhost:3333 e entre com `admin`, senha `demonstracao`, PIN `2580`. É uma loja fictícia com 30 dias de vendas. Cada `npm run demo` recomeça do zero e não mexe nos dados reais.
+Abra http://localhost:3333 e entre com `admin`, senha `demonstracao`, PIN `2580`. É uma loja fictícia, com vendas de três anos para os comparativos. Para experimentar a venda com PIN, use Ana (`1111`) ou Bruno (`2222`). Cada `npm run demo` recomeça do zero e não mexe nos dados reais.
 
 ## Usar na loja (Windows)
 
@@ -38,13 +38,15 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 | Área | Funções |
 |---|---|
 | Caixa | Leitor de código de barras, atalhos de teclado, `3*enxada`, granel por peso ou por valor, etiqueta de balança, várias formas de pagamento, Pix com QR Code e valor, venda em espera, orçamento, repetir compra, troco |
+| Venda por PIN | O computador pode estar aberto no acesso de qualquer pessoa: em **Vender**, quem atende aperta F10, digita o próprio PIN e vende com o seu nome, limite de desconto e comissão. Ao terminar, a tela volta para quem estava logado |
 | Agropecuária | Saco que abre sozinho quando o granel acaba, lote e validade (sai primeiro o que vence primeiro, e o vencido é barrado), receita obrigatória por produto, livro de controlados, carência na tela, rastreio de quem comprou um lote, pós-venda (repor ração, repetir dose) |
 | Fiado | Limite por cliente, prazo de safra, juros e multa, bloqueio por atraso, pagamento parcial, extrato e cobrança pelo WhatsApp, quem retirou |
-| Estoque | Custo médio, estoque mínimo, sugestão de compra com pedido pelo WhatsApp, perdas, inventário por categoria no celular |
-| Compras | Entrada pelo XML da nota: produtos, lote, custo com IPI, ST e frete, conversão de fardo em unidade e boletos |
-| Financeiro | Contas a pagar e receber, contas mensais, fluxo de caixa, resultado do mês, sangria, suprimento e fechamento cego |
-| Fiscal | NFC-e, NF-e, devolução, cancelamento, carta de correção, inutilização, XML do mês para o contador |
-| Gestão | Painel, relatórios com exportação para Excel, curva ABC, comissão, entregas, promoções, atacado |
+| Boletos | Emissão pelo Asaas a partir da venda, da ficha do cliente ou em lote, envio pelo WhatsApp, baixa automática quando o cliente paga, cancelamento automático se ele pagar na loja |
+| Estoque | Validade, estoque baixo, lista de **produtos a pedir** que o estoquista sinaliza e quem compra envia ao fornecedor (sai sozinha quando a nota entra), custo médio, sugestão de compra com pedido pelo WhatsApp, perdas, inventário por categoria no celular |
+| Notas de entrada | Mercadoria pelo XML da nota ou digitada, e notas de despesa que vão direto para contas a pagar. Do XML saem produtos, lote, custo com IPI, ST e frete, conversão de fardo em unidade e parcelas |
+| Financeiro | Contas a pagar e receber, leitura do código de barras dos boletos de fornecedores, contas mensais, entradas e saídas, previsão de caixa, resultado do mês, sangria, suprimento e fechamento cego |
+| Fiscal | NFC-e e NF-e de venda, NF-e sem venda (devolução ao fornecedor, brinde, conserto, demonstração), devolução, cancelamento, carta de correção, inutilização, XML do mês para o contador |
+| Gestão | Painel, comparativo de vendas mês a mês e ano a ano em tabela e gráfico, comissões por pessoa e por venda, relatórios com exportação para Excel, curva ABC, entregas, promoções, atacado |
 | Segurança | Seis perfis editáveis com 33 permissões, liberação por PIN do gerente, auditoria, backup diário |
 
 ## Trazer os dados do MaxData (ou de outro sistema)
@@ -55,6 +57,25 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 4. Faça um inventário antes de confiar no estoque.
 
 Use os dois sistemas em paralelo por alguns dias antes de desligar o antigo.
+
+## Vender com PIN
+
+Cada pessoa cria o próprio PIN clicando no seu nome, no alto da tela, ou o administrador define em **Usuários**. A venda, a comissão e a auditoria ficam no nome de quem digitou o PIN. O dinheiro entra no caixa de quem está logado; se essa pessoa não opera caixa, entra no de quem vendeu.
+
+A comissão de cada pessoa é definida em **Usuários**. Mudar o percentual vale só para as próximas vendas.
+
+## Boletos (Asaas)
+
+O sistema vem em **modo de teste**, com boletos que nenhum banco aceita. Para emitir de verdade:
+
+1. Crie uma conta de teste em [sandbox.asaas.com](https://sandbox.asaas.com) e gere uma chave de API nela.
+2. Em **Configurações > Boletos**, escolha Asaas, ambiente de teste, e cole a chave.
+3. Gere um boleto, confirme o pagamento pelo site de teste do Asaas e veja se a conta do cliente foi baixada (o sistema confere a cada 15 minutos, ou na hora em **Conferir pagamento**).
+4. Só então crie a chave da conta de verdade em [asaas.com](https://www.asaas.com) e mude para **produção**. O Asaas cobra tarifa por boleto pago: confira a da sua conta.
+
+> A integração foi escrita e testada com respostas simuladas. **Ela ainda não emitiu um boleto real.** O teste acima não é opcional.
+
+O cliente precisa ter CPF ou CNPJ. Conta vencida ganha novo vencimento, com multa e juros até o dia. A chave fica guardada no banco de dados do sistema, inclusive nas cópias de backup, e não aparece na tela.
 
 ## Nota fiscal
 
@@ -89,7 +110,9 @@ npm run senha -- usuario novaSenha
 - Conversar com a maquininha (TEF): o valor é digitado nela, e o caixa informa a forma de pagamento.
 - Confirmar o recebimento do Pix: o QR Code sai pronto, mas é preciso conferir no aplicativo do banco.
 - Ler a balança por cabo: funciona com etiqueta de balança ou peso digitado.
-- Registrar boletos, conciliar extrato bancário, emitir MDF-e ou NFS-e, gerar SPED.
+- Buscar sozinho na SEFAZ as notas emitidas contra o CNPJ da loja: o XML vem do fornecedor.
+- Desfazer sozinho a baixa de um boleto estornado no Asaas: isso é raro e precisa ser conferido lá.
+- Conciliar extrato bancário, emitir MDF-e ou NFS-e, gerar SPED.
 - Enviar dados ao SIPEAGRO: o livro de controlados reúne as informações para o responsável técnico.
 
 As regras de receita (quais produtos exigem, validade, retenção) são configuráveis e precisam ser confirmadas com o responsável técnico e o órgão de defesa agropecuária do estado.

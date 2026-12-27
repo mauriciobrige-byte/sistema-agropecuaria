@@ -188,7 +188,7 @@ export function Escolher<T extends { id: number; nome: string }>({ url, valor, a
   const pegarItem = (x: T | undefined) => { if (x) { aoEscolher(x); setT(''); setAberto(false); } };
   return (
     <div style={{ position: 'relative' }}>
-      <input className="ent" value={t} placeholder={placeholder} aria-label={placeholder} autoFocus={autoFocus} autoComplete="off" role="combobox" aria-expanded={aberto && !!itens.length}
+      <input className="ent" value={t} placeholder={placeholder} autoFocus={autoFocus} autoComplete="off" role="combobox" aria-expanded={aberto && !!itens.length}
         onChange={(e) => { setT(e.target.value); setAberto(true); setSel(0); }} onBlur={() => setTimeout(() => setAberto(false), 180)} onFocus={() => setAberto(true)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(s + 1, itens.length - 1)); }

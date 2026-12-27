@@ -47,7 +47,7 @@ export function Vender() {
   if (!v && !podeVender) return <div className="porta"><Identificar aoFechar={() => nav('/')} aoEntrar={entrar} dica={`Este computador está no acesso de ${s.eu.nome}, que não vende.`} /></div>;
   return (
     <SessaoCtx.Provider value={quem}>
-      <Pdv dono={s.eu.id} porPin={!!v} trocarVendedor={() => (v ? sair() : setPedir(true))} aoTerminar={() => v && sair()} />
+      <Pdv pausado={pedir} dono={s.eu.id} porPin={!!v} trocarVendedor={() => (v ? sair() : setPedir(true))} aoTerminar={() => v && sair()} />
       {pedir && <Identificar aoFechar={() => setPedir(false)} aoEntrar={entrar} dica={`Depois desta venda, a tela volta para ${s.eu.nome}.`} />}
     </SessaoCtx.Provider>
   );
@@ -70,7 +70,7 @@ function Identificar({ aoFechar, aoEntrar, dica }: { aoFechar: () => void; aoEnt
   );
 }
 
-function Pdv({ dono, porPin, trocarVendedor, aoTerminar }: { dono: number; porPin: boolean; trocarVendedor: () => void; aoTerminar: () => void }) {
+function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: boolean; dono: number; porPin: boolean; trocarVendedor: () => void; aoTerminar: () => void }) {
   const { eu } = useSessao();
   const pode = usePode();
   const nav = useNavigate();
@@ -99,7 +99,7 @@ function Pdv({ dono, porPin, trocarVendedor, aoTerminar }: { dono: number; porPi
   const busca = partes ? partes[2]! : termo;
   const q = useDados<{ exato: boolean; quantidade?: number; itens: Prod[] }>(`/produtos/busca?q=${encodeURIComponent(busca.trim())}`);
   const cx = useDados<{ aberto: any }>('/caixa');
-  const livre = !tela && !editar && !feita;
+  const livre = !pausado && !tela && !editar && !feita;
   const focar = () => setTimeout(() => campo.current?.focus(), 30);
   useEffect(() => { if (livre && matchMedia('(min-width: 961px)').matches) focar(); }, [livre]);
 
@@ -214,7 +214,7 @@ function Pdv({ dono, porPin, trocarVendedor, aoTerminar }: { dono: number; porPi
       <div className="barra">
         <Link className="bt" to="/" aria-label="Voltar ao início"><ArrowLeft size={18} /></Link>
         <b className="cresce corta">{c.orcamento_id ? `Orçamento ${c.orcamento_id}` : 'Nova venda'}</b>
-        <button className="bt" onClick={() => setTela('espera')} disabled={!espera.length}><Clock size={17} />Em espera{espera.length > 0 && <span className="selo alerta">{espera.length}</span>}</button>
+        <button className={`bt ${espera.length ? '' : 'some'}`} onClick={() => setTela('espera')} disabled={!espera.length}><Clock size={17} />Em espera{espera.length > 0 && <span className="selo alerta">{espera.length}</span>}</button>
         <button className={`bt ${porPin ? 'vendedor' : ''}`} onClick={trocarVendedor} title={porPin ? 'Voltar para quem está logado (F10)' : 'Vender com o acesso de outra pessoa (F10)'}><UserRound size={17} /><span className="corta" style={{ maxWidth: 150 }}>{eu.nome}</span>{porPin ? <X size={15} /> : <span className="some mini" style={{ opacity: .8 }}>trocar</span>}</button>
         {pode('caixa.operar') && (cx.data?.aberto ? <Link className="bt some" to="/caixas">Caixa aberto</Link> : cx.data && <button className="bt" onClick={() => setTela('caixa')}>Abrir caixa</button>)}
       </div>

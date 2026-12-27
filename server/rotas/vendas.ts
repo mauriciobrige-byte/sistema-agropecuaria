@@ -99,6 +99,8 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   const cego = (c: Contexto, r: any) => (c.pode('caixa.ver_todos') ? r : { ...r, esperado: null, diferenca: null, tipos: [], vendas: { n: r.vendas.n, total: null }, movimentos: r.movimentos.filter((m: any) => ['sangria', 'suprimento'].includes(m.tipo)) });
   rota('GET', '/caixa', null, ({ c }) => {
     const cx = caixa.caixaAberto(c);
+    // Quem vende com o próprio PIN usa a gaveta de quem está logado, sem ver os valores dela.
+    if (cx && cx.usuario_id !== c.usuario.id) return { aberto: { id: cx.id } };
     return { aberto: cx ? cego(c, caixa.resumo(c, cx.id)) : null };
   });
   rota('POST', '/caixa/abrir', 'caixa.operar', ({ c, corpo }) => ({ id: caixa.abrir(c, corpo.valor) }), z.object({ valor: pos }));

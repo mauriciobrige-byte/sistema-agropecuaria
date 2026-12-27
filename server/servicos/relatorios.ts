@@ -79,7 +79,7 @@ export const RELATORIOS: Record<string, Relatorio> = {
   vendas_categoria: { nome: 'Vendas por categoria', descricao: 'Faturamento e margem por setor da loja', grupo: 'Vendas', periodo: true,
     colunas: [col('nome', 'Categoria'), col('total', 'Total', 'dinheiro'), ...lucro],
     dados: (bd, de, ate) => comMargem(bd.todos(`SELECT COALESCE(c.nome,'Sem categoria') AS nome, SUM(${LIQ}) AS total, SUM(${CUS}) AS custo FROM venda_itens i JOIN vendas v ON v.id=i.venda_id JOIN produtos p ON p.id=i.produto_id LEFT JOIN categorias c ON c.id=p.categoria_id WHERE ${V} GROUP BY c.id ORDER BY total DESC`, de, fim(ate))) },
-  comissoes: { nome: 'Vendedores e comissões', descricao: 'Vendas e comissão a pagar por vendedor', grupo: 'Vendas', periodo: true,
+  comissoes: { nome: 'Vendas por vendedor', descricao: 'Total, descontos dados e comissão de cada pessoa', grupo: 'Vendas', periodo: true,
     colunas: [col('nome', 'Vendedor'), col('n', 'Vendas', 'numero', { soma: true }), col('desconto', 'Descontos dados', 'dinheiro'), col('total', 'Total vendido', 'dinheiro'), col('pct', 'Comissão', 'pct'), col('comissao', 'Comissão a pagar', 'dinheiro')],
     dados: (bd, de, ate) => porVendedor(bd, de, ate) },
   formas: { nome: 'Formas de pagamento', descricao: 'Quanto entrou em dinheiro, Pix, cartão e fiado', grupo: 'Vendas', periodo: true,
