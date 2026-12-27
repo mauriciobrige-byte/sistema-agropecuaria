@@ -126,7 +126,8 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     return { id };
   }), produto);
 
-  const linhaImport = z.object({ codigo: opc, ean: opc, nome: curto.min(2, 'preencha este campo'), categoria: opc, marca: opc, unidade: z.string().trim().toUpperCase().transform((u) => ((UNIDADES as readonly string[]).includes(u) ? u : 'UN')).default('UN'), preco: pos.default(0), custo4: pos.optional(), estoque: pos.optional(), estoque_min: pos.optional(), ncm: opc, cest: opc, local: opc, lote: opc, validade: data.nullish(), registro_mapa: opc, fracionado: bool.optional() });
+  const linhaImport = z.object({ codigo: opc, ean: opc, nome: curto.min(2, 'preencha este campo'), categoria: opc, marca: opc, unidade: z.string().trim().toUpperCase().transform((u) => ((UNIDADES as readonly string[]).includes(u) ? u : 'UN')).default('UN'), preco: pos.default(0), custo4: pos.optional(), estoque: pos.optional(), estoque_min: pos.optional(), ncm: opc, cest: opc, local: opc, lote: opc, validade: data.nullish(), registro_mapa: opc, principio_ativo: opc, fracionado: bool.optional(), preco_atacado: pos.optional(), qtd_atacado: pos.optional(),
+    exige_receita: z.enum(Object.keys(RECEITAS) as [string, ...string[]]).optional(), embalagens: z.array(z.object({ nome: curto.min(1), unidade: z.enum(UNIDADES), fator: int.min(1, 'informe quanto cabe na embalagem'), preco: pos.nullish(), ean: opc })).max(20).optional() });
   rota('POST', '/produtos/importar', 'produtos.editar', ({ c, corpo }) => {
     const ok: Linha[] = [];
     const erros: { linha: number; erro: string }[] = [];
@@ -223,6 +224,8 @@ export function rotasCadastros({ bd, rota }: Rotas) {
   rota('POST', '/clientes/importar', 'clientes.editar', ({ c, corpo }) => {
     const r = { novos: 0, atualizados: 0, erros: [] as { linha: number; erro: string }[] };
     const CANCELA = Symbol();
+    const mesmo = (x: Linha) => `${normaliza(x.nome)}|${x.telefone?.replace(/\D/g, '') ?? ''}`;
+    const conhecidos = new Set(bd.todos('SELECT nome, telefone FROM clientes').map(mesmo));
     try {
       bd.transacao(() => {
         corpo.linhas.forEach((l, k) => {
@@ -232,12 +235,16 @@ export function rotasCadastros({ bd, rota }: Rotas) {
             const d = cliente.parse(resto);
             const ex = d.doc && bd.um('SELECT id FROM clientes WHERE doc = ?', limpaDoc(d.doc));
             if (ex) { r.atualizados++; return; }
+            // Sem CPF nem CNPJ, o mesmo nome com o mesmo telefone é a mesma pessoa.
+            const eu = mesmo(d);
+            if (!d.doc && conhecidos.has(eu)) { r.atualizados++; return; }
             const { id } = salvarCliente(c, d);
             if (saldo) {
               const v = pos.parse(saldo);
               bd.inserir('titulos', { tipo: 'receber', cliente_id: id, categoria_id: bd.valor(`SELECT id FROM categorias_fin WHERE nome = 'Venda a prazo'`), descricao: 'Saldo do sistema anterior', emissao: hoje(), vencimento: hoje(), valor: v, venda_id: null, criado_em: agora() });
             }
             r.novos++;
+            conhecidos.add(eu);
             });
           } catch (e) {
             if (e instanceof Erro) r.erros.push({ linha: k + 2, erro: e.message });

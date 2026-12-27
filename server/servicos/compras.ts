@@ -300,12 +300,12 @@ export function importarProdutos(c: Contexto, linhas: Linha[], simular: boolean)
       linhas.forEach((l, k) => {
         try {
           c.bd.transacao(() => {
-          const { categoria, estoque: saldo, custo4, lote, validade, ...campos } = l;
+          const { categoria, estoque: saldo, custo4, lote, validade, embalagens, ...campos } = l;
           if (categoria) {
             campos.categoria_id = c.bd.um('SELECT id FROM categorias WHERE nome = ?', categoria)?.id ?? c.bd.inserir('categorias', { nome: categoria });
           }
           const ex = (campos.codigo && c.bd.um('SELECT id FROM produtos WHERE codigo = ?', campos.codigo)) || (campos.ean && c.bd.um('SELECT id FROM produtos WHERE ean = ?', campos.ean));
-          const id = salvarProduto(c, { ...campos, controla_lote: ex ? undefined : lote ? 1 : campos.controla_lote }, ex?.id);
+          const id = salvarProduto(c, { ...campos, controla_lote: ex ? undefined : lote ? 1 : campos.controla_lote, embalagens: ex ? undefined : embalagens }, ex?.id);
           if (!ex) {
             if (saldo > 0) estoque.entrar(c, id, 'implantacao', { quantidade: saldo, custo4: custo4 ?? 0, lote, validade }, { tipo: 'importacao' });
             else if (custo4) c.bd.atualizar('produtos', id, { custo4, ultimo_custo4: custo4 });

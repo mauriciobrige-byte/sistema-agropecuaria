@@ -1,11 +1,10 @@
 import { Combine, Pencil, Plus, Printer, Scissors, SlidersHorizontal, Star, Trash2, Upload } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
-import { normalizaCabecalho } from '../lib/planilha.ts';
-import { dataBr, dataHoraBr, lerCusto, lerQtd, lerReais, margemDe, pct, precoPorMargem, qtd, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
+import { dataBr, dataHoraBr, margemDe, pct, precoPorMargem, qtd, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
 import { type Embalagem, precoVenda, RECEITAS, UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
-import { avisar, avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Paginas, Segmento, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
-import { api, baixarArquivo, consulta, imprimir, lerCsv, lerTexto, paraCsv, pegar } from '../lib/api.ts';
+import { avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Paginas, Segmento, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { consulta, imprimir } from '../lib/api.ts';
 import { usePode } from '../lib/sessao.tsx';
 import { FormEmbalagens } from '../componentes/embalagens.tsx';
 import { AjusteEstoque } from './Estoque.tsx';
@@ -28,7 +27,7 @@ export function Produtos() {
       {marcados.length > 0 && <button className="bt" onClick={() => imprimir(`etiquetas?ids=${marcados.join(',')}`)}><Printer size={16} />Etiquetas ({marcados.length})</button>}
       {pode('produtos.editar') && marcados.length > 1 && <Link className="bt" to={`/produtos/juntar?ids=${marcados.join(',')}`}><Combine size={16} />Juntar cadastros ({marcados.length})</Link>}
       {pode('produtos.editar') && !marcados.length && <Link className="bt" to="/produtos/repetidos"><Combine size={16} />Repetidos</Link>}
-      {pode('produtos.editar') && <><Link className="bt" to="/produtos/importar"><Upload size={16} />Importar planilha</Link><Link className="bt pri" to="/produtos/novo"><Plus size={17} />Novo produto</Link></>}</>}>
+      {pode('produtos.editar') && <><Link className="bt" to="/produtos/importar"><Upload size={16} />{pode('dados.exportar') ? 'Importar ou exportar' : 'Importar planilha'}</Link><Link className="bt pri" to="/produtos/novo"><Plus size={17} />Novo produto</Link></>}</>}>
       <div className="linha"><CampoBusca valor={t} aoMudar={(v) => { setT(v); setPag(1); }} placeholder="Nome, código, marca ou princípio ativo" />
         <div style={{ width: 210 }}><Lista aria-label="Categoria" vazio="Todas as categorias" valor={cat} aoMudar={(v) => { setCat(v); setPag(1); }} opcoes={(cats.data ?? []).map((c) => [c.id, c.nome])} /></div>
         <div style={{ width: 230 }}><Lista aria-label="Filtro" vazio="Todos" valor={filtro} aoMudar={(v) => { setPs(v ? { filtro: v } : {}); setPag(1); }} opcoes={[['baixo', 'Estoque baixo'], ['zerado', 'Sem estoque'], ['receita', 'Exigem receita'], ['sem_fiscal', 'Faltam dados da nota'], ['sem_preco', 'Sem preço'], ['inativos', 'Incluir inativos']]} /></div></div>
@@ -184,60 +183,6 @@ export function Promocoes() {
         <Campo rotulo="Tipo" classe="c6"><Lista valor={d.tipo} aoMudar={(tipo) => setD({ ...d, tipo })} opcoes={d.alvo === 'produto' ? [['percentual', 'Desconto em %'], ['preco', 'Preço especial']] : [['percentual', 'Desconto em %']]} /></Campo><Campo rotulo={d.tipo === 'preco' ? 'Preço' : 'Desconto (%)'} classe="c6"><Numero valor={d.valor} aoMudar={(valor) => setD({ ...d, valor })} required /></Campo>
         <Campo rotulo="Início" classe="c6"><Texto type="date" valor={d.inicio} aoMudar={(inicio) => setD({ ...d, inicio })} /></Campo><Campo rotulo="Fim" classe="c6"><Texto type="date" valor={d.fim} aoMudar={(fim) => setD({ ...d, fim })} /></Campo>
       </div></JanelaForm>}
-    </Pagina>
-  );
-}
-
-/* ---------- Importar planilha (migração do MaxData ou de outro sistema) ---------- */
-type CampoImp = { k: string; nome: string; pistas: string[]; ler?: (s: string) => unknown };
-const data = (s: string) => { const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(s.trim()); return m ? `${m[3]}-${m[2]}-${m[1]}` : /^\d{4}-\d{2}-\d{2}/.test(s.trim()) ? s.trim().slice(0, 10) : null; };
-const digitos = (s: string) => s.replace(/\D/g, '') || null;
-const IMPORTAR: Record<'produtos' | 'clientes', CampoImp[]> = {
-  produtos: [
-    { k: 'codigo', nome: 'Código', pistas: ['codigo', 'cod', 'codigo interno', 'referencia', 'id'] }, { k: 'ean', nome: 'Código de barras', pistas: ['ean', 'gtin', 'codigo de barras', 'cod barras', 'codbarras', 'barras'], ler: digitos },
-    { k: 'nome', nome: 'Nome (obrigatório)', pistas: ['nome', 'descricao', 'produto', 'descricao produto'] }, { k: 'categoria', nome: 'Categoria', pistas: ['categoria', 'grupo', 'secao', 'departamento'] }, { k: 'marca', nome: 'Marca', pistas: ['marca', 'fabricante'] },
-    { k: 'unidade', nome: 'Unidade', pistas: ['unidade', 'un', 'und', 'unid'] }, { k: 'preco', nome: 'Preço de venda', pistas: ['preco', 'preco venda', 'preco de venda', 'venda', 'valor venda', 'vlr venda'], ler: lerReais }, { k: 'custo4', nome: 'Custo', pistas: ['custo', 'preco custo', 'preco de custo', 'valor custo', 'custo medio'], ler: lerCusto },
-    { k: 'estoque', nome: 'Estoque', pistas: ['estoque', 'saldo', 'quantidade', 'qtd', 'estoque atual'], ler: (s) => Math.max(0, lerQtd(s) ?? 0) }, { k: 'estoque_min', nome: 'Estoque mínimo', pistas: ['estoque minimo', 'minimo', 'est min'], ler: lerQtd }, { k: 'ncm', nome: 'NCM', pistas: ['ncm'], ler: (s) => digitos(s)?.padStart(8, '0') ?? null }, { k: 'cest', nome: 'CEST', pistas: ['cest'], ler: digitos },
-    { k: 'local', nome: 'Localização', pistas: ['local', 'localizacao', 'prateleira'] }, { k: 'lote', nome: 'Lote', pistas: ['lote'] }, { k: 'validade', nome: 'Validade', pistas: ['validade', 'vencimento'], ler: data }, { k: 'registro_mapa', nome: 'Registro MAPA', pistas: ['mapa', 'registro mapa', 'registro'] },
-  ],
-  clientes: [
-    { k: 'nome', nome: 'Nome (obrigatório)', pistas: ['nome', 'razao social', 'cliente', 'razao'] }, { k: 'apelido', nome: 'Apelido ou fantasia', pistas: ['fantasia', 'nome fantasia', 'apelido'] }, { k: 'doc', nome: 'CPF ou CNPJ', pistas: ['cpf', 'cnpj', 'cpf cnpj', 'documento', 'cnpj cpf'] }, { k: 'ie', nome: 'Inscrição estadual', pistas: ['ie', 'inscricao estadual'] },
-    { k: 'telefone', nome: 'Telefone', pistas: ['telefone', 'celular', 'whatsapp', 'fone'] }, { k: 'email', nome: 'E-mail', pistas: ['email', 'e mail'] }, { k: 'cep', nome: 'CEP', pistas: ['cep'] }, { k: 'logradouro', nome: 'Endereço', pistas: ['endereco', 'logradouro', 'rua'] }, { k: 'numero', nome: 'Número', pistas: ['numero', 'num', 'nro'] }, { k: 'bairro', nome: 'Bairro', pistas: ['bairro'] }, { k: 'municipio', nome: 'Cidade', pistas: ['cidade', 'municipio'] },
-    { k: 'uf', nome: 'UF', pistas: ['uf', 'estado'], ler: (s) => s.trim().toUpperCase().slice(0, 2) || null }, { k: 'propriedade', nome: 'Fazenda', pistas: ['fazenda', 'propriedade', 'sitio'] }, { k: 'limite', nome: 'Limite de crédito', pistas: ['limite', 'limite credito', 'limite de credito'], ler: lerReais }, { k: 'saldo', nome: 'Saldo devedor', pistas: ['saldo', 'saldo devedor', 'devedor', 'debito'], ler: (s) => Math.max(0, lerReais(s) ?? 0) || null }, { k: 'obs', nome: 'Observação', pistas: ['obs', 'observacao', 'observacoes'] },
-  ],
-};
-export function ImportarPlanilha({ tipo }: { tipo: 'produtos' | 'clientes' }) {
-  const campos = IMPORTAR[tipo];
-  const nav = useNavigate();
-  const [tab, setTab] = useState<string[][] | null>(null);
-  const [mapa, setMapa] = useState<Record<string, number>>({});
-  const [r, setR] = useState<{ novos: number; atualizados: number; erros: { linha: number; erro: string }[] } | null>(null);
-  const [indo, setIndo] = useState(false);
-  const abrir = async (f?: File) => {
-    if (!f) return;
-    if (/\.xlsx?$/i.test(f.name)) return avisarErro('Abra a planilha no Excel e use “Salvar como CSV”. Depois escolha o arquivo .csv aqui.');
-    const t = lerCsv(await lerTexto(f));
-    if (t.length < 2) return avisarErro('O arquivo está vazio.');
-    const cab = t[0]!.map(normalizaCabecalho);
-    setTab(t); setR(null);
-    setMapa(Object.fromEntries(campos.map((c) => [c.k, cab.findIndex((x) => c.pistas.includes(x))])));
-  };
-  const linhas = () => tab!.slice(1).map((l) => Object.fromEntries(campos.filter((c) => mapa[c.k]! >= 0).map((c) => { const s = (l[mapa[c.k]!] ?? '').trim(); return [c.k, s ? (c.ler ? c.ler(s) : s) : null]; }).filter(([, v]) => v !== null)));
-  const enviar = async (simular: boolean) => {
-    if (mapa.nome! < 0) return avisarErro('Diga qual coluna tem o nome.');
-    setIndo(true);
-    try {
-      const x = await api('POST', `/${tipo}/importar`, { simular, linhas: linhas() });
-      if (simular) setR(x);
-      else { avisar(`${x.novos} cadastrados, ${x.atualizados} já existiam.`); const rep = tipo === 'produtos' ? await pegar<any[]>('/produtos/repetidos') : []; nav(rep.length ? '/produtos/repetidos' : `/${tipo}`); }
-    } catch (e) { avisarErro(e); } finally { setIndo(false); }
-  };
-  return (
-    <Pagina titulo={`Importar ${tipo}`} sub="Traga os cadastros do MaxData ou de outro sistema. Exporte de lá em planilha e salve como CSV.">
-      <Cartao titulo="1. Escolha o arquivo"><div className="linha"><input type="file" accept=".csv,.txt,.xlsx,.xls" className="ent" style={{ maxWidth: 420 }} aria-label="Arquivo CSV" onChange={(e) => void abrir(e.target.files?.[0])} /><button className="bt" onClick={() => baixarArquivo(`modelo-${tipo}.csv`, paraCsv([campos.map((c) => c.nome.replace(' (obrigatório)', ''))]))}>Baixar modelo</button></div></Cartao>
-      {tab && <><Cartao titulo={`2. Confira as colunas (${tab.length - 1} linhas)`}><div className="form">{campos.map((c) => <Campo key={c.k} rotulo={c.nome} classe="c4" dica={mapa[c.k]! >= 0 && <>Exemplo: {tab[1]![mapa[c.k]!] || 'vazio'}</>}><Lista vazio="Não importar" valor={mapa[c.k]! >= 0 ? mapa[c.k]! : ''} aoMudar={(v) => { setMapa({ ...mapa, [c.k]: v === '' ? -1 : Number(v) }); setR(null); }} opcoes={tab[0]!.map((h, i) => [i, h || `Coluna ${i + 1}`])} /></Campo>)}</div></Cartao>
-        <Cartao titulo="3. Teste e importe"><div className="pilha"><p className="fraco">O teste mostra o resultado sem gravar nada.</p>{r && <><Faixa tipo={r.erros.length ? 'alerta' : 'bom'}>{r.novos} novos, {r.atualizados} já existentes {tipo === 'produtos' ? '(serão atualizados, sem mexer no estoque)' : '(serão mantidos como estão)'}, {r.erros.length} com erro.</Faixa>{r.erros.length > 0 && <div className="rolagem" style={{ maxHeight: 240 }}><table><tbody>{r.erros.slice(0, 200).map((e) => <tr key={e.linha + e.erro}><td>Linha {e.linha}</td><td>{e.erro}</td></tr>)}</tbody></table></div>}</>}
-          <div className="linha"><button className="bt" disabled={indo} onClick={() => void enviar(true)}>Testar</button><button className="bt pri" disabled={indo || !r || r.novos + r.atualizados === 0} onClick={() => void enviar(false)}>{indo ? 'Aguarde…' : r?.erros.length ? 'Importar as linhas sem erro' : 'Importar'}</button></div></div></Cartao></>}
     </Pagina>
   );
 }

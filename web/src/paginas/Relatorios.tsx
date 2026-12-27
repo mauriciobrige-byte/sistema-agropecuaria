@@ -17,16 +17,18 @@ const mostrar = (c: Col, l: any) => {
   const v = l[c.chave];
   if (v === null || v === undefined) return '';
   if (c.chave === 'forma') return nomeForma(v);
+  if (c.tipo === 'venda') return <Link to={`/vendas/${v}`}>{v}</Link>;
+  if (c.tipo === 'formas') return String(v).split(',').map(nomeForma).join(' + ');
   switch (c.tipo) { case 'dinheiro': return reais(v); case 'custo': return reaisCusto(v); case 'qtd': return qtd(v); case 'pct': return pct(Math.round(v / 10) * 10); case 'data': return String(v).length > 10 ? dataHoraBr(v) : dataBr(v); default: return String(v); }
 };
-const planilha = (c: Col, l: any) => { const v = l[c.chave]; if (v === null || v === undefined) return ''; const n = { dinheiro: 100, pct: 100, qtd: 1000, custo: 10_000 }[c.tipo]; return n ? (v / n).toFixed(c.tipo === 'qtd' ? 3 : c.tipo === 'custo' ? 4 : 2).replace('.', ',') : mostrar(c, l); };
+const planilha = (c: Col, l: any) => { const v = l[c.chave]; if (v === null || v === undefined) return ''; const n = { dinheiro: 100, pct: 100, qtd: 1000, custo: 10_000 }[c.tipo]; return n ? (v / n).toFixed(c.tipo === 'qtd' ? 3 : c.tipo === 'custo' ? 4 : 2).replace('.', ',') : c.tipo === 'venda' ? String(v) : mostrar(c, l) as string; };
 export function Relatorio({ fixo }: { fixo?: string }) {
   const { nome } = useParams();
   const id = fixo ?? nome!;
-  const [p, setP] = useState(periodoPadrao('mes'));
+  const [p, setP] = useState(periodoPadrao(id === 'cancelamentos' ? 'hoje' : 'mes'));
   const q = useDados<any>(`/relatorios/${id}${consulta(p)}`);
   const d = q.data?.id === id ? q.data : null;
-  const dir = (c: Col) => (['texto', 'data'].includes(c.tipo) ? '' : 'dir num');
+  const dir = (c: Col) => (['texto', 'data', 'venda', 'formas'].includes(c.tipo) ? '' : 'dir num');
   return (
     <Pagina titulo={d?.nome ?? 'Relatório'} sub={d?.descricao} acoes={d && <span className="linha nao-imprime"><button className="bt" onClick={() => window.print()}><Printer size={16} />Imprimir</button><button className="bt" onClick={() => baixarArquivo(`${id}-${p.de}-${p.ate}.csv`, paraCsv([d.colunas.map((c: Col) => c.titulo), ...d.linhas.map((l: any) => d.colunas.map((c: Col) => planilha(c, l)))]))}><Download size={16} />Abrir no Excel</button></span>}>
       {d?.periodo !== false && <div className="nao-imprime"><Periodo valor={p} aoMudar={setP} /></div>}

@@ -31,7 +31,7 @@ test('sem login, sem cabeçalho próprio e sem permissão: tudo recusado', async
   for (const u of ['/painel', '/produtos', '/config', '/backup', '/usuarios', '/vendas']) assert.equal((await a('GET', u)).status, 401, u);
   assert.equal((await a('POST', '/entrar', { corpo: {}, cab: { 'x-app': '0' } })).status, 403);
   const cookie = await entrar(a, 'vendedor');
-  for (const u of ['/config', '/backup', '/usuarios', '/auditoria', '/titulos', '/compras', '/relatorios/vendas_dia', '/financeiro/resultado', '/caixas', '/estoque/sugestao']) assert.equal((await a('GET', u, { cookie })).status, 403, u);
+  for (const u of ['/config', '/backup', '/usuarios', '/auditoria', '/titulos', '/compras', '/relatorios/vendas_dia', '/financeiro/resultado', '/fechamento-do-dia', '/estoque/sugestao']) assert.equal((await a('GET', u, { cookie })).status, 403, u);
 });
 
 test('quem não pode ver custo não recebe custo em lugar nenhum', async () => {

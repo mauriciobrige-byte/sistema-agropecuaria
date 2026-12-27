@@ -368,8 +368,9 @@ export class Fiscal {
     }
   }
 
-  async cancelar(c: Contexto, id: number, justificativa: string) {
-    c.exigir('fiscal.gerir');
+  /** `daVenda`: quem pode cancelar a venda leva a nota junto. */
+  async cancelar(c: Contexto, id: number, justificativa: string, daVenda = false) {
+    c.exigir(daVenda ? 'vendas.cancelar' : 'fiscal.gerir');
     const j = justificativa.trim();
     if (j.length < 15 || j.length > 255) throw new Erro('A SEFAZ exige uma justificativa de 15 a 255 caracteres.');
     const n = this.bd.um('SELECT * FROM notas WHERE id = ?', id);

@@ -55,7 +55,7 @@ export function rotasAcesso({ app, bd, rota }: Rotas) {
     return {
       ...publico(c.usuario),
       config: {
-        empresa, vendas: { pix_chave: v.pix_chave, mensagem_cupom: v.mensagem_cupom }, boletos: { provedor: b.provedor, ambiente: b.ambiente },
+        empresa, vendas: { pix_chave: v.pix_chave, mensagem_cupom: v.mensagem_cupom, aceite_caixa: v.aceite_caixa }, boletos: { provedor: b.provedor, ambiente: b.ambiente },
         fiscal: { provedor: f.provedor, ambiente: f.ambiente, emitir_nfce_auto: f.emitir_nfce_auto, serie_nfce: f.serie_nfce, serie_nfe: f.serie_nfe, configurado: f.provedor === 'simulado' || !!f.token },
       },
     };
@@ -74,7 +74,7 @@ export function rotasAcesso({ app, bd, rota }: Rotas) {
   }, z.object({ codigo: curto.max(60), senha }));
   rota('GET', '/autorizadores/:permissao', null, ({ p }) => ({ permissao: nomePermissao(p.permissao!), usuarios: quemPodeAutorizar(bd, p.permissao!) }));
   rota('GET', '/vendedores', null, ({ c }) => {
-    if (!c.pode('relatorios.ver')) c.exigir('vendas.ver_todas');
+    if (!c.pode('relatorios.ver') && !c.pode('vendas.aceitar')) c.exigir('vendas.ver_todas');
     return bd.todos('SELECT id, nome FROM usuarios WHERE ativo = 1 ORDER BY nome');
   });
 

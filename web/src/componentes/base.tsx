@@ -26,8 +26,8 @@ export function Avisos() {
 }
 
 /* ---------- Dados ---------- */
-export const useDados = <T = any,>(url: string | null, op: { manter?: boolean; cada?: number } = {}) =>
-  useQuery<T, ErroApi>({ queryKey: [url], queryFn: () => pegar<T>(url!), enabled: !!url, placeholderData: op.manter === false ? undefined : (a: any) => a, refetchInterval: op.cada });
+export const useDados = <T = any,>(url: string | null, op: { manter?: boolean; cada?: number; fundo?: boolean } = {}) =>
+  useQuery<T, ErroApi>({ queryKey: [url], queryFn: () => pegar<T>(url!), enabled: !!url, placeholderData: op.manter === false ? undefined : (a: any) => a, refetchInterval: op.cada, refetchIntervalInBackground: op.fundo });
 /** Grava e atualiza todas as telas abertas. */
 export function useGravar<R = any>(ok?: string | null, depois?: (r: R) => void) {
   const qc = useQueryClient();
@@ -215,7 +215,7 @@ export function Paginas({ pagina, total, tam, aoMudar }: { pagina: number; total
 }
 
 const SITUACAO: Record<string, [string, string]> = {
-  concluida: ['Concluída', 'bom'], cancelada: ['Cancelada', 'ruim'], orcamento: ['Em aberto', 'info'], convertido: ['Virou venda', 'bom'], autorizada: ['Autorizada', 'bom'], rejeitada: ['Rejeitada', 'ruim'], pendente: ['Pendente', 'alerta'], processando: ['Na SEFAZ', 'alerta'],
+  concluida: ['Concluída', 'bom'], aguardando: ['Esperando o caixa', 'alerta'], recusada: ['Recusada pelo caixa', 'ruim'], cancelada: ['Cancelada', 'ruim'], orcamento: ['Em aberto', 'info'], convertido: ['Virou venda', 'bom'], autorizada: ['Autorizada', 'bom'], rejeitada: ['Rejeitada', 'ruim'], pendente: ['Pendente', 'alerta'], processando: ['Na SEFAZ', 'alerta'],
   registrado: ['Em aberto', 'info'], recusado: ['Recusado', 'ruim'], cancelando: ['Cancelando', 'alerta'], sinalizado: ['Sinalizado', 'alerta'], pedido: ['Pedido feito', 'info'], recebido: ['Chegou', 'bom'],
   aberto: ['Em aberto', 'info'], pago: ['Pago', 'bom'], cancelado: ['Cancelado', ''], em_rota: ['Saiu para entrega', 'info'], entregue: ['Entregue', 'bom'], concluido: ['Concluído', 'bom'], descartada: ['Descartada', ''],
 };

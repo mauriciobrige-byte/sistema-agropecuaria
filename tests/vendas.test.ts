@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { somaDias } from '../shared/numeros.ts';
 import { Contexto, hoje } from '../server/nucleo.ts';
 import * as caixa from '../server/servicos/caixa.ts';
+import { fechar } from '../server/servicos/fechamento.ts';
 import * as estoque from '../server/servicos/estoque.ts';
 import * as fiado from '../server/servicos/fiado.ts';
 import * as vendas from '../server/servicos/vendas.ts';
@@ -164,7 +165,7 @@ test('caixa: sangria não passa do que há, fechamento aponta diferença', () =>
   const l = loja();
   assert.throws(() => caixa.movimentar(l.dono, 'sangria', 10_001, 'cofre'), /dinheiro suficiente/);
   caixa.movimentar(l.dono, 'sangria', 4000, 'cofre');
-  assert.equal(caixa.fechar(l.dono, { dinheiro: 5900 }, '').diferenca, -100);
+  assert.equal(fechar(l.dono, { dinheiro: 5900 }, '').diferenca, -100);
   assert.throws(() => vendas.finalizar(l.dono, { itens: [{ produto_id: l.prod({}, 1000), quantidade: 1000 }], pagamentos: din(1000) }), /Abra o caixa/);
 });
 

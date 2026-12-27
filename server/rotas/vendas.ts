@@ -7,13 +7,15 @@ import { filtroBusca } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import * as caixa from '../servicos/caixa.ts';
+import * as chat from '../servicos/chat.ts';
+import * as fechamento from '../servicos/fechamento.ts';
 import * as fiado from '../servicos/fiado.ts';
 import * as vendas from '../servicos/vendas.ts';
 import { curto, data, int, opc, periodo, pos, texto } from './comum.ts';
 
 const forma = z.enum(Object.keys(FORMAS) as [keyof typeof FORMAS, ...(keyof typeof FORMAS)[]]);
 const venda = z.object({
-  chave: z.string().max(64).optional(), cliente_id: int.nullish(), vendedor_id: int.nullish(), orcamento_id: int.nullish(), desconto: pos.optional(), frete: pos.optional(), obs: texto.optional(), retirado_por: curto.optional(), doc_nota: curto.optional(),
+  chave: z.string().max(64).optional(), cliente_id: int.nullish(), vendedor_id: int.nullish(), orcamento_id: int.nullish(), pedido_id: int.nullish(), desconto: pos.optional(), frete: pos.optional(), obs: texto.optional(), retirado_por: curto.optional(), doc_nota: curto.optional(),
   itens: z.array(z.object({ produto_id: int, embalagem_id: int.nullish(), quantidade: int.min(1), preco: pos.nullish(), receita: pos.nullish() })).min(1, 'adicione um produto').max(500),
   receitas: z.array(z.object({ tipo: curto, numero: curto, emissao: data, profissional: curto, registro: curto, uf: curto.optional(), art: curto.optional(), comprador: curto.optional(), comprador_doc: curto.optional(), propriedade: curto.optional(), alvo: curto.optional(), area: curto.optional(), obs: curto.optional(), retida: z.boolean().optional() })).max(50).optional(),
   pagamentos: z.array(z.object({ forma, valor: int.min(1), parcelas: int.min(1).max(48).optional(), detalhe: curto.optional(), vencimentos: z.array(z.object({ data, valor: int.min(1) })).max(48).optional() })).max(10).optional(),
@@ -23,6 +25,7 @@ const venda = z.object({
 export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   rota('POST', '/vendas', 'vendas.criar', async ({ c, corpo }) => {
     const { emitir, ...d } = corpo;
+    if (vendas.precisaAceite(c)) return { id: vendas.enviarAoCaixa(c, d), aguardando: true };
     const id = vendas.finalizar(c, d);
     let nota = null;
     let aviso: string | null = null;
@@ -42,7 +45,7 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
     const { de, ate } = periodo(q);
     const onde = ['v.concluida_em BETWEEN ? AND ?', q.status === 'cancelada' ? `v.status = 'cancelada'` : `v.status IN ('concluida','cancelada')`];
     const args: (string | number)[] = [de, `${ate} 23:59:59`];
-    if (!c.pode('vendas.ver_todas')) { onde.push('(v.vendedor_id = ? OR v.usuario_id = ?)'); args.push(c.usuario.id, c.usuario.id); }
+    if (!c.pode('vendas.ver_todas')) { onde.push(`(v.vendedor_id = ? OR v.usuario_id = ?${c.pode('vendas.aceitar') ? ' OR v.caixa_id IN (SELECT id FROM caixas WHERE usuario_id = ?)' : ''})`); args.push(c.usuario.id, c.usuario.id, ...(c.pode('vendas.aceitar') ? [c.usuario.id] : [])); }
     if (/^\d+$/.test(q.q ?? '')) { onde.push('v.id = ?'); args.push(Number(q.q)); onde.splice(0, 1); args.splice(0, 2); }
     else if (q.q) { const f = filtroBusca('c.busca', q.q); onde.push(f.sql); args.push(...f.args); }
     return bd.todos(`SELECT v.id, v.status, v.concluida_em, v.total, v.devolvido, v.desconto, v.entrega_status, c.nome AS cliente, u.nome AS vendedor,
@@ -53,9 +56,21 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
     if (!c.pode('entregas.gerir')) c.exigir('vendas.criar');
     return vendas.detalhe(c, id);
   });
-  rota('POST', '/vendas/:id/cancelar', 'vendas.cancelar', async ({ c, id, corpo }) => {
+  /** Vendas que esperam o caixa. Quem só vende acompanha as próprias, inclusive as que voltaram. */
+  rota('GET', '/aceites', 'vendas.criar', ({ c }) => {
+    const todas = c.pode('vendas.aceitar');
+    const onde = todas ? `v.status = 'aguardando'` : `v.status IN ('aguardando','recusada') AND ${c.usuario.id} IN (v.vendedor_id, v.usuario_id)`;
+    return bd.todos(`SELECT v.id, v.status, v.criado_em, v.total, v.desconto, v.cancelamento, v.pedido, v.vendedor_id, c.nome AS cliente, u.nome AS vendedor, k.nome AS recusou, (SELECT GROUP_CONCAT(printf('%g', i.quantidade*1.0/COALESCE(i.emb_fator, 1000)) || ' ' || COALESCE(i.emb_unidade, i.unidade) || ' ' || i.nome, ', ') FROM venda_itens i WHERE i.venda_id = v.id) AS itens
+      FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id LEFT JOIN usuarios k ON k.id = v.cancelada_por WHERE ${onde} ORDER BY v.id LIMIT 200`).map(({ pedido, ...v }) => ({ ...v, fala: chat.ehVendedor(c, v.vendedor_id), formas: JSON.parse(pedido ?? '{}').pagamentos?.map((p: any) => p.forma) ?? [] }));
+  });
+  rota('POST', '/vendas/:id/recusar', 'vendas.aceitar', ({ c, id, corpo }) => vendas.recusar(c, id, corpo.motivo), z.object({ motivo: curto.min(5, 'explique o motivo') }));
+  rota('POST', '/vendas/:id/vendedor', 'vendas.aceitar', ({ c, id, corpo }) => vendas.trocarVendedor(c, id, corpo.vendedor_id), z.object({ vendedor_id: int }));
+  rota('POST', '/vendas/:id/cancelar', null, async ({ c, id, corpo }) => {
     const nota = bd.um(`SELECT id FROM notas WHERE venda_id = ? AND finalidade='venda' AND status = 'autorizada'`, id);
-    if (nota) await fiscal.cancelar(c, nota.id, corpo.motivo);
+    if (nota) {
+      vendas.exigirVer(c, bd.um('SELECT * FROM vendas WHERE id = ?', id)!);
+      await fiscal.cancelar(c, nota.id, corpo.motivo, true);
+    }
     vendas.cancelar(c, id, corpo.motivo);
   }, z.object({ motivo: curto.min(5, 'explique o motivo') }));
   rota('POST', '/vendas/:id/devolver', 'vendas.devolver', async ({ c, id, corpo }) => {
@@ -70,6 +85,13 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
     }
   }, z.object({ itens: z.array(z.object({ item_id: int, quantidade: pos, volta_estoque: z.boolean() })).min(1), destino: z.enum(['dinheiro', 'credito', 'abater']), motivo: curto.min(3, 'explique o motivo'), emitir_nota: z.boolean().default(false) }));
 
+  /* Chat entre o caixa e os vendedores */
+  rota('GET', '/avisos', null, ({ c }) => chat.avisos(c));
+  rota('GET', '/chat', null, ({ c }) => chat.conversas(c));
+  rota('GET', '/chat/:id', null, ({ c, id }) => chat.ler(c, id));
+  rota('POST', '/chat', null, ({ c, corpo }) => chat.escrever(c, corpo), z.object({ vendedor_id: int.nullish(), venda_id: int.nullish(), texto: z.string().trim().min(1, 'escreva a mensagem').max(1000) }));
+  rota('POST', '/chat/:id/visto', null, ({ c, id, corpo }) => chat.dispensar(c, id, corpo.ate), z.object({ ate: int }));
+
   /* Orçamentos */
   rota('GET', '/orcamentos', 'vendas.criar', ({ c, q }) => bd.todos(`SELECT v.id, v.criado_em, v.valido_ate, v.total, v.status, c.nome AS cliente, c.telefone, u.nome AS vendedor FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id WHERE v.status ${q.todos === '1' ? `IN ('orcamento','convertido')` : `= 'orcamento'`} ${c.pode('vendas.ver_todas') || c.pode('caixa.operar') ? '' : `AND v.vendedor_id = ${c.usuario.id}`} ORDER BY v.id DESC LIMIT 300`));
   rota('POST', '/orcamentos', 'vendas.criar', ({ c, corpo }) => ({ id: vendas.salvarOrcamento(c, corpo) }), venda);
@@ -83,7 +105,7 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
       FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id WHERE v.status='concluida' ${c.pode('entregas.gerir') ? '' : `AND ${c.usuario.id} IN (v.vendedor_id, v.usuario_id)`} AND ${q.feitas === '1' ? `v.entrega_status = 'entregue'` : `v.entrega_status IN ('pendente','em_rota')`} ORDER BY ${q.feitas === '1' ? 'v.entregue_em DESC' : 'v.entrega_data, v.id'} LIMIT 200`).map((v) => { if (!c.pode('vendas.ver_todas') && v.vendedor_id !== c.usuario.id) delete v.total; return v; });
   });
   rota('PUT', '/entregas/:id', 'entregas.gerir', ({ c, id, corpo }) => {
-    if (!bd.um('SELECT 1 FROM vendas WHERE id = ? AND entrega_status IS NOT NULL', id)) throw naoAchou('Entrega');
+    if (!bd.um('SELECT 1 FROM vendas WHERE id = ? AND entrega_status IS NOT NULL AND status = \'concluida\'', id)) throw naoAchou('Entrega');
     bd.atualizar('vendas', id, { entrega_status: corpo.status, entregador: corpo.entregador ?? undefined, entrega_data: corpo.data, entregue_em: corpo.status === 'entregue' ? agora() : null });
     c.auditar('entrega.situacao', 'venda', id, corpo);
   }, z.object({ status: z.enum(['pendente', 'em_rota', 'entregue']), entregador: opc.optional(), data: data.optional() }));
@@ -98,8 +120,8 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   rota('GET', '/qrcode', null, async ({ q }) => ({ imagem: await QRCode.toDataURL((q.texto ?? '').slice(0, 1500) || ' ', { margin: 1, width: 300 }) }));
 
   /* Caixa */
-  /** Fechamento às cegas: só quem confere caixas vê quanto deveria haver. */
-  const cego = (c: Contexto, r: any) => (c.pode('caixa.ver_todos') ? r : { ...r, esperado: null, diferenca: null, tipos: [], vendas: { n: r.vendas.n, total: null }, movimentos: r.movimentos.filter((m: any) => ['sangria', 'suprimento'].includes(m.tipo)) });
+  /** Às cegas: enquanto o caixa está aberto, só quem confere caixas vê quanto deveria haver. O operador conta primeiro e vê o resultado depois. */
+  const cego = (c: Contexto, r: any) => (c.pode('caixa.ver_todos') || r.fechado_em ? r : { ...r, esperado: null, diferenca: null, tipos: [], vendas: { n: r.vendas.n, total: null }, movimentos: r.movimentos.filter((m: any) => ['sangria', 'suprimento'].includes(m.tipo)) });
   rota('GET', '/caixa', null, ({ c }) => {
     const cx = caixa.caixaAberto(c);
     // Quem vende com o próprio código usa a gaveta de quem está logado, sem ver os valores dela.
@@ -108,10 +130,19 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   });
   rota('POST', '/caixa/abrir', 'caixa.operar', ({ c, corpo }) => ({ id: caixa.abrir(c, corpo.valor) }), z.object({ valor: pos }));
   rota('POST', '/caixa/movimento', 'caixa.sangria', ({ c, corpo }) => caixa.movimentar(c, corpo.tipo, corpo.valor, corpo.obs), z.object({ tipo: z.enum(['sangria', 'suprimento']), valor: int.min(1), obs: curto }));
-  rota('POST', '/caixa/fechar', 'caixa.operar', ({ c, corpo }) => cego(c, caixa.fechar(c, corpo.contagem, corpo.obs)), z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
-  rota('GET', '/caixas', 'caixa.ver_todos', ({ q }) => {
+  rota('POST', '/caixa/fechar', 'caixa.operar', ({ c, corpo }) => cego(c, fechamento.fechar(c, corpo.contagem, corpo.obs)), z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
+  rota('POST', '/caixa/conferir', 'caixa.operar', ({ c, corpo }) => fechamento.conferir(c, corpo.contagem, corpo.obs), z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
+  rota('GET', '/caixas/:id/relatorio', null, ({ c, id, q }) => fechamento.relatorioCaixa(c, id, q.conferencia ? int.parse(Number(q.conferencia)) : null));
+  rota('GET', '/fechamento-do-dia', null, ({ c, q }) => {
+    if (!c.pode('caixa.ver_todos')) c.exigir('relatorios.ver');
+    return fechamento.relatorioDia(c, data.parse(q.dia || hoje()));
+  });
+  rota('GET', '/caixas', null, ({ c, q }) => {
+    const todos = c.pode('caixa.ver_todos');
+    if (!todos) c.exigir('caixa.operar');
     const { de, ate } = periodo(q);
-    return bd.todos('SELECT cx.id, cx.aberto_em, cx.fechado_em, cx.abertura, cx.diferenca, cx.obs, u.nome AS operador, (SELECT COALESCE(SUM(total),0) FROM vendas v WHERE v.caixa_id = cx.id AND v.status=\'concluida\') AS vendas FROM caixas cx JOIN usuarios u ON u.id = cx.usuario_id WHERE cx.fechado_em IS NULL OR cx.aberto_em BETWEEN ? AND ? ORDER BY cx.id DESC LIMIT 300', de, `${ate} 23:59:59`);
+    return bd.todos('SELECT cx.id, cx.aberto_em, cx.fechado_em, cx.abertura, cx.diferenca, cx.obs, u.nome AS operador, (SELECT COALESCE(SUM(total),0) FROM vendas v WHERE v.caixa_id = cx.id AND v.status=\'concluida\') AS vendas FROM caixas cx JOIN usuarios u ON u.id = cx.usuario_id WHERE (cx.fechado_em IS NULL OR cx.aberto_em BETWEEN ? AND ?) AND (? OR cx.usuario_id = ?) ORDER BY cx.id DESC LIMIT 300', de, `${ate} 23:59:59`, todos ? 1 : 0, c.usuario.id)
+      .map((x) => (todos || x.fechado_em ? x : { ...x, vendas: null }));
   });
   rota('GET', '/caixas/:id', null, ({ c, id }) => cego(c, caixa.resumo(c, id)));
 

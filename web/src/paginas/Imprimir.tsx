@@ -6,6 +6,7 @@ import { dataBr, dataHoraBr, numero2, qtd, reais } from '../../../shared/numeros
 import { comoVendido, nomeForma, precoVenda } from '../../../shared/regras.ts';
 import { Campo, Carregando, Lista, Numero, useDados, Vazio } from '../componentes/base.tsx';
 import { useSessao } from '../lib/sessao.tsx';
+import { RelatorioMovimento, TIPO_MOV, tituloRelatorio } from './Fechamento.tsx';
 
 /** Chama a impressora assim que o conteúdo estiver pronto. */
 function Folha({ pronto, tipo, children }: { pronto: boolean; tipo: 'cupom' | 'a4'; children: ReactNode }) {
@@ -74,11 +75,26 @@ function Extrato() {
   return <Folha pronto={!!c} tipo="a4">{c && <div className="pilha"><Topo /><div className="linha entre"><h2>Extrato de {c.nome}</h2><span>{dataHoraBr(new Date().toLocaleString('sv-SE'))}</span></div><table><thead><tr><th>Vencimento</th><th>Origem</th><th className="dir">Valor</th><th className="dir">Juros e multa</th><th className="dir">Total hoje</th></tr></thead><tbody>{c.situacao.titulos.map((t: any) => <tr key={t.id}><td className="num">{dataBr(t.vencimento)}{t.atraso > 0 && ` (${t.atraso} dias)`}</td><td>{t.descricao} {t.parcela}</td><td className="dir num">{reais(t.saldo)}</td><td className="dir num">{reais(t.juros)}</td><td className="dir num">{reais(t.saldo + t.juros)}</td></tr>)}</tbody><tfoot><tr><td colSpan={4}>Total</td><td className="dir num">{reais(c.situacao.devendo + c.situacao.juros)}</td></tr></tfoot></table></div>}</Folha>;
 }
 
-const MOV: Record<string, string> = { venda: 'Vendas', recebimento: 'Fiado recebido', sangria: 'Sangrias', suprimento: 'Suprimentos', devolucao: 'Devoluções', cancelamento: 'Cancelamentos', pagamento: 'Contas pagas' };
+const alvoCaixa = (id?: string, ps?: URLSearchParams) => `/caixas/${id}/relatorio${ps?.get('conferencia') ? `?conferencia=${ps.get('conferencia')}` : ''}`;
 function CaixaImp() {
   const { id } = useParams();
-  const c = useDados<any>(`/caixas/${id}`).data;
-  return <Folha pronto={!!c} tipo="cupom">{c && <><Topo /><hr /><div className="c forte">CAIXA {c.id}, {c.operador}</div><div>Abertura {dataHoraBr(c.aberto_em)}</div>{c.fechado_em && <div>Fechamento {dataHoraBr(c.fechado_em)}</div>}<hr /><Par a="Fundo de troco" b={numero2(c.abertura)} />{c.tipos.map((t: any) => <Par key={t.tipo + t.forma} a={`${MOV[t.tipo] ?? t.tipo} (${nomeForma(t.forma).toLowerCase()})`} b={numero2(t.valor)} />)}{c.contagem && <><hr /><div className="forte">Contagem</div>{Object.entries(c.contagem).map(([f, v]) => <Par key={f} a={nomeForma(f)} b={numero2(v as number)} />)}{c.diferenca !== null && <Par c="tot" a="Diferença" b={numero2(c.diferenca)} />}</>}{c.obs && <div>{c.obs}</div>}<div className="c" style={{ marginTop: 34, borderTop: '1px solid #000' }}>{c.operador}</div></>}</Folha>;
+  const [ps] = useSearchParams();
+  const r = useDados<any>(alvoCaixa(id, ps)).data;
+  const c = r?.caixa;
+  return <Folha pronto={!!r} tipo="cupom">{r && <><Topo /><hr /><div className="c forte">{tituloRelatorio(r).toUpperCase()}</div><div>Abertura {dataHoraBr(c.aberto_em)}</div><div>{r.tipo === 'fechamento' ? 'Fechamento' : 'Conferido'} {dataHoraBr(r.ate)}</div><hr />
+    <Par c="tot" a={`${r.vendas.n} vendas`} b={numero2(r.vendas.total)} />{r.formas.map((f: any) => <Par key={f.forma} a={nomeForma(f.forma)} b={numero2(f.valor)} />)}<hr />
+    <Par a="Fundo de troco" b={numero2(c.abertura)} />{r.tipos.map((t: any) => <Par key={t.tipo + t.forma} a={`${TIPO_MOV[t.tipo] ?? t.tipo} (${nomeForma(t.forma).toLowerCase()})`} b={numero2(t.valor)} />)}
+    {c.contagem && <><hr /><div className="forte">Contagem</div>{Object.entries(c.contagem).map(([f, v]) => <Par key={f} a={nomeForma(f)} b={`${numero2(v as number)} de ${numero2(c.esperado?.[f] ?? 0)}`} />)}{c.diferenca !== null && <Par c="tot" a="Diferença" b={numero2(c.diferenca)} />}</>}
+    {r.prazo.length > 0 && <><hr /><div className="forte">Vendas a prazo</div>{r.prazo.map((v: any) => <Par key={v.id} a={`${v.id} ${v.cliente}`} b={numero2(v.valor)} />)}</>}
+    {r.canceladas.length > 0 && <><hr /><div className="forte">Cancelamentos</div>{r.canceladas.map((v: any) => <div key={v.id}><Par a={`${v.id} ${v.cancelou}`} b={numero2(v.total)} /><div>{v.motivo}</div></div>)}</>}
+    {c.obs && <><hr /><div>{c.obs}</div></>}<div className="c" style={{ marginTop: 34, borderTop: '1px solid #000' }}>{c.operador}</div></>}</Folha>;
+}
+/** Relatório completo em A4: de um caixa ou do dia inteiro. */
+function FechamentoImp({ dia }: { dia?: boolean }) {
+  const { id } = useParams();
+  const [ps] = useSearchParams();
+  const r = useDados<any>(dia ? `/fechamento-do-dia?dia=${id}` : alvoCaixa(id, ps)).data;
+  return <Folha pronto={!!r} tipo="a4">{r && <div className="pilha"><Topo /><div className="linha entre"><h2>{tituloRelatorio(r)}</h2><span>{dia ? `Emitido em ${dataHoraBr(r.emitido)}` : `${dataHoraBr(r.caixa.aberto_em)} a ${dataHoraBr(r.ate)}`}</span></div><RelatorioMovimento r={r} papel /><div className="linha entre" style={{ marginTop: 40 }}><span style={{ borderTop: '1px solid #000', width: 240, textAlign: 'center' }}>{r.caixa?.operador ?? 'Caixa'}</span><span style={{ borderTop: '1px solid #000', width: 240, textAlign: 'center' }}>Conferido por</span></div></div>}</Folha>;
 }
 
 function ConferenciaImp() {
@@ -121,5 +137,5 @@ function Etiqueta({ id, w, h }: { id: string; w: number; h: number }) {
 }
 
 export function Imprimir() {
-  return <Routes><Route path="venda/:id" element={<Cupom />} /><Route path="entrega/:id" element={<Cupom entrega />} /><Route path="orcamento/:id" element={<Orcamento />} /><Route path="recibo/:id" element={<Recibo />} /><Route path="boleto/:id" element={<BoletoTeste />} /><Route path="extrato/:id" element={<Extrato />} /><Route path="caixa/:id" element={<CaixaImp />} /><Route path="contagem/:id" element={<ContagemImp />} /><Route path="conferencia" element={<ConferenciaImp />} /><Route path="etiquetas" element={<Etiquetas />} /></Routes>;
+  return <Routes><Route path="venda/:id" element={<Cupom />} /><Route path="entrega/:id" element={<Cupom entrega />} /><Route path="orcamento/:id" element={<Orcamento />} /><Route path="recibo/:id" element={<Recibo />} /><Route path="boleto/:id" element={<BoletoTeste />} /><Route path="extrato/:id" element={<Extrato />} /><Route path="caixa/:id" element={<CaixaImp />} /><Route path="fechamento/:id" element={<FechamentoImp />} /><Route path="dia/:id" element={<FechamentoImp dia />} /><Route path="contagem/:id" element={<ContagemImp />} /><Route path="conferencia" element={<ConferenciaImp />} /><Route path="etiquetas" element={<Etiquetas />} /></Routes>;
 }

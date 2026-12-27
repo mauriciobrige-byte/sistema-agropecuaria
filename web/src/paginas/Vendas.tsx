@@ -1,10 +1,11 @@
-import { FileText, MessageCircle, Printer, RotateCcw, ScanBarcode, ShoppingCart, Undo2, XCircle } from 'lucide-react';
+import { FileText, MessageCircle, Printer, RotateCcw, ScanBarcode, ShoppingCart, Undo2, UserRound, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { formataDoc, linkWhats } from '../../../shared/documentos.ts';
 import { dataBr, dataHoraBr, qtd, reais } from '../../../shared/numeros.ts';
 import { comoVendido, nomeForma, RECEITAS } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, CampoBusca, Cartao, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { abrirChat } from '../componentes/chat.tsx';
 import { consulta, imprimir } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
 import { GerarBoletos } from './Boletos.tsx';
@@ -34,24 +35,32 @@ export function Venda() {
   const { eu } = useSessao();
   const nav = useNavigate();
   const q = useDados<any>(`/vendas/${id}`, { manter: false });
-  const [tela, setTela] = useState<null | 'cancelar' | 'devolver' | 'boleto'>(null);
-  const cancelar = useGravar('Venda cancelada. Estoque e valores foram desfeitos.', () => setTela(null));
+  const [tela, setTela] = useState<null | 'cancelar' | 'devolver' | 'boleto' | 'recusar' | 'vendedor'>(null);
+  const cancelar = useGravar('Venda cancelada.', () => setTela(null));
   const emitir = useGravar<any>(null, (r) => (r.status === 'autorizada' ? avisar('Nota autorizada.') : avisarErro(`Nota ${r.status}: ${r.mensagem ?? ''}`)));
   const v = q.data;
   if (!v) return <Estado q={q}>{null}</Estado>;
   const nota = v.notas.find((n: any) => n.finalidade === 'venda' && !['cancelada', 'descartada'].includes(n.status));
   const orc = v.status === 'orcamento' || v.status === 'convertido';
+  const espera = v.status === 'aguardando' || v.status === 'recusada';
+  const caixa = pode('vendas.aceitar');
   return (
-    <Pagina titulo={<>{orc ? 'Orçamento' : 'Venda'} {v.id} <Selo s={v.status} /></>} sub={`${dataHoraBr(v.concluida_em ?? v.criado_em)}, atendido por ${v.vendedor}`} acoes={<>
-      <button className="bt" onClick={() => imprimir(orc ? `orcamento/${v.id}` : v.so_entrega ? `entrega/${v.id}` : `venda/${v.id}`)}><Printer size={16} />Imprimir</button>
+    <Pagina titulo={<>{orc ? 'Orçamento' : 'Venda'} {v.id} <Selo s={v.status} /></>} sub={`${dataHoraBr(v.concluida_em ?? v.criado_em)}, atendido por ${v.vendedor}${v.aceitou ? `, aceita no caixa por ${v.aceitou}` : ''}`} acoes={<>
+      {espera && <>
+        <button className="bt perigo" onClick={() => setTela('cancelar')}><XCircle size={16} />{caixa ? 'Cancelar' : 'Desistir da venda'}</button>
+        {caixa && v.status === 'aguardando' && <button className="bt" onClick={() => setTela('recusar')}>Recusar</button>}
+        <Link className="bt pri" to={`/vender?pedido=${v.id}`}>{caixa ? 'Abrir e receber' : 'Corrigir'}</Link></>}
+      {!espera && <button className="bt" onClick={() => imprimir(orc ? `orcamento/${v.id}` : v.so_entrega ? `entrega/${v.id}` : `venda/${v.id}`)}><Printer size={16} />Imprimir</button>}
       {v.status === 'orcamento' && <Link className="bt pri" to={`/vender?orcamento=${v.id}`}>Transformar em venda</Link>}
-      {!orc && !v.so_entrega && <button className="bt" onClick={() => nav(`/vender?repetir=${v.id}`)}><RotateCcw size={16} />Repetir compra</button>}
+      {!orc && !espera && !v.so_entrega && <button className="bt" onClick={() => nav(`/vender?repetir=${v.id}`)}><RotateCcw size={16} />Repetir compra</button>}
       {v.status === 'concluida' && !v.so_entrega && <>
         {pode('clientes.receber') && v.titulos.some((t: any) => t.status === 'aberto') && <button className="bt" onClick={() => setTela('boleto')}><ScanBarcode size={16} />Gerar boleto</button>}
         {pode('vendas.devolver') && v.itens.some((i: any) => i.devolvido < i.quantidade) && <button className="bt" onClick={() => setTela('devolver')}><Undo2 size={16} />Troca ou devolução</button>}
+        {caixa && <button className="bt" onClick={() => setTela('vendedor')}><UserRound size={16} />Trocar vendedor</button>}
         <button className="bt perigo" onClick={() => setTela('cancelar')}><XCircle size={16} />Cancelar</button></>}
     </>}>
-      {v.cancelamento && <Faixa tipo="ruim">Cancelada em {dataHoraBr(v.cancelada_em)}: {v.cancelamento}</Faixa>}
+      {v.status === 'aguardando' && <Faixa tipo="alerta">Esperando o caixa aceitar. Ainda não saiu do estoque nem entrou em nenhum relatório.{v.pedido?.pagamentos.length > 0 && ` Combinado com o cliente: ${v.pedido.pagamentos.map((p: any) => `${nomeForma(p.forma).toLowerCase()} ${reais(p.valor)}`).join(' e ')}.`}</Faixa>}
+      {v.cancelamento && <Faixa tipo="ruim">{v.status === 'recusada' ? 'Recusada' : 'Cancelada'} em {dataHoraBr(v.cancelada_em)}{v.cancelou && ` por ${v.cancelou}`}: {v.cancelamento}</Faixa>}
       <div className="grade dois">
         <section className="cartao rolagem" style={{ gridColumn: '1 / -1' }}><table><thead><tr><th>Produto</th><th className="dir">Quantidade</th>{!v.so_entrega && <><th className="dir">Preço</th><th className="dir">Total</th></>}</tr></thead><tbody>
           {v.itens.map((i: any) => <tr key={i.id}><td><Link to={`/produtos/${i.produto_id}`}>{comoVendido(i).nome}</Link><div className="mini fraco">Cód. {i.codigo}{i.lotes && ` · Lote ${i.lotes}`}{i.devolvido > 0 && <span className="ruim"> · Devolvido {qtd(i.devolvido)} {i.unidade}</span>}</div></td><td className="dir num">{qtd(comoVendido(i).quantidade)} {comoVendido(i).unidade}{i.emb_fator && <div className="mini fraco">{qtd(i.quantidade)} {i.unidade}</div>}</td>{!v.so_entrega && <><td className="dir num">{reais(i.preco)}{i.preco < i.preco_tabela && <div className="mini fraco"><s>{reais(i.preco_tabela)}</s></div>}</td><td className="dir num forte">{reais(i.bruto)}</td></>}</tr>)}
@@ -61,7 +70,7 @@ export function Venda() {
           <div className="total"><span>Total</span><span>{reais(v.total)}</span></div>
           {v.pagamentos.map((p: any) => <div key={p.id} className="sub"><span>{nomeForma(p.forma)}{p.parcelas > 1 && ` em ${p.parcelas}x`}{p.troco > 0 && ` (troco ${reais(p.troco)})`}</span><span>{reais(p.valor)}</span></div>)}
           {v.devolvido > 0 && <div><span>Devolvido</span><span className="ruim">−{reais(v.devolvido)}</span></div>}
-          {v.custo !== undefined && !orc && <div><span className="fraco">Lucro bruto</span><span className="fraco">{reais(v.total - v.devolvido - v.custo)}</span></div>}
+          {v.custo !== undefined && !orc && !espera && <div><span className="fraco">Lucro bruto</span><span className="fraco">{reais(v.total - v.devolvido - v.custo)}</span></div>}
         </div></Cartao>}
         <Cartao titulo="Cliente e entrega">
           <div className="lista-def"><div><span>Cliente</span><span>{v.cliente ? <Link to={`/clientes/${v.cliente_id}`}>{v.cliente}</Link> : 'Não identificado'}</span></div>{v.cliente_doc && <div><span>CPF/CNPJ</span><span>{formataDoc(v.cliente_doc)}</span></div>}{v.retirado_por && <div><span>Retirado por</span><span>{v.retirado_por}</span></div>}{v.entrega_status && <div><span>Entrega em {dataBr(v.entrega_data)}</span><span>{v.entrega_endereco} <Selo s={v.entrega_status} /></span></div>}{v.obs && <div><span>Observação</span><span>{v.obs}</span></div>}{v.valido_ate && <div><span>Válido até</span><span>{dataBr(v.valido_ate)}</span></div>}
@@ -69,7 +78,7 @@ export function Venda() {
             {v.receitas.map((r: any) => <div key={r.id}><span>{RECEITAS[r.tipo as 'agronomica']}</span><span>N. {r.numero}, {r.profissional} ({r.registro})</span></div>)}</div>
           {v.status === 'orcamento' && v.cliente_fone && <a className="bt" style={{ marginTop: 12 }} target="_blank" rel="noreferrer" href={linkWhats(v.cliente_fone, `Olá, ${v.cliente.split(' ')[0]}! Segue o orçamento ${v.id} da ${eu.config.empresa.nome}:\n\n${v.itens.map((i: any) => { const u = comoVendido(i); return `${qtd(u.quantidade)} ${u.unidade} ${u.nome}: ${reais(i.bruto)}`; }).join('\n')}\n${v.desconto ? `Desconto: ${reais(v.desconto)}\n` : ''}\nTotal: ${reais(v.total)}\nVálido até ${dataBr(v.valido_ate)}`)}><MessageCircle size={17} />Enviar no WhatsApp</a>}
         </Cartao>
-        {!orc && !v.so_entrega && <Cartao titulo="Nota fiscal">
+        {!orc && !espera && !v.so_entrega && <Cartao titulo="Nota fiscal">
           <div className="pilha">
             {v.notas.filter((n: any) => n.status !== 'descartada').map((n: any) => <div key={n.id} className="pilha p"><div className="linha"><b>{n.modelo === '65' ? 'NFC-e' : 'NF-e'} {n.numero}</b>{n.finalidade === 'devolucao' && <span className="selo">Devolução</span>}<Selo s={n.status} />{n.ambiente !== 'producao' && <span className="selo alerta">Sem valor fiscal</span>}</div>{n.mensagem && <span className="mini fraco">{n.mensagem}</span>}<div className="linha">{n.url_danfe && <a className="bt p" href={n.url_danfe} target="_blank" rel="noreferrer">Abrir DANFE</a>}{['pendente', 'rejeitada', 'processando'].includes(n.status) && pode('fiscal.emitir') && <button className="bt p" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', `/notas/${n.id}/reenviar`])}>Tentar de novo</button>}</div></div>)}
             {!nota && v.status === 'concluida' && (pode('fiscal.emitir') ? <div className="linha"><button className="bt" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', '/notas', { venda_id: v.id, modelo: '65' }])}><FileText size={16} />Emitir NFC-e</button><button className="bt" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', '/notas', { venda_id: v.id, modelo: '55' }])}><FileText size={16} />Emitir NF-e</button></div> : <span className="fraco">Sem nota emitida.</span>)}
@@ -77,9 +86,45 @@ export function Venda() {
         </Cartao>}
         {v.devolucoes.length > 0 && <Cartao titulo="Devoluções"><div className="lista-def">{v.devolucoes.map((d: any) => <div key={d.id}><span>{dataHoraBr(d.quando)}: {JSON.parse(d.itens).map((i: any) => { const u = comoVendido(i); return `${qtd(u.quantidade)} ${u.unidade} ${u.nome}`; }).join(', ')}<div className="mini fraco">{d.motivo}</div></span><span className="num">{reais(d.total)}</span></div>)}</div></Cartao>}
       </div>
-      {tela === 'cancelar' && <PedirMotivo titulo={`Cancelar ${orc ? 'orçamento' : 'venda'} ${v.id}?`} minimo={nota?.status === 'autorizada' ? 15 : 5} gravando={cancelar.isPending} botao="Cancelar venda" aoFechar={() => setTela(null)} texto={<>A mercadoria volta ao estoque, o fiado é apagado e o dinheiro sai do caixa.{nota?.status === 'autorizada' && ' A nota fiscal também será cancelada na SEFAZ, por isso o motivo precisa ter ao menos 15 letras.'}</>} aoConfirmar={(motivo) => cancelar.mutate(['POST', `/vendas/${v.id}/cancelar`, { motivo }])} />}
+      {tela === 'cancelar' && <PedirMotivo titulo={`Cancelar ${orc ? 'orçamento' : 'venda'} ${v.id}?`} minimo={nota?.status === 'autorizada' ? 15 : 5} gravando={cancelar.isPending} botao="Cancelar venda" aoFechar={() => setTela(null)} texto={espera || orc ? 'Nada saiu do estoque nem entrou no caixa, então não há o que desfazer.' : <>A mercadoria volta ao estoque, o fiado é apagado e o dinheiro sai do caixa. O cancelamento aparece no relatório do dia.{nota?.status === 'autorizada' && ' A nota fiscal também será cancelada na SEFAZ, por isso o motivo precisa ter ao menos 15 letras.'}</>} aoConfirmar={(motivo) => cancelar.mutate(['POST', `/vendas/${v.id}/cancelar`, { motivo }])} />}
+      {tela === 'recusar' && <Recusar v={v} aoFechar={() => setTela(null)} />}
+      {tela === 'vendedor' && <TrocarVendedor v={v} aoFechar={() => setTela(null)} />}
       {tela === 'boleto' && <GerarBoletos filtro={`venda=${v.id}`} aoFechar={() => setTela(null)} />}
       {tela === 'devolver' && <Devolver v={v} temNota={nota?.status === 'autorizada'} aoFechar={() => setTela(null)} />}
+    </Pagina>
+  );
+}
+
+function Recusar({ v, aoFechar }: { v: any; aoFechar: () => void }) {
+  const g = useGravar('Venda devolvida para quem vendeu, com o motivo.', aoFechar);
+  return <PedirMotivo titulo={`Recusar a venda ${v.id}?`} botao="Recusar" gravando={g.isPending} aoFechar={aoFechar} texto={`${v.vendedor} recebe o motivo na tela e pode corrigir e enviar de novo.`} aoConfirmar={(motivo) => g.mutate(['POST', `/vendas/${v.id}/recusar`, { motivo }])} />;
+}
+function TrocarVendedor({ v, aoFechar }: { v: any; aoFechar: () => void }) {
+  const q = useDados<any[]>('/vendedores');
+  const [quem, setQuem] = useState('');
+  const g = useGravar('Vendedor trocado.', aoFechar);
+  return <JanelaForm titulo={`Quem vendeu a venda ${v.id}?`} botao="Trocar vendedor" gravando={g.isPending} aoFechar={aoFechar} aoGravar={() => (quem ? g.mutate(['POST', `/vendas/${v.id}/vendedor`, { vendedor_id: Number(quem) }]) : avisarErro('Escolha quem vendeu.'))}><Campo rotulo="Vendedor" dica="A comissão e a meta desta venda passam para essa pessoa. A troca fica registrada."><Lista vazio={`Hoje está com ${v.vendedor}`} valor={quem} aoMudar={setQuem} opcoes={(q.data ?? []).filter((x) => x.id !== v.vendedor_id).map((x) => [x.id, x.nome])} /></Campo></JanelaForm>;
+}
+
+/** O caixa vê o que chegou para aceitar; quem vende acompanha o que mandou. */
+export function Aceites() {
+  const caixa = usePode()('vendas.aceitar');
+  const q = useDados<any[]>('/aceites', { cada: 5000 });
+  const cx = useDados<any>('/caixa');
+  const [rec, setRec] = useState<any>(null);
+  return (
+    <Pagina titulo={caixa ? 'Vendas para aceitar' : 'Suas vendas no caixa'} sub={caixa ? 'A venda só entra no sistema depois que você receber e aceitar.' : 'Aqui ficam as vendas que o caixa ainda não aceitou e as que voltaram para corrigir.'} acoes={<Link className="bt pri" to="/vender"><ShoppingCart size={17} />Nova venda</Link>}>
+      {caixa && cx.data && !cx.data.aberto && <Faixa tipo="alerta">Seu caixa está fechado. <Link to="/caixas">Abra o caixa</Link> para aceitar as vendas.</Faixa>}
+      <Estado q={q}>{q.data?.length ? <div className="grade dois">{q.data.map((v) => <section key={v.id} className="cartao dentro pilha p">
+        <div className="linha entre"><b>Venda {v.id}{v.cliente && `, ${v.cliente}`}</b>{caixa ? <span className="fraco num">{dataHoraBr(v.criado_em)}</span> : <Selo s={v.status} />}</div>
+        <div className="linha entre"><span>{caixa ? <>Vendedor: <b>{v.vendedor}</b></> : dataHoraBr(v.criado_em)}</span><b className="num" style={{ fontSize: 24 }}>{reais(v.total)}</b></div>
+        <div className="fraco mini">{v.itens}</div>
+        <div className="linha" style={{ gap: 6 }}>{v.formas.length ? v.formas.map((f: string, i: number) => <span key={i} className={`selo ${f === 'prazo' ? 'alerta' : 'info'}`}>{f === 'prazo' ? 'A prazo' : nomeForma(f)}</span>) : <span className="selo">Pagamento a combinar</span>}{v.desconto > 0 && <span className="selo">Desconto de {reais(v.desconto)}</span>}</div>
+        {v.status === 'recusada' && <Faixa tipo="ruim">{v.recusou}: {v.cancelamento}</Faixa>}
+        <div className="linha">{caixa ? <><Link className="bt pri" to={`/vender?pedido=${v.id}`}>Abrir e receber</Link><button className="bt" onClick={() => setRec(v)}>Recusar</button>{v.fala && <button className="bt" onClick={() => abrirChat({ vendedor_id: v.vendedor_id, venda_id: v.id })}><MessageCircle size={16} />Perguntar</button>}</>
+          : <><Link className={`bt ${v.status === 'recusada' ? 'pri' : ''}`} to={`/vender?pedido=${v.id}`}>Corrigir</Link><button className="bt" onClick={() => abrirChat({ vendedor_id: null, venda_id: v.id })}><MessageCircle size={16} />Falar com o caixa</button><Link className="bt leve" to={`/vendas/${v.id}`}>Ver</Link></>}</div>
+      </section>)}</div> : <section className="cartao"><Vazio>{caixa ? 'Nenhuma venda esperando.' : 'Nenhuma venda sua está esperando o caixa.'}</Vazio></section>}</Estado>
+      {rec && <Recusar v={rec} aoFechar={() => setRec(null)} />}
     </Pagina>
   );
 }
@@ -112,7 +157,7 @@ export function Orcamentos() {
   const q = useDados<any[]>(`/orcamentos?todos=${todos}`, { cada: 20_000 });
   const h = hojeIso();
   return (
-    <Pagina titulo="Orçamentos" sub="O vendedor monta o pedido no balcão e o caixa só recebe." acoes={<Link className="bt pri" to="/vender">Novo orçamento</Link>}>
+    <Pagina titulo="Orçamentos" sub="Proposta para o cliente decidir. Vira venda quando ele fechar." acoes={<Link className="bt pri" to="/vender">Novo orçamento</Link>}>
       <div><Segmento valor={todos} aoMudar={setTodos} opcoes={[['0', 'Em aberto'], ['1', 'Todos']]} /></div>
       <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>N.</th><th>Feito em</th><th>Cliente</th><th>Vendedor</th><th>Validade</th><th className="dir">Total</th><th /></tr></thead><tbody>{q.data.map((v) => <tr key={v.id}><td><Link to={`/vendas/${v.id}`}>{v.id}</Link></td><td className="num">{dataHoraBr(v.criado_em)}</td><td>{v.cliente ?? <span className="fraco">Não identificado</span>}</td><td>{v.vendedor}</td><td>{v.status === 'convertido' ? <Selo s="convertido" /> : v.valido_ate < h ? <span className="selo alerta">Venceu {dataBr(v.valido_ate)}</span> : dataBr(v.valido_ate)}</td><td className="dir num forte">{reais(v.total)}</td><td className="dir">{v.status === 'orcamento' && <Link className="bt p" to={`/vender?orcamento=${v.id}`}>Abrir no caixa</Link>}</td></tr>)}</tbody></table> : <Vazio>Nenhum orçamento em aberto.</Vazio>}</section></Estado>
     </Pagina>

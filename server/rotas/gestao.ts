@@ -11,7 +11,7 @@ const pct = pos.max(10_000);
 const dias = pos.min(1).max(730);
 const SECOES = {
   empresa: z.object({ nome: curto.min(2), razao: curto, cnpj: curto, ie: curto, regime: z.enum(['1', '2', '3', '4']), telefone: curto, email: curto, cep: curto, logradouro: curto, numero: curto, bairro: curto, municipio: curto, uf: z.union([z.enum(UFS), z.literal('')]) }),
-  vendas: z.object({ exigir_cliente_acima: pos, orcamento_dias: pos.max(365), pix_chave: curto, mensagem_cupom: curto, dias_atraso_bloqueio: pos.max(3650), validade_notificacao_dias: pos.min(1).max(365), validade_agronomica_dias: pos.max(365) }),
+  vendas: z.object({ exigir_cliente_acima: pos, orcamento_dias: pos.max(365), pix_chave: curto, mensagem_cupom: curto, dias_atraso_bloqueio: pos.max(3650), validade_notificacao_dias: pos.min(1).max(365), validade_agronomica_dias: pos.max(365), aceite_caixa: z.boolean().default(true) }),
   balanca: z.object({ digitos_codigo: z.number().int().min(4).max(6), conteudo: z.enum(['preco', 'peso']) }),
   financeiro: z.object({ multa: pct, juros_mes: pct, carencia_dias: pos.max(365), taxa_debito: pct, taxa_credito: pct, imposto_venda: pct }),
   estoque: z.object({ alerta_validade_dias: pos.min(1).max(730), atualizar_preco_na_compra: z.boolean(), conferencia_por_dia: pos.max(200), conferencia_a: dias, conferencia_b: dias, conferencia_c: dias, conferencia_valor: pos.min(1), conferencia_pct: pct.min(1) }),

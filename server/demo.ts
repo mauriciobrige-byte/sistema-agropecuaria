@@ -11,7 +11,9 @@ import { definirMeta } from './servicos/metas.ts';
 import { salvarProduto } from './servicos/compras.ts';
 import { Boletos } from './servicos/boletos.ts';
 import { entrar, estoqueBaixo, sinalizar } from './servicos/estoque.ts';
-import { finalizar } from './servicos/vendas.ts';
+import { cancelar, enviarAoCaixa, finalizar } from './servicos/vendas.ts';
+import { escrever } from './servicos/chat.ts';
+import { conferir, fechar } from './servicos/fechamento.ts';
 
 /** Sorteio com semente fixa: a demonstração sai sempre igual. */
 function sorteador(s: number) {
@@ -171,7 +173,7 @@ export function popularDemo(bd: Banco, usuario_id: number) {
       }
     }
     const e = caixa.resumo(c, cx).esperado as Record<string, number>;
-    caixa.fechar(c, { ...e, dinheiro: (e.dinheiro ?? 0) + (d % 9 === 0 ? -500 : 0) }, '');
+    fechar(c, { ...e, dinheiro: (e.dinheiro ?? 0) + (d % 9 === 0 ? -500 : 0) }, '');
     bd.exec('UPDATE caixas SET aberto_em = ?, fechado_em = ? WHERE id = ?', `${dia} 07:30:00`, `${dia} 18:05:00`, cx);
   }
   const fin = (n: string) => bd.valor('SELECT id FROM categorias_fin WHERE nome = ?', n);
@@ -190,6 +192,17 @@ export function popularDemo(bd: Banco, usuario_id: number) {
   gerar(carla, 10);
   bd.todos(`SELECT x.id, p.estoque FROM conferencias x JOIN produtos p ON p.id = x.produto_id WHERE p.estoque >= 5000 AND p.fracionado = 0 ORDER BY x.id LIMIT 4`)
     .forEach((x, i) => { contar(carla, x.id, x.estoque - [0, 3000, 1000, 0][i]!); if (i === 1) contar(ana, x.id, x.estoque - 3000); });
+  /* O dia de hoje: a Ana está no caixa, já conferiu a gaveta uma vez, e o Bruno mandou vendas que ela ainda não aceitou. */
+  const bruno = new Contexto(bd, montarUsuario(bd.um(`${SQL_USUARIO} WHERE u.login = 'bruno.demo'`)!));
+  const facil = bd.todos(`SELECT id, preco FROM produtos WHERE exige_receita = 'nao' AND fracionado = 0 AND controla_lote = 0 AND estoque >= 8000 AND preco BETWEEN 2000 AND 15000 ORDER BY id LIMIT 6`);
+  const um = (k: number, n = 1) => ({ itens: [{ produto_id: facil[k % facil.length]!.id as number, quantidade: n * 1000 }], total: facil[k % facil.length]!.preco * n });
+  caixa.abrir(ana, 20000);
+  const deHoje = (k: number, forma: Forma, x: object = {}) => { const { total, ...d } = um(k, 1 + (k % 2)); return finalizar(ana, { ...d, vendedor_id: k % 2 ? bruno.usuario.id : ana.usuario.id, pagamentos: [{ forma, valor: total }], ...x }); };
+  deHoje(0, 'dinheiro'); deHoje(1, 'pix'); deHoje(2, 'prazo', { cliente_id: clientes[7] }); deHoje(3, 'debito');
+  cancelar(ana, deHoje(4, 'dinheiro'), 'Lançada em duplicidade');
+  conferir(ana, { dinheiro: caixa.resumo(ana, caixa.caixaAberto(ana)!.id).esperado.dinheiro! }, 'Conferência do meio-dia');
+  const espera = [0, 5].map((k) => { const { total, ...d } = um(k, 2); return enviarAoCaixa(bruno, { ...d, cliente_id: k ? clientes[2] : null, pagamentos: [{ forma: k ? 'prazo' : 'pix', valor: total }] }); });
+  escrever(bruno, { texto: 'O cliente quer pagar metade no Pix e metade fiado. Pode?', venda_id: espera[1] });
   const v = lerConfig(bd).vendas;
   if (!v.pix_chave) gravarConfig(bd, 'vendas', { ...v, pix_chave: 'exemplo@loja.com.br' });
 }

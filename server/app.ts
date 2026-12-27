@@ -32,7 +32,7 @@ export type Rotas = {
 
 export const COOKIE = 'sessao';
 /** Onde vale o passe de quem vende com o próprio código no computador de outra pessoa. */
-const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /vendedores', 'GET /pix', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id']);
+const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /vendedores', 'GET /pix', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id', 'GET /avisos', 'GET /chat/:id', 'POST /chat', 'POST /chat/:id/visto']);
 
 export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Boletos; log?: boolean } = {}) {
   const app = Fastify({ logger: op.log ? { level: 'warn' } : false, bodyLimit: 15 * 1024 * 1024, trustProxy: process.env.PROXY === '1' });

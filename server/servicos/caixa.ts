@@ -21,7 +21,7 @@ export function lancar(c: Contexto, caixa_id: number, tipo: string, forma: strin
   if (valor) c.bd.inserir('caixa_movimentos', { caixa_id, quando: agora(), tipo, forma, valor, ref_tipo: ref.tipo, ref_id: ref.id, obs: ref.obs, usuario_id: c.usuario.id });
 }
 
-export function resumo(c: Contexto, id: number) {
+export function resumo(c: Contexto, id: number): Linha {
   const cx = c.bd.um('SELECT cx.*, u.nome AS operador FROM caixas cx JOIN usuarios u ON u.id = cx.usuario_id WHERE cx.id = ?', id);
   if (!cx) throw naoAchou('Caixa');
   if (cx.usuario_id !== c.usuario.id) c.exigir('caixa.ver_todos');
@@ -32,6 +32,7 @@ export function resumo(c: Contexto, id: number) {
     ...(cx as Linha), diferenca: cx.diferenca as number | null, contagem: cx.contagem ? JSON.parse(cx.contagem) : null, esperado: cx.fechado_em ? JSON.parse(cx.esperado) : esperado,
     tipos: c.bd.todos('SELECT tipo, forma, SUM(valor) AS valor, COUNT(*) AS n FROM caixa_movimentos WHERE caixa_id = ? GROUP BY tipo, forma ORDER BY tipo', id),
     vendas: c.bd.um(`SELECT COUNT(*) AS n, COALESCE(SUM(total),0) AS total FROM vendas WHERE caixa_id = ? AND status = 'concluida'`, id),
+    conferencias: c.bd.todos('SELECT id, tipo, quando, diferenca, obs FROM caixa_conferencias WHERE caixa_id = ? ORDER BY id', id),
     movimentos: c.bd.todos(`SELECT * FROM caixa_movimentos WHERE caixa_id = ? ORDER BY id DESC LIMIT 300`, id),
   };
 }
@@ -50,20 +51,4 @@ export function movimentar(c: Contexto, tipo: 'sangria' | 'suprimento', valor: n
 export function exigirDinheiro(c: Contexto, caixa_id: number, valor: number) {
   const tem = c.bd.valor(`SELECT abertura + COALESCE((SELECT SUM(valor) FROM caixa_movimentos WHERE caixa_id = cx.id AND forma = 'dinheiro'), 0) FROM caixas cx WHERE cx.id = ?`, caixa_id);
   if (tem < valor) throw new Erro('Não há dinheiro suficiente no caixa para essa saída.');
-}
-
-/** Fechamento às cegas: quem não pode conferir caixas informa a contagem sem ver o esperado. */
-export function fechar(c: Contexto, contagem: Record<string, number>, obs: string) {
-  const cx = exigirCaixa(c);
-  const r = resumo(c, cx.id);
-  let diferenca = 0;
-  for (const f of new Set([...Object.keys(r.esperado), ...Object.keys(contagem)])) {
-    if (f === 'prazo' || f === 'vale') continue;
-    diferenca += (contagem[f] ?? 0) - (r.esperado[f] ?? 0);
-  }
-  c.bd.transacao(() => {
-    c.bd.atualizar('caixas', cx.id, { fechado_em: agora(), contagem: JSON.stringify(contagem), esperado: JSON.stringify(r.esperado), diferenca, obs });
-    c.auditar('caixa.fechamento', 'caixa', cx.id, { diferenca });
-  });
-  return resumo(c, cx.id);
 }

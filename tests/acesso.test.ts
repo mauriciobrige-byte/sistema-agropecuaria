@@ -93,7 +93,7 @@ test('quem não tem nenhuma permissão não recebe dado de nenhuma consulta', as
   const pasta = new URL('../server/rotas/', import.meta.url);
   const rotas = readdirSync(pasta).flatMap((f) => [...readFileSync(new URL(f, pasta), 'utf8').matchAll(/rota\('GET', '([^']+)'/g)].map((m) => m[1]!));
   assert.ok(rotas.length > 50);
-  const livres = new Set(['/eu', '/painel', '/busca', '/relatorios', '/qrcode', '/caixa', '/autorizadores/:permissao']);
+  const livres = new Set(['/eu', '/painel', '/busca', '/relatorios', '/qrcode', '/caixa', '/avisos', '/chat', '/autorizadores/:permissao']);
   for (const r of rotas) {
     const res = await chamar('GET', `${r.replace(':permissao', 'vendas.criar').replace(':nome', 'vendas_dia').replace(':id', '1')}?q=e`, undefined, cookie);
     if (livres.has(r)) {

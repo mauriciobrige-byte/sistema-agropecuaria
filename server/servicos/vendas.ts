@@ -5,6 +5,7 @@ import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { exigirCaixa, exigirDinheiro, lancar } from './caixa.ts';
+import { avisarVendedor } from './chat.ts';
 import * as estoque from './estoque.ts';
 import { baixar, situacao, verificarCredito } from './fiado.ts';
 
@@ -15,6 +16,8 @@ export type Pagamento = { forma: Forma; valor: number; parcelas?: number; vencim
 export type DadosVenda = {
   chave?: string; cliente_id?: number | null; vendedor_id?: number | null; itens: ItemVenda[]; receitas?: Receita[]; desconto?: number; frete?: number;
   pagamentos?: Pagamento[]; obs?: string; retirado_por?: string; doc_nota?: string; orcamento_id?: number | null;
+  /** Venda que o vendedor mandou e o caixa está aceitando (ou que voltou para correção). */
+  pedido_id?: number | null;
   entrega?: { data?: string; endereco: string } | null;
 };
 
@@ -30,9 +33,10 @@ export function promocaoVigente(bd: Banco, p: Linha): Promocao | null {
 }
 
 const mesmoItem = (produto_id: number, emb: number | null | undefined, quantidade: number) => `${produto_id}/${emb ?? 0}/${quantidade}`;
-/** O orçamento já passou pelo limite de quem fez (ou pelo master). Fechado igual e dentro da validade, não pede liberação de novo. */
+/** O orçamento ou a venda enviada ao caixa já passou pelo limite de quem fez (ou pelo master). Fechado igual e dentro da validade, não pede liberação de novo. */
 function orcamentoAprovado(c: Contexto, d: DadosVenda) {
-  const v = d.orcamento_id && c.bd.um(`SELECT * FROM vendas WHERE id = ? AND status = 'orcamento' AND valido_ate >= ?`, d.orcamento_id, hoje());
+  const v = d.pedido_id ? c.bd.um(`SELECT * FROM vendas WHERE id = ? AND status IN ('aguardando','recusada')`, d.pedido_id)
+    : d.orcamento_id && c.bd.um(`SELECT * FROM vendas WHERE id = ? AND status = 'orcamento' AND valido_ate >= ?`, d.orcamento_id, hoje());
   if (!v || (v.cliente_id && v.cliente_id !== d.cliente_id)) return null;
   const itens = c.bd.todos('SELECT * FROM venda_itens WHERE venda_id = ?', v.id);
   const antes = itens.map((i) => mesmoItem(i.produto_id, i.embalagem_id, i.emb_fator ? (i.quantidade / i.emb_fator) * 1000 : i.quantidade)).sort();
@@ -78,10 +82,11 @@ function montar(c: Contexto, d: DadosVenda) {
 
 function cabecalho(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar>) {
   if (d.cliente_id && !c.bd.um('SELECT 1 FROM clientes WHERE id = ? AND ativo = 1', d.cliente_id)) throw naoAchou('Cliente');
-  // Orçamento fechado no caixa continua sendo venda de quem atendeu.
-  const doOrcamento = d.orcamento_id ? c.bd.um('SELECT vendedor_id FROM vendas WHERE id = ?', d.orcamento_id)?.vendedor_id : null;
+  // Orçamento ou venda fechada no caixa continua sendo de quem atendeu, a não ser que o caixa troque.
+  const origem = d.pedido_id ?? d.orcamento_id;
+  const doOrcamento = origem ? c.bd.um('SELECT vendedor_id FROM vendas WHERE id = ?', origem)?.vendedor_id : null;
   const pedido = d.vendedor_id ?? doOrcamento ?? c.usuario.id;
-  if (pedido !== c.usuario.id && pedido !== doOrcamento) c.exigir('vendas.ver_todas', 'Para vender no nome de outra pessoa, ela precisa se identificar com o código e a senha dela.');
+  if (pedido !== c.usuario.id && pedido !== doOrcamento && !c.pode('vendas.aceitar')) c.exigir('vendas.ver_todas', 'Para vender no nome de outra pessoa, ela precisa se identificar com o código e a senha dela.');
   const u = c.bd.um('SELECT id, comissao FROM usuarios WHERE id = ? AND ativo = 1', pedido) ?? c.bd.um('SELECT id, comissao FROM usuarios WHERE id = ?', c.usuario.id)!;
   return {
     cliente_id: d.cliente_id, vendedor_id: u.id as number, comissao_pct: u.comissao as number, usuario_id: c.usuario.id, subtotal: m.subtotal, desconto: m.desconto, frete: m.frete, total: m.total,
@@ -136,20 +141,102 @@ function validarReceitas(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar
   }
 }
 
+/** Vale tanto para quem envia ao caixa quanto para quem conclui. Devolve o documento da nota já limpo. */
+function validar(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar>) {
+  const minimo = lerConfig(c.bd).vendas.exigir_cliente_acima;
+  const doc = limpaDoc(d.doc_nota);
+  if (doc && !docValido(doc)) throw new Erro('CPF/CNPJ na nota inválido.');
+  if (minimo > 0 && m.total >= minimo && !d.cliente_id) throw new Erro(`Vendas a partir de ${reais(minimo)} precisam de cliente identificado.`);
+  validarReceitas(c, d, m);
+  return doc;
+}
+
+/* ---------- Venda que espera o caixa aceitar ---------- */
+/** Quem não é caixa só envia: a venda entra no sistema quando o caixa aceita. */
+export const precisaAceite = (c: Contexto) => lerConfig(c.bd).vendas.aceite_caixa && !c.pode('vendas.aceitar');
+function pedidoVivo(c: Contexto, id: number): Linha {
+  const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
+  if (!v) throw naoAchou('Venda');
+  exigirVer(c, v);
+  if (v.status !== 'aguardando' && v.status !== 'recusada') throw new Erro(v.status === 'concluida' ? `A venda ${id} já foi aceita.` : `A venda ${id} não está mais esperando o caixa.`, 409, 'JA_ACEITA');
+  return v;
+}
+/** Confere tudo o que a venda exige, mas não mexe em estoque, caixa, fiado nem relatórios. */
+export function enviarAoCaixa(c: Contexto, d: DadosVenda): number {
+  c.exigir('vendas.criar');
+  const repetida = d.chave && c.bd.um('SELECT id FROM vendas WHERE chave = ?', d.chave);
+  if (repetida) return repetida.id;
+  return c.bd.transacao(() => {
+    const ped = d.pedido_id ? pedidoVivo(c, d.pedido_id) : null;
+    const m = montar(c, d);
+    const doc = validar(c, d, m);
+    const soma = (d.pagamentos ?? []).reduce((s, p) => s + p.valor, 0);
+    if (d.pagamentos?.length && soma !== m.total) throw new Erro('O valor da forma de pagamento não bate com o total.');
+    if (d.pagamentos?.some((p) => p.forma === 'prazo' || p.forma === 'vale') && !d.cliente_id) throw new Erro('Identifique o cliente para vender a prazo ou usar crédito.');
+    // Faz a saída do estoque e desfaz: assim o vendedor já sabe na hora se falta produto.
+    const DESFAZ = Symbol();
+    try {
+      c.bd.transacao(() => { for (const i of m.itens) estoque.sair(c, i.p.id, 'venda', i.quantidade); throw DESFAZ; });
+    } catch (e) { if (e !== DESFAZ) throw e; }
+    if (!ped && d.orcamento_id && c.bd.um('SELECT status FROM vendas WHERE id = ?', d.orcamento_id)?.status !== 'orcamento') throw new Erro('Este orçamento já virou venda ou foi cancelado.');
+    const cab = { ...cabecalho(c, d, m), chave: d.chave, status: 'aguardando', doc_nota: doc || null, pedido: JSON.stringify({ pagamentos: d.pagamentos ?? [], receitas: d.receitas ?? [], receita_do_item: d.itens.map((i) => i.receita ?? null) }) };
+    let id: number;
+    if (ped) {
+      id = ped.id;
+      c.bd.atualizar('vendas', id, { ...cab, usuario_id: ped.usuario_id, cancelada_em: null, cancelada_por: null, cancelamento: null });
+      c.bd.exec('DELETE FROM venda_itens WHERE venda_id = ?', id);
+    } else {
+      id = c.bd.inserir('vendas', { ...cab, criado_em: agora(), orcamento_id: d.orcamento_id });
+      if (d.orcamento_id) c.bd.atualizar('vendas', d.orcamento_id, { status: 'convertido' });
+    }
+    for (const i of m.itens) gravarItem(c, id, i, null);
+    if (c.autorizador) c.auditar('venda.autorizada', 'venda', id, { total: m.total, desconto: m.desconto });
+    return id;
+  });
+}
+export function recusar(c: Contexto, id: number, motivo: string) {
+  c.exigir('vendas.aceitar');
+  c.bd.transacao(() => {
+    const v = pedidoVivo(c, id);
+    if (v.status !== 'aguardando') throw new Erro('Esta venda já foi recusada.');
+    c.bd.atualizar('vendas', id, { status: 'recusada', cancelada_em: agora(), cancelada_por: c.usuario.id, cancelamento: motivo });
+    avisarVendedor(c, v.vendedor_id, `Venda recusada: ${motivo}`, id);
+    c.auditar('venda.recusada', 'venda', id, { total: v.total, motivo });
+  });
+}
+const auditarVendedor = (c: Contexto, venda: number, de: number, para: number) => {
+  const nome = (id: number) => c.bd.valor<string>('SELECT nome FROM usuarios WHERE id = ?', id);
+  c.auditar('venda.vendedor', 'venda', venda, { de: nome(de), para: nome(para) });
+};
+/** A comissão e a meta passam a contar para o novo vendedor, com o percentual dele. */
+export function trocarVendedor(c: Contexto, id: number, vendedor_id: number) {
+  c.exigir('vendas.aceitar');
+  c.bd.transacao(() => {
+    const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
+    if (!v) throw naoAchou('Venda');
+    exigirVer(c, v);
+    if (v.status !== 'concluida') throw new Erro('Só dá para trocar o vendedor de uma venda concluída.');
+    // A comissão do mês fechado pode já ter sido paga.
+    if (v.concluida_em.slice(0, 7) < hoje().slice(0, 7)) c.exigir('vendas.ver_todas', 'Esta venda é de um mês que já fechou. Trocar o vendedor precisa de autorização.');
+    const u = c.bd.um('SELECT id, comissao FROM usuarios WHERE id = ? AND ativo = 1', vendedor_id);
+    if (!u) throw naoAchou('Vendedor');
+    if (u.id === v.vendedor_id) return;
+    c.bd.atualizar('vendas', id, { vendedor_id: u.id, comissao_pct: u.comissao });
+    auditarVendedor(c, id, v.vendedor_id, u.id);
+  });
+}
+
 export function finalizar(c: Contexto, d: DadosVenda) {
   c.exigir('vendas.criar');
   // Mesmo pedido enviado duas vezes (duplo clique, rede lenta) não vira duas vendas.
   const repetida = d.chave && c.bd.um('SELECT id FROM vendas WHERE chave = ?', d.chave);
   if (repetida) return repetida.id as number;
   const cx = exigirCaixa(c);
-  const cfg = lerConfig(c.bd);
 
   return c.bd.transacao(() => {
+    const ped = d.pedido_id ? pedidoVivo(c, d.pedido_id) : null;
     const m = montar(c, d);
-    const doc = limpaDoc(d.doc_nota);
-    if (doc && !docValido(doc)) throw new Erro('CPF/CNPJ na nota inválido.');
-    if (cfg.vendas.exigir_cliente_acima > 0 && m.total >= cfg.vendas.exigir_cliente_acima && !d.cliente_id) throw new Erro(`Vendas a partir de ${reais(cfg.vendas.exigir_cliente_acima)} precisam de cliente identificado.`);
-    validarReceitas(c, d, m);
+    const doc = validar(c, d, m);
 
     /* Pagamentos */
     const pags = (d.pagamentos ?? []).filter((p) => p.valor > 0);
@@ -169,8 +256,18 @@ export function finalizar(c: Contexto, d: DadosVenda) {
     if (vale && situacao(c.bd, d.cliente_id!).credito < vale) throw new Erro('O cliente não tem crédito suficiente.');
 
     /* Venda, receitas, itens e estoque */
+    if (ped) d = { ...d, orcamento_id: null };
     if (d.orcamento_id && c.bd.um('SELECT status FROM vendas WHERE id = ?', d.orcamento_id)?.status !== 'orcamento') throw new Erro('Este orçamento já virou venda ou foi cancelado.');
-    const venda = c.bd.inserir('vendas', { ...cabecalho(c, d, m), chave: d.chave, status: 'concluida', caixa_id: cx.id, doc_nota: doc || null, criado_em: agora(), concluida_em: agora(), orcamento_id: d.orcamento_id });
+    const cab = { ...cabecalho(c, d, m), chave: d.chave, status: 'concluida', caixa_id: cx.id, doc_nota: doc || null, concluida_em: agora() };
+    let venda: number;
+    if (ped) {
+      // O número é o mesmo que o vendedor viu ao enviar.
+      venda = ped.id;
+      c.bd.atualizar('vendas', venda, { ...cab, usuario_id: ped.usuario_id, aceita_por: c.usuario.id, pedido: null, cancelada_em: null, cancelada_por: null, cancelamento: null });
+      c.bd.exec('DELETE FROM venda_itens WHERE venda_id = ?', venda);
+      c.auditar('venda.aceite', 'venda', venda, { total: m.total, ...(m.total !== ped.total ? { enviado: ped.total } : {}) });
+      if (cab.vendedor_id !== ped.vendedor_id) auditarVendedor(c, venda, ped.vendedor_id, cab.vendedor_id);
+    } else venda = c.bd.inserir('vendas', { ...cab, criado_em: agora(), orcamento_id: d.orcamento_id });
     if (d.orcamento_id) c.bd.atualizar('vendas', d.orcamento_id, { status: 'convertido' });
     const receitas = (d.receitas ?? []).map((r, k) => m.itens.some((i) => i.receita === k && i.p.exige_receita !== 'nao')
       ? c.bd.inserir('receitas', { tipo: r.tipo, numero: r.numero.trim(), emissao: r.emissao, profissional: r.profissional.trim(), registro: r.registro.trim(), uf: r.uf, art: r.art, comprador: r.comprador, comprador_doc: limpaDoc(r.comprador_doc) || null, propriedade: r.propriedade, alvo: r.alvo, area: r.area, obs: r.obs, retida: r.retida ? 1 : 0, venda_id: venda, cliente_id: d.cliente_id, criado_em: agora() })
@@ -221,13 +318,21 @@ const lotesDoItem = (c: Contexto, item_id: number) => c.bd.todos('SELECT * FROM 
 
 /** A nota autorizada precisa ser cancelada antes (rota cuida disso). Aqui desfaz estoque, contas e dinheiro. */
 export function cancelar(c: Contexto, id: number, motivo: string) {
-  c.exigir('vendas.cancelar');
+  const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
+  if (!v) throw naoAchou('Venda');
+  const esperando = v.status === 'aguardando' || v.status === 'recusada';
+  // Desistir da própria venda antes de o caixa aceitar não precisa de permissão.
+  if (!(esperando && c.usuario.id === v.vendedor_id)) c.exigir('vendas.cancelar');
+  exigirVer(c, v);
   if (motivo.trim().length < 5) throw new Erro('Explique o motivo do cancelamento.');
   c.bd.transacao(() => {
-    const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
-    if (!v) throw naoAchou('Venda');
+    if (esperando) {
+      c.bd.atualizar('vendas', id, { status: 'cancelada', cancelada_em: agora(), cancelada_por: c.usuario.id, cancelamento: motivo });
+      if (v.orcamento_id) c.bd.exec(`UPDATE vendas SET status = 'orcamento' WHERE id = ? AND status = 'convertido'`, v.orcamento_id);
+      return;
+    }
     if (v.status === 'orcamento') {
-      c.bd.atualizar('vendas', id, { status: 'cancelada', cancelada_em: agora(), cancelamento: motivo });
+      c.bd.atualizar('vendas', id, { status: 'cancelada', cancelada_em: agora(), cancelada_por: c.usuario.id, cancelamento: motivo });
       return;
     }
     if (v.status !== 'concluida') throw new Erro('Esta venda não pode ser cancelada.');
@@ -248,7 +353,7 @@ export function cancelar(c: Contexto, id: number, motivo: string) {
       if (p.forma === 'dinheiro') exigirDinheiro(c, destino, p.valor);
       lancar(c, destino, 'cancelamento', p.forma, -p.valor, { tipo: 'venda', id });
     }
-    c.bd.atualizar('vendas', id, { status: 'cancelada', cancelada_em: agora(), cancelamento: motivo, entrega_status: null });
+    c.bd.atualizar('vendas', id, { status: 'cancelada', cancelada_em: agora(), cancelada_por: c.usuario.id, cancelamento: motivo, entrega_status: null });
     c.auditar('venda.cancelamento', 'venda', id, { total: v.total, motivo });
   });
 }
@@ -320,16 +425,19 @@ export function devolverVenda(c: Contexto, d: Devolucao) {
 export function exigirVer(c: Contexto, v: Linha): 'tudo' | 'entrega' {
   if (v.vendedor_id === c.usuario.id || v.usuario_id === c.usuario.id || c.pode('vendas.ver_todas')) return 'tudo';
   if (v.status === 'orcamento' && c.pode('caixa.operar')) return 'tudo';
+  // O caixa vê as que esperam por ele e as que passaram pela gaveta dele.
+  if (c.pode('vendas.aceitar') && (v.status === 'aguardando' || v.status === 'recusada' || (v.caixa_id && c.bd.valor('SELECT usuario_id FROM caixas WHERE id = ?', v.caixa_id) === c.usuario.id))) return 'tudo';
   // Quem entrega vê os produtos e o endereço, não o dinheiro.
   if (v.entrega_status && c.pode('entregas.gerir')) return 'entrega';
   c.exigir('vendas.ver_todas');
   return 'tudo';
 }
 export function detalhe(c: Contexto, id: number) {
-  const v = c.bd.um(`SELECT v.*, c.nome AS cliente, c.doc AS cliente_doc, c.telefone AS cliente_fone, u.nome AS vendedor, o.nome AS operador
-    FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id JOIN usuarios o ON o.id = v.usuario_id WHERE v.id = ?`, id);
+  const v = c.bd.um(`SELECT v.*, c.nome AS cliente, c.doc AS cliente_doc, c.telefone AS cliente_fone, u.nome AS vendedor, o.nome AS operador, a.nome AS aceitou, k.nome AS cancelou
+    FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id JOIN usuarios o ON o.id = v.usuario_id LEFT JOIN usuarios a ON a.id = v.aceita_por LEFT JOIN usuarios k ON k.id = v.cancelada_por WHERE v.id = ?`, id);
   if (!v) throw naoAchou('Venda');
   const ve = exigirVer(c, v);
+  v.pedido = v.pedido && ve === 'tudo' ? JSON.parse(v.pedido) : null;
   if (!c.pode('produtos.ver_custo')) delete v.custo;
   const itens = c.bd.todos(`SELECT i.*, p.codigo, p.exige_receita, p.fracionado, (SELECT GROUP_CONCAT(l.lote || COALESCE(' (val. ' || strftime('%m/%Y', l.validade) || ')', ''), ', ') FROM venda_item_lotes x JOIN lotes l ON l.id = x.lote_id WHERE x.item_id = i.id) AS lotes
     FROM venda_itens i JOIN produtos p ON p.id = i.produto_id WHERE i.venda_id = ? ORDER BY i.id`, id);

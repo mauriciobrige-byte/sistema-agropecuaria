@@ -239,3 +239,20 @@ footer:empty { display: none !important; }
 .jeitos { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; } .jeitos button { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--linha2); border-radius: 10px; background: var(--papel); color: inherit; text-align: left; } .jeitos button[aria-pressed=true] { border-color: var(--verde); background: var(--verde-claro); }
 .medidor { flex: 1; min-width: 80px; height: 10px; border-radius: 5px; background: var(--linha); overflow: hidden; } .medidor i { display: block; height: 100%; border-radius: 5px; background: var(--verde); print-color-adjust: exact; }
 @media (max-width: 700px) { .conta { flex-wrap: wrap; } .conta > .cresce { flex-basis: 100%; } .conta .qt { flex: 1; } .conta .qtdest .ent { flex: 1; width: auto; } .partes { width: 100%; } }
+
+/* Chat e avisos que ficam por cima de tudo, inclusive das janelas abertas */
+.flutua { position: fixed; left: 266px; bottom: 18px; width: min(380px, calc(100vw - 20px)); display: grid; gap: 10px; z-index: 70; max-height: calc(100dvh - 90px); overflow-y: auto; padding: 4px; }
+.flutua.na-venda { left: 14px; bottom: 46px; }
+.flutua .espera, .recado { background: var(--papel); border: 2px solid var(--sol2); border-radius: 14px; box-shadow: var(--sombra2); animation: chegou .35s ease-out; }
+.flutua .espera { display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; background: var(--sol); color: #2a1f00; } .flutua .espera a { color: inherit; font-weight: 700; }
+.recado { display: grid; gap: 10px; padding: 0 14px 12px; overflow: hidden; }
+.recado header { display: flex; align-items: center; gap: 8px; background: var(--sol); color: #2a1f00; margin: 0 -14px; padding: 7px 8px 7px 14px; }
+.recado > p { font-size: 17px; max-height: 130px; overflow-y: auto; overflow-wrap: anywhere; }
+@keyframes chegou { from { transform: translateY(24px); opacity: 0; } }
+.bt.conversa { justify-content: flex-start; text-align: left; width: 100%; } .bt.conversa .corta { display: block; font-weight: 400; }
+.falas { display: grid; gap: 8px; min-height: 260px; align-content: start; padding-top: 10px; }
+.fala { justify-self: start; max-width: 85%; background: var(--suave); border: 1px solid var(--linha); border-radius: 12px 12px 12px 3px; padding: 8px 12px; overflow-wrap: anywhere; } .fala.minha { justify-self: end; background: var(--verde-claro); border-radius: 12px 12px 3px; }
+.escrever { width: 100%; display: grid; gap: 8px; justify-items: start; } .escrever > .linha { width: 100%; }
+@media (max-width: 960px) { .flutua, .flutua.na-venda { left: 10px; right: 10px; top: 60px; bottom: auto; width: auto; align-content: start; } }
+@media (prefers-reduced-motion: reduce) { .flutua > * { animation: none !important; } }
+@media print { .flutua { display: none !important; } }

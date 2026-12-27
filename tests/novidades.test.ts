@@ -248,6 +248,9 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
   const p = l.prod({ preco: 10_000 }, 50_000, 50_000);
   const ana = usuario(l.bd, 'Ana', 'Vendedor', { comissao: 300 });
   const cxa = usuario(l.bd, 'Caixa', 'Caixa', { pin: null });
+  // Loja que preferiu desligar o aceite do caixa: a venda entra direto. O aceite tem os testes dele em aceite.test.ts.
+  const cfg = lerConfig(l.bd);
+  gravarConfig(l.bd, 'vendas', { ...cfg.vendas, aceite_caixa: false });
   const { app } = await criarApp(l.bd);
   const chamar = async (metodo: string, url: string, corpo?: unknown, cab: Record<string, string> = {}) => {
     const r = await app.inject({ method: metodo as 'POST', url: `/api${url}`, headers: { 'x-app': '1', ...cab }, payload: corpo as any });
@@ -267,8 +270,9 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
   const desc = { ...venda, desconto: 500, pagamentos: [{ forma: 'pix', valor: 9_500 }] };
   assert.equal((await chamar('POST', '/vendas', desc, { cookie })).status, 403);
   assert.equal((await chamar('POST', '/vendas', desc, { cookie, 'x-vendedor': passe })).status, 200);
-  // Sem PIN ninguém lança venda no nome de outra pessoa.
-  assert.equal((await chamar('POST', '/vendas', { ...venda, vendedor_id: ana.id }, { cookie })).status, 403);
+  // Só o caixa (e quem vê todas as vendas) lança no nome de outra pessoa; outro vendedor, não.
+  assert.equal((await chamar('POST', '/vendas', { ...venda, vendedor_id: ana.id }, { cookie })).status, 200);
+  assert.equal((await chamar('POST', '/vendas', { ...venda, vendedor_id: cxa.id }, { cookie, 'x-vendedor': passe })).status, 403);
   // Orçamento da Ana recebido no caixa continua sendo venda da Ana.
   const o = await chamar('POST', '/orcamentos', { itens: venda.itens }, { cookie, 'x-vendedor': passe });
   const f = await chamar('POST', '/vendas', { ...venda, orcamento_id: o.j.id }, { cookie });
@@ -291,7 +295,7 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
   assert.equal(l.bd.valor('SELECT x.usuario_id FROM vendas v JOIN caixas x ON x.id = v.caixa_id WHERE v.id = ?', pelaAna.j.id), ana.id);
   // E vê só a própria comissão.
   const com = (await chamar('GET', '/comissoes', undefined, { cookie: dela })).j;
-  assert.deepEqual([com.todos, com.linhas.length, com.linhas[0].total, com.linhas[0].comissao], [false, 1, 49_500, 1_485]);
+  assert.deepEqual([com.todos, com.linhas.length, com.linhas[0].total, com.linhas[0].comissao], [false, 1, 59_500, 1_785]);
   assert.equal((await chamar('GET', `/comissoes/${cxa.id}`, undefined, { cookie: dela })).status, 403);
 });
 test('comissão: mudar o percentual não altera vendas passadas', () => {

@@ -53,7 +53,7 @@ export const consulta = (o: Record<string, string | number | null | undefined>) 
   return s ? `?${s}` : '';
 };
 
-export function baixarArquivo(nome: string, conteudo: string, tipo = 'text/csv;charset=utf-8') {
+export function baixarArquivo(nome: string, conteudo: BlobPart, tipo = 'text/csv;charset=utf-8') {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
   a.download = nome;

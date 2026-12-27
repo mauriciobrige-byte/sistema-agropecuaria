@@ -1,19 +1,22 @@
-import { ArrowDownToLine, ArrowUpFromLine, Copy, Download, Lock, Plus, Printer } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Copy, Download, FileSpreadsheet, Lock, Plus, Printer } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { dataBr, dataHoraBr, pct, reais, somaDias, somaMeses } from '../../../shared/numeros.ts';
 import { nomeForma } from '../../../shared/regras.ts';
-import { Abas, avisar, avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, JanelaForm, Lista, Marcar, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { Abas, avisar, avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { CampoBoleto } from '../componentes/documentos.tsx';
-import { baixarArquivo, consulta, imprimir, paraCsv } from '../lib/api.ts';
+import { baixarArquivo, consulta, paraCsv } from '../lib/api.ts';
 import { usePode } from '../lib/sessao.tsx';
+import { useAvisos } from '../componentes/chat.tsx';
+import { ContarCaixa, TIPO_MOV, VerRelatorio } from './Fechamento.tsx';
 import { AbrirCaixa } from './Pdv.tsx';
 
 const FORMAS_CONTA = ['pix', 'boleto', 'transferencia', 'dinheiro', 'debito', 'credito', 'cheque'] as const;
 
 export function Financeiro() {
   const [aba, setAba] = useState<'pagar' | 'receber' | 'movimento' | 'fluxo' | 'resultado'>('pagar');
-  return <Pagina titulo="Financeiro"><Abas valor={aba} aoMudar={setAba} opcoes={[['pagar', 'Contas a pagar'], ['receber', 'Contas a receber'], ['movimento', 'Entradas e saídas'], ['fluxo', 'Previsão'], ['resultado', 'Resultado do mês']]} />{aba === 'movimento' ? <Movimento /> : aba === 'fluxo' ? <Fluxo /> : aba === 'resultado' ? <Resultado /> : <Contas key={aba} tipo={aba} />}</Pagina>;
+  const pode = usePode();
+  return <Pagina titulo="Financeiro" acoes={(aba === 'pagar' || aba === 'receber') && (pode('financeiro.editar') || pode('dados.exportar')) && <Link className="bt" to={`/dados?tipo=${aba}`}><FileSpreadsheet size={16} />Importar ou exportar</Link>}><Abas valor={aba} aoMudar={setAba} opcoes={[['pagar', 'Contas a pagar'], ['receber', 'Contas a receber'], ['movimento', 'Entradas e saídas'], ['fluxo', 'Previsão'], ['resultado', 'Resultado do mês']]} />{aba === 'movimento' ? <Movimento /> : aba === 'fluxo' ? <Fluxo /> : aba === 'resultado' ? <Resultado /> : <Contas key={aba} tipo={aba} />}</Pagina>;
 }
 
 function Contas({ tipo }: { tipo: 'pagar' | 'receber' }) {
@@ -101,41 +104,33 @@ export function Caixas() {
   const pode = usePode();
   const meu = useDados<any>('/caixa');
   const [p, setP] = useState(periodoPadrao('30d'));
-  const todos = useDados<any[]>(pode('caixa.ver_todos') ? `/caixas${consulta(p)}` : null);
-  const [tela, setTela] = useState<null | 'abrir' | 'sangria' | 'suprimento' | 'fechar'>(null);
-  const [ver, setVer] = useState<number | null>(null);
+  const lista = useDados<any[]>(`/caixas${consulta(p)}`);
+  const [tela, setTela] = useState<null | 'abrir' | 'sangria' | 'suprimento' | 'fechar' | 'parcial'>(null);
+  const [ver, setVer] = useState<{ caixa: number; conferencia?: number | null } | null>(null);
+  const aguardando = useAvisos()?.a_aceitar ?? 0;
   const c = meu.data?.aberto;
+  const deAntes = c && c.aberto_em.slice(0, 10) < hojeIso();
   return (
-    <Pagina titulo="Caixa" acoes={pode('caixa.operar') && (c ? <><button className="bt" onClick={() => setTela('sangria')}><ArrowUpFromLine size={16} />Sangria</button><button className="bt" onClick={() => setTela('suprimento')}><ArrowDownToLine size={16} />Suprimento</button><button className="bt pri" onClick={() => setTela('fechar')}><Lock size={16} />Fechar caixa</button></> : <button className="bt pri" onClick={() => setTela('abrir')}>Abrir caixa</button>)}>
-      <Estado q={meu}>{c ? <Cartao titulo={`Seu caixa, aberto em ${dataHoraBr(c.aberto_em)}`}><ResumoCaixa c={c} /></Cartao> : pode('caixa.operar') && <Faixa>Seu caixa está fechado. Abra para começar a vender.</Faixa>}</Estado>
-      {pode('caixa.ver_todos') && <Cartao titulo="Todos os caixas" dentro={false} acoes={<Periodo valor={p} aoMudar={setP} />}><div className="rolagem">{todos.data?.length ? <table><thead><tr><th>Operador</th><th>Abertura</th><th>Fechamento</th><th className="dir">Vendas</th><th className="dir">Diferença</th></tr></thead><tbody>{todos.data.map((x) => <tr key={x.id} className="toca" onClick={() => setVer(x.id)}><td className="forte">{x.operador}</td><td className="num">{dataHoraBr(x.aberto_em)}</td><td className="num">{x.fechado_em ? dataHoraBr(x.fechado_em) : <span className="selo info">Aberto</span>}</td><td className="dir num">{reais(x.vendas)}</td><td className={`dir num ${x.diferenca < 0 ? 'ruim forte' : x.diferenca > 0 ? 'alerta forte' : ''}`}>{x.fechado_em && (x.diferenca ? reais(x.diferenca) : 'Certo')}</td></tr>)}</tbody></table> : <Vazio>Nenhum caixa neste período.</Vazio>}</div></Cartao>}
-      {tela === 'abrir' && <AbrirCaixa aoFechar={() => setTela(null)} aoAbrir={() => { void meu.refetch(); void todos.refetch(); setTela(null); }} />}
+    <Pagina titulo="Caixa" acoes={pode('caixa.operar') && (c ? <><button className="bt" onClick={() => setTela('sangria')}><ArrowUpFromLine size={16} />Sangria</button><button className="bt" onClick={() => setTela('suprimento')}><ArrowDownToLine size={16} />Suprimento</button><button className="bt" onClick={() => setTela('parcial')}><ClipboardCheck size={16} />Fechamento parcial</button><button className="bt pri" onClick={() => setTela('fechar')}><Lock size={16} />Fechar caixa</button></> : <button className="bt pri" onClick={() => setTela('abrir')}>Abrir caixa</button>)}>
+      {deAntes && <Faixa tipo="alerta">Este caixa está aberto desde {dataBr(c.aberto_em)}. Feche e abra um novo para cada dia ter o seu fechamento.</Faixa>}
+      <Estado q={meu}>{c ? <Cartao titulo={`Seu caixa, aberto em ${dataHoraBr(c.aberto_em)}`}><div className="pilha"><ResumoCaixa c={c} />
+        {c.conferencias.length > 0 && <div className="linha"><span className="fraco">Conferências deste caixa:</span>{c.conferencias.map((x: any) => <button key={x.id} className="bt p num" onClick={() => setVer({ caixa: c.id, conferencia: x.id })}>{x.quando.slice(11, 16)}, {x.diferenca ? `diferença de ${reais(x.diferenca)}` : 'certo'}</button>)}</div>}</div></Cartao> : pode('caixa.operar') && <Faixa>Seu caixa está fechado. Abra para começar o dia.</Faixa>}</Estado>
+      <Cartao titulo={pode('caixa.ver_todos') ? 'Todos os caixas' : 'Seus caixas'} dentro={false} acoes={<Periodo valor={p} aoMudar={setP} />}><div className="rolagem">{lista.data?.length ? <table><thead><tr><th>Operador</th><th>Abertura</th><th>Fechamento</th><th className="dir">Vendas</th><th className="dir">Diferença</th></tr></thead><tbody>{lista.data.map((x) => { const abre = x.fechado_em || pode('caixa.ver_todos'); return <tr key={x.id} className={abre ? 'toca' : ''} onClick={() => abre && setVer({ caixa: x.id })}><td className="forte">{x.operador}</td><td className="num">{dataHoraBr(x.aberto_em)}</td><td className="num">{x.fechado_em ? dataHoraBr(x.fechado_em) : <span className="selo info">Aberto</span>}</td><td className="dir num">{x.vendas !== null && reais(x.vendas)}</td><td className={`dir num ${x.diferenca < 0 ? 'ruim forte' : x.diferenca > 0 ? 'alerta forte' : ''}`}>{x.fechado_em && (x.diferenca ? reais(x.diferenca) : 'Certo')}</td></tr>; })}</tbody></table> : <Vazio>Nenhum caixa neste período.</Vazio>}</div></Cartao>
+      {tela === 'abrir' && <AbrirCaixa aoFechar={() => setTela(null)} aoAbrir={() => { void meu.refetch(); void lista.refetch(); setTela(null); }} />}
       {(tela === 'sangria' || tela === 'suprimento') && <MovCaixa tipo={tela} aoFechar={() => setTela(null)} />}
-      {tela === 'fechar' && c && <FecharCaixa c={c} aoFechar={() => setTela(null)} aoFeito={(id) => { setTela(null); setVer(id); }} />}
-      {ver && <VerCaixa id={ver} aoFechar={() => setVer(null)} />}
+      {(tela === 'fechar' || tela === 'parcial') && c && <ContarCaixa c={c} parcial={tela === 'parcial'} aguardando={aguardando} aoFechar={() => setTela(null)} aoFeito={(caixa, conferencia) => { setTela(null); setVer({ caixa, conferencia }); }} />}
+      {ver && <VerRelatorio {...ver} aoFechar={() => setVer(null)} />}
     </Pagina>
   );
 }
-const TIPO: Record<string, string> = { venda: 'Vendas', recebimento: 'Fiado recebido', sangria: 'Sangrias', suprimento: 'Suprimentos', devolucao: 'Devoluções', cancelamento: 'Cancelamentos', pagamento: 'Contas pagas' };
 function ResumoCaixa({ c }: { c: any }) {
-  if (!c.esperado) return <div className="pilha"><p>{c.vendas.n} {c.vendas.n === 1 ? 'venda feita' : 'vendas feitas'}. Fundo de troco: {reais(c.abertura)}.</p>{c.movimentos.map((m: any) => <div key={m.id} className="linha entre"><span>{TIPO[m.tipo]}: {m.obs}</span><span className="num">{reais(m.valor)}</span></div>)}{c.contagem && <Faixa tipo="bom">Contagem enviada para conferência.</Faixa>}</div>;
-  const formas = [...new Set([...Object.keys(c.esperado), ...Object.keys(c.contagem ?? {})])];
-  return <div className="grade dois"><table><thead><tr><th>Forma</th><th className="dir">No sistema</th>{c.contagem && <><th className="dir">Contado</th><th className="dir">Diferença</th></>}</tr></thead><tbody>{formas.map((f) => { const e = c.esperado[f] ?? 0, n = c.contagem?.[f] ?? 0, semConta = f === 'prazo' || f === 'vale'; return <tr key={f}><td>{nomeForma(f)}{f === 'dinheiro' && <div className="mini fraco num">com {reais(c.abertura)} de troco</div>}</td><td className="dir num">{reais(e)}</td>{c.contagem && <><td className="dir num">{semConta ? '' : reais(n)}</td><td className={`dir num ${!semConta && n !== e ? 'ruim forte' : ''}`}>{semConta ? '' : n === e ? 'Certo' : reais(n - e)}</td></>}</tr>; })}</tbody></table>
-    <div className="lista-def num">{c.tipos.map((t: any) => <div key={t.tipo + t.forma}><span>{TIPO[t.tipo] ?? t.tipo} em {nomeForma(t.forma).toLowerCase()}</span><span>{reais(t.valor)}</span></div>)}{!c.tipos.length && <p className="fraco">Sem movimento ainda.</p>}{c.obs && <div><span>Observação</span><span>{c.obs}</span></div>}</div></div>;
-}
-function VerCaixa({ id, aoFechar }: { id: number; aoFechar: () => void }) {
-  const q = useDados<any>(`/caixas/${id}`, { manter: false });
-  return <Janela titulo={q.data ? `Caixa de ${q.data.operador}` : 'Caixa'} tam="g" aoFechar={aoFechar} rodape={<button className="bt" onClick={() => imprimir(`caixa/${id}`)}>Imprimir</button>}><Estado q={q}>{q.data && <div className="pilha"><p className="fraco">De {dataHoraBr(q.data.aberto_em)} {q.data.fechado_em ? `até ${dataHoraBr(q.data.fechado_em)}` : 'até agora'}{q.data.diferenca !== null && q.data.fechado_em && <> <Selo s={q.data.diferenca ? 'pendente' : 'concluido'} texto={q.data.diferenca ? `Diferença de ${reais(q.data.diferenca)}` : 'Bateu certinho'} /></>}</p><ResumoCaixa c={q.data} /></div>}</Estado></Janela>;
+  if (!c.esperado) return <div className="pilha"><p>{c.vendas.n} {c.vendas.n === 1 ? 'venda feita' : 'vendas feitas'}. Fundo de troco: {reais(c.abertura)}.</p>{c.movimentos.map((m: any) => <div key={m.id} className="linha entre"><span>{TIPO_MOV[m.tipo]}: {m.obs}</span><span className="num">{reais(m.valor)}</span></div>)}<p className="fraco mini">Os valores aparecem depois que você contar a gaveta, no fechamento parcial ou no fim do dia.</p></div>;
+  return <div className="grade dois"><table><thead><tr><th>Forma</th><th className="dir">No sistema</th></tr></thead><tbody>{Object.entries(c.esperado).map(([f, v]) => <tr key={f}><td>{nomeForma(f)}{f === 'dinheiro' && <div className="mini fraco num">com {reais(c.abertura)} de troco</div>}</td><td className="dir num">{reais(v as number)}</td></tr>)}</tbody></table>
+    <div className="lista-def num">{c.tipos.map((t: any) => <div key={t.tipo + t.forma}><span>{TIPO_MOV[t.tipo] ?? t.tipo} em {nomeForma(t.forma).toLowerCase()}</span><span>{reais(t.valor)}</span></div>)}{!c.tipos.length && <p className="fraco">Sem movimento ainda.</p>}</div></div>;
 }
 function MovCaixa({ tipo, aoFechar }: { tipo: 'sangria' | 'suprimento'; aoFechar: () => void }) {
   const [v, setV] = useState<number | null>(null);
   const [obs, setObs] = useState('');
   const g = useGravar('Lançado no caixa.', aoFechar);
   return <JanelaForm titulo={tipo === 'sangria' ? 'Tirar dinheiro do caixa (sangria)' : 'Colocar dinheiro no caixa (suprimento)'} aoFechar={aoFechar} gravando={g.isPending} botao="Lançar" aoGravar={() => g.mutate(['POST', '/caixa/movimento', { tipo, valor: v ?? 0, obs }])}><div className="pilha"><Campo rotulo="Valor"><Numero valor={v} aoMudar={setV} className="grande" required /></Campo><Campo rotulo="Motivo"><Texto valor={obs} aoMudar={setObs} required placeholder={tipo === 'sangria' ? 'Levado ao cofre' : 'Troco'} /></Campo></div></JanelaForm>;
-}
-function FecharCaixa({ c, aoFechar, aoFeito }: { c: any; aoFechar: () => void; aoFeito: (id: number) => void }) {
-  const [n, setN] = useState<Record<string, number>>({});
-  const [obs, setObs] = useState('');
-  const g = useGravar<any>('Caixa fechado.', (r) => aoFeito(r.id));
-  return <JanelaForm titulo="Fechar o caixa" aoFechar={aoFechar} gravando={g.isPending} botao="Fechar caixa" aoGravar={() => g.mutate(['POST', '/caixa/fechar', { contagem: n, obs }])}><div className="form"><p className="fraco">Conte o que há na gaveta e confira os totais da maquininha.</p>{(['dinheiro', 'pix', 'debito', 'credito', 'cheque'] as const).map((f) => <Campo key={f} rotulo={f === 'dinheiro' ? 'Dinheiro na gaveta (com o troco)' : nomeForma(f)} classe={f === 'dinheiro' ? '' : 'c6'}><Numero valor={n[f] ?? null} aoMudar={(v) => setN({ ...n, [f]: v ?? 0 })} placeholder="0,00" className={f === 'dinheiro' ? 'grande' : ''} /></Campo>)}<Campo rotulo="Observação"><Texto valor={obs} aoMudar={setObs} /></Campo>{c.esperado && <p className="mini fraco">Pelo sistema, deve haver {reais(c.esperado.dinheiro)} em dinheiro.</p>}</div></JanelaForm>;
 }

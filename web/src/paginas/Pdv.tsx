@@ -9,13 +9,16 @@ import { avisar, avisarErro, Campo, Escolher, Faixa, hojeIso, Janela, JanelaForm
 import { api, imprimir, pegar, usarPasse } from '../lib/api.ts';
 import { type Eu, SessaoCtx, usePode, useSessao } from '../lib/sessao.tsx';
 import { GerarBoletos } from './Boletos.tsx';
+import { BotaoChat } from '../componentes/chat.tsx';
 import { FormCliente } from './Clientes.tsx';
 
 type Prod = { id: number; nome: string; codigo: string; unidade: string; preco: number; preco_atacado: number | null; qtd_atacado: number | null; estoque: number; disponivel: number; controla_estoque: number; fracionado: number; exige_receita: TipoReceita; promocao: Promocao | null; carencia: string | null; indicacao: string | null; local: string | null; proximo_lote: { lote: string; validade: string | null } | null; embalagens?: Embalagem[] };
 /** `quantidade` e `preco` são da embalagem escolhida (`e`), ou da unidade do produto quando vai solto. */
 type Item = { chave: string; p: Prod; e?: Embalagem | null; quantidade: number; preco: number | null };
 type Cli = { id: number; nome: string; doc?: string | null; telefone?: string | null; /** Sem permissão para ver o fiado, estes três não chegam. */ limite?: number; devendo?: number; vencido?: number; bloqueado: number; credito: number; prazo_dias: number; propriedade?: string | null; autorizados?: string | null };
-type Carrinho = { chave: string; itens: Item[]; cliente: Cli | null; desconto: number; frete: number; obs: string; retirado_por: string; vendedor_id: number | null; doc_nota: string; entrega: { data: string; endereco: string } | null; orcamento_id: number | null };
+type Carrinho = { chave: string; itens: Item[]; cliente: Cli | null; desconto: number; frete: number; obs: string; retirado_por: string; vendedor_id: number | null; doc_nota: string; entrega: { data: string; endereco: string } | null; orcamento_id: number | null; pedido?: Pedido | null };
+/** Venda que já foi enviada ao caixa e está sendo aceita por ele ou corrigida por quem vendeu. */
+type Pedido = { id: number; vendedor: string; vendedor_id: number; pagamentos: Pg[] };
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
 const novo = (): Carrinho => ({ chave: uid(), itens: [], cliente: null, desconto: 0, frete: 0, obs: '', retirado_por: '', vendedor_id: null, doc_nota: '', entrega: null, orcamento_id: null });
@@ -90,7 +93,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   const [ativo, setAtivo] = useState<string | null>(null);
   const [tela, setTela] = useState<null | 'pagar' | 'cliente' | 'desconto' | 'espera' | 'mais' | 'receita' | 'caixa'>(null);
   const [editar, setEditar] = useState<Item | null>(null);
-  const [feita, setFeita] = useState<{ id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null; prazo: boolean } | null>(null);
+  const [feita, setFeita] = useState<{ id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null; prazo: boolean; aguardando?: boolean; aceita?: boolean } | null>(null);
   const [verCarrinho, setVerCarrinho] = useState(false);
   const [receitas, setReceitas] = useState<Record<string, any>>({});
   const campo = useRef<HTMLInputElement>(null);
@@ -101,6 +104,8 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   const busca = partes ? partes[2]! : termo;
   const q = useDados<{ exato: boolean; quantidade?: number; embalagem_id?: number; itens: Prod[] }>(`/produtos/busca?q=${encodeURIComponent(busca.trim())}`);
   const cx = useDados<{ aberto: any }>('/caixa');
+  /** Quem não é caixa envia a venda; ela só vale quando o caixa aceita. */
+  const envia = eu.config.vendas.aceite_caixa && !pode('vendas.aceitar');
   const livre = !pausado && !tela && !editar && !feita;
   const focar = () => setTimeout(() => campo.current?.focus(), 30);
   useEffect(() => { if (livre && matchMedia('(min-width: 961px)').matches) focar(); }, [livre]);
@@ -148,8 +153,10 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
 
   function abrirPagamento() {
     if (!c.itens.length) return;
-    if (!pode('caixa.operar')) return void salvarOrcamento();
-    if (!cx.data?.aberto) return setTela('caixa');
+    if (!envia) {
+      if (!pode('caixa.operar')) return void salvarOrcamento();
+      if (!cx.data?.aberto) return setTela('caixa');
+    }
     setTela(faltaReceita ? 'receita' : 'pagar');
   }
   const corpo = () => {
@@ -162,12 +169,13 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
       if (n < 0) n = rs.push(r) - 1;
       return { produto_id: i.p.id, embalagem_id: i.e?.id, quantidade: i.quantidade, preco: i.preco, receita: n };
     });
-    return { chave: c.chave, cliente_id: c.cliente?.id ?? null, vendedor_id: c.vendedor_id, orcamento_id: c.orcamento_id, desconto, frete: c.frete, obs: c.obs, retirado_por: c.retirado_por, doc_nota: c.doc_nota, entrega: c.entrega, itens, receitas: rs };
+    return { chave: c.chave, cliente_id: c.cliente?.id ?? null, vendedor_id: c.vendedor_id, orcamento_id: c.orcamento_id, pedido_id: c.pedido?.id, desconto, frete: c.frete, obs: c.obs, retirado_por: c.retirado_por, doc_nota: c.doc_nota, entrega: c.entrega, itens, receitas: rs };
   };
   async function salvarOrcamento() {
     if (!c.itens.length) return;
+    if (c.pedido) return avisarErro('Esta venda já foi enviada ao caixa e não vira orçamento.');
     try {
-      const { chave: _c, orcamento_id, receitas: _r, entrega: _e, ...d } = corpo();
+      const { chave: _c, pedido_id: _p, orcamento_id, receitas: _r, entrega: _e, ...d } = corpo();
       const r = orcamento_id ? await api('PUT', `/orcamentos/${orcamento_id}`, d) : await api('POST', '/orcamentos', d);
       avisar(`Orçamento ${r.id} salvo.`);
       tirar();
@@ -178,16 +186,19 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   const guardar = () => { if (c.itens.length) { setEspera([...espera, c]); tirar(); avisar('Venda guardada. O próximo cliente pode passar.'); } else if (espera.length) setTela('espera'); };
 
   /* Orçamento ou "repetir compra" abrem aqui já preenchidos. */
-  const origem = params.get('orcamento') ?? params.get('repetir');
+  const origem = params.get('pedido') ?? params.get('orcamento') ?? params.get('repetir');
   useEffect(() => {
     if (!origem) return;
-    const orc = params.get('orcamento');
+    const ped = params.get('pedido');
+    const orc = ped ?? params.get('orcamento');
     setParams({}, { replace: true });
     void (async () => {
       try {
         const v = await pegar(`/vendas/${origem}`);
+        if (ped && !v.pedido) return avisarErro(`A venda ${v.id} não está mais esperando o caixa.`);
         const itens: Item[] = [];
-        for (const i of v.itens) {
+        const rs: Record<string, any> = {};
+        for (const [n, i] of v.itens.entries()) {
           const p = (await pegar(`/produtos/busca?q=${encodeURIComponent(i.codigo)}`)).itens.find((x: Prod) => x.id === i.produto_id);
           if (!p) { avisarErro(`${i.nome} não está mais disponível.`); continue; }
           // No orçamento vale o preço combinado; ao repetir, vale o preço de hoje.
@@ -195,11 +206,18 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
           if (i.embalagem_id && !e) avisarErro(`${i.nome} não é mais vendido em ${i.emb_nome}. Confira a quantidade e o preço.`);
           const quantidade = e ? comoVendido(i).quantidade : i.quantidade;
           const auto = precoVenda(p, e, quantidade).preco;
-          itens.push({ chave: uid(), p, e, quantidade, preco: orc && i.preco !== auto && (e || !i.embalagem_id) ? i.preco : null });
+          const chave = uid();
+          const r = ped && v.pedido.receitas[v.pedido.receita_do_item[n]];
+          if (r) rs[chave] = r;
+          itens.push({ chave, p, e, quantidade, preco: orc && i.preco !== auto && (e || !i.embalagem_id) ? i.preco : null });
         }
         const cliente = v.cliente_id ? (await pegar(`/clientes?q=${encodeURIComponent(v.cliente)}&tam=50`)).itens.find((x: Cli) => x.id === v.cliente_id) ?? null : null;
-        setC((a) => { if (a.itens.length) setEspera((e) => [...e, a]); return { ...novo(), itens, cliente, desconto: orc ? v.desconto : 0, frete: orc ? v.frete : 0, obs: orc ? v.obs ?? '' : '', orcamento_id: orc ? v.id : null }; });
-        setReceitas({});
+        setC((a) => {
+          if (a.itens.length && a.pedido?.id !== v.id) setEspera((e) => [...e, a]);
+          return { ...novo(), itens, cliente, desconto: orc ? v.desconto : 0, frete: orc ? v.frete : 0, obs: orc ? v.obs ?? '' : '', orcamento_id: orc && !ped ? v.id : null,
+            ...(ped ? { retirado_por: v.retirado_por ?? '', doc_nota: v.doc_nota ?? '', entrega: v.entrega_status ? { data: v.entrega_data, endereco: v.entrega_endereco ?? '' } : null, pedido: { id: v.id, vendedor: v.vendedor, vendedor_id: v.vendedor_id, pagamentos: v.pedido.pagamentos } } : {}) };
+        });
+        setReceitas(rs);
       } catch (e) { avisarErro(e); }
     })();
   }, [origem]);
@@ -220,10 +238,12 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
     <div className="pdv">
       <div className="barra">
         <Link className="bt" to="/" aria-label="Voltar ao início"><ArrowLeft size={18} /></Link>
-        <b className="cresce corta">{c.orcamento_id ? `Orçamento ${c.orcamento_id}` : 'Nova venda'}</b>
+        <b className="cresce corta">{c.pedido ? <>Venda {c.pedido.id}<span className="some"> de {c.pedido.vendedor}</span></> : c.orcamento_id ? `Orçamento ${c.orcamento_id}` : 'Nova venda'}</b>
+        {c.pedido && <button className="bt" title="Voltar para uma venda nova. Esta continua esperando." onClick={() => { tirar(); if (!envia) nav('/aceites'); }}><X size={16} /><span className="some">Deixar para depois</span></button>}
+        <BotaoChat classe="" />
         <button className={`bt ${espera.length ? '' : 'some'}`} onClick={() => setTela('espera')} disabled={!espera.length}><Clock size={17} />Em espera{espera.length > 0 && <span className="selo alerta">{espera.length}</span>}</button>
         <button className={`bt ${porPin ? 'vendedor' : ''}`} onClick={trocarVendedor} title={porPin ? 'Voltar para quem está logado (F10)' : 'Vender com o acesso de outra pessoa (F10)'}><UserRound size={17} /><span className="corta" style={{ maxWidth: 150 }}>{eu.nome}</span>{porPin ? <X size={15} /> : <span className="some mini" style={{ opacity: .8 }}>trocar</span>}</button>
-        {pode('caixa.operar') && (cx.data?.aberto ? <Link className="bt some" to="/caixas">Caixa aberto</Link> : cx.data && <button className="bt" onClick={() => setTela('caixa')}>Abrir caixa</button>)}
+        {!envia && pode('caixa.operar') && (cx.data?.aberto ? <Link className="bt some" to="/caixas">Caixa aberto</Link> : cx.data && <button className="bt" onClick={() => setTela('caixa')}>Abrir caixa</button>)}
       </div>
       <div className={`meio ${verCarrinho ? 'carrinho' : ''}`}>
         <div className="esq">
@@ -279,16 +299,16 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
               <button className="bt p" disabled={!c.itens.length} onClick={() => setTela('desconto')}><Tag size={15} />Desconto</button>
               <button className="bt p" disabled={!c.itens.length} onClick={() => setTela('mais')}><Truck size={15} />Entrega e mais</button>
               <button className="bt p" disabled={!c.itens.length} onClick={guardar}><PauseCircle size={15} />Guardar</button>
-              <button className="bt p" disabled={!c.itens.length} onClick={() => void salvarOrcamento()}><FileText size={15} />Orçamento</button>
+              <button className="bt p" disabled={!c.itens.length || !!c.pedido} onClick={() => void salvarOrcamento()}><FileText size={15} />Orçamento</button>
             </div>
             {(desconto > 0 || c.frete > 0) && <div className="linha entre fraco num mini"><span>Subtotal {reais(subtotal)}</span>{desconto > 0 && <span>Desconto −{reais(desconto)}</span>}{c.frete > 0 && <span>Frete +{reais(c.frete)}</span>}</div>}
             <div className="total"><span className="fraco">Total, {c.itens.length} {c.itens.length === 1 ? 'item' : 'itens'}</span><b className="num">{reais(total)}</b></div>
-            <button className="bt pri g larga" disabled={!c.itens.length} onClick={abrirPagamento}>{pode('caixa.operar') ? <>Receber <span className="mini" style={{ opacity: .8 }}>F9</span></> : 'Enviar para o caixa'}</button>
+            <button className="bt pri g larga" disabled={!c.itens.length} onClick={abrirPagamento}>{envia ? <>{c.pedido ? 'Reenviar para o caixa' : 'Enviar para o caixa'} <span className="mini" style={{ opacity: .8 }}>F9</span></> : pode('caixa.operar') ? <>{c.pedido ? 'Receber e aceitar' : 'Receber'} <span className="mini" style={{ opacity: .8 }}>F9</span></> : 'Enviar para o caixa'}</button>
             <button className="bt so-celular" onClick={() => setVerCarrinho(false)}>Adicionar mais produtos</button>
           </div>
         </div>
       </div>
-      <div className="atalhos">{[['F2', 'produto'], ['F3', 'cliente'], ['F4', 'desconto'], ['F6', 'quantidade e preço'], ['F7', 'guardar venda'], ['F8', 'orçamento'], ['F9', 'receber'], ['F10', 'trocar vendedor'], ['3*nome', 'várias unidades']].map(([a, b]) => <span key={a}><kbd>{a}</kbd> {b}</span>)}</div>
+      <div className="atalhos">{[['F2', 'produto'], ['F3', 'cliente'], ['F4', 'desconto'], ['F6', 'quantidade e preço'], ['F7', 'guardar venda'], ['F8', 'orçamento'], ['F9', envia ? 'enviar ao caixa' : 'receber'], ['F10', 'trocar vendedor'], ['3*nome', 'várias unidades']].map(([a, b]) => <span key={a}><kbd>{a}</kbd> {b}</span>)}</div>
 
       {editar && <EditarItem item={editar} aoFechar={() => setEditar(null)} aoSalvar={(e, quantidade, preco) => { if (editar.chave) mudar(editar.chave, (x) => ({ ...x, e, quantidade, preco })); else adicionar({ p: editar.p, e }, quantidade); setEditar(null); }} />}
       {tela === 'cliente' && <EscolherCliente atual={c.cliente} aoFechar={() => setTela(null)} aoEscolher={(cliente) => { setC({ ...c, cliente }); setTela(null); }} />}
@@ -297,8 +317,8 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
       {tela === 'caixa' && <AbrirCaixa aoFechar={() => setTela(null)} aoAbrir={() => { void cx.refetch(); setTela(null); }} />}
       {tela === 'receita' && <FormReceita itens={comReceita} valores={receitas} cliente={c.cliente} aoFechar={() => setTela(null)} aoSalvar={(r) => { setReceitas(r); setTela(null); avisar('Receita anotada na venda.'); }} />}
       {tela === 'espera' && <Janela titulo="Vendas em espera" aoFechar={() => setTela(null)}><div className="pilha p">{espera.map((e, n) => <div key={e.chave} className="linha fixa"><button className="bt cresce" style={{ justifyContent: 'space-between' }} onClick={() => { setEspera([...espera.filter((x) => x !== e), ...(c.itens.length ? [c] : [])]); setC(e); setReceitas({}); setTela(null); }}><span className="corta">{e.cliente?.nome ?? `Cliente ${n + 1}`}: {e.itens.map(nomeDe).join(', ')}</span><span className="num">{reais(e.itens.reduce((s, i) => s + totalDe(i), 0))}</span></button><button className="bt leve" aria-label="Descartar" onClick={() => setEspera(espera.filter((x) => x !== e))}><Trash2 size={16} /></button></div>)}{!espera.length && <p className="fraco">Nenhuma venda guardada.</p>}</div></Janela>}
-      {tela === 'pagar' && <Pagar total={total} cliente={c.cliente} pedido={corpo} chave={c.chave} aoFechar={() => setTela(null)} pedirCliente={() => setTela('cliente')} aoConcluir={(r) => { setFeita({ ...r, total, cliente: c.cliente }); tirar(); setTela(null); setVerCarrinho(false); void qc.invalidateQueries(); }} />}
-      {feita && <Concluida v={feita} aoFechar={() => { setFeita(null); aoTerminar(); }} />}
+      {tela === 'pagar' && <Pagar envia={envia} inicial={c.pedido?.pagamentos} total={total} cliente={c.cliente} pedido={corpo} chave={c.chave} aoFechar={() => setTela(null)} pedirCliente={() => setTela('cliente')} aoConcluir={(r) => { setFeita({ ...r, total, cliente: c.cliente, aceita: !!c.pedido && !envia }); tirar(); setTela(null); setVerCarrinho(false); void qc.invalidateQueries(); }} />}
+      {feita && <Concluida v={feita} aoFechar={() => { setFeita(null); if (feita.aceita) nav('/aceites'); aoTerminar(); }} />}
     </div>
   );
 }
@@ -370,10 +390,12 @@ function Desconto({ subtotal, atual, aoFechar, aoSalvar }: { subtotal: number; a
   );
 }
 
+const podeTrocar = (pode: ReturnType<typeof usePode>) => pode('vendas.ver_todas') || pode('vendas.aceitar');
 function Mais({ c, aoFechar, aoSalvar }: { c: Carrinho; aoFechar: () => void; aoSalvar: (x: Partial<Carrinho>) => void }) {
-  const vs = useDados<{ id: number; nome: string }[]>(usePode()('vendas.ver_todas') ? '/vendedores' : null);
+  const vs = useDados<{ id: number; nome: string }[]>(podeTrocar(usePode()) ? '/vendedores' : null);
   const { eu } = useSessao();
   const pode = usePode();
+  const deOutro = c.pedido?.vendedor_id ?? (c.orcamento_id ? 0 : eu.id);
   const [d, setD] = useState({ frete: c.frete, obs: c.obs, retirado_por: c.retirado_por, vendedor_id: c.vendedor_id, doc_nota: c.doc_nota, entrega: c.entrega });
   return (
     <JanelaForm titulo="Entrega e outros dados" aoFechar={aoFechar} botao="Pronto" aoGravar={() => (d.entrega && d.entrega.endereco.trim().length < 3 ? avisarErro('Informe o endereço da entrega.') : aoSalvar(d))}>
@@ -381,7 +403,7 @@ function Mais({ c, aoFechar, aoSalvar }: { c: Carrinho; aoFechar: () => void; ao
         <Marcar valor={d.entrega} aoMudar={(v) => setD({ ...d, entrega: v ? { data: hojeIso(), endereco: c.cliente?.propriedade ?? '' } : null })}>Entregar esta venda</Marcar>
         {d.entrega && <><Campo rotulo="Endereço ou referência" classe="c8"><Texto valor={d.entrega.endereco} aoMudar={(endereco) => setD({ ...d, entrega: { ...d.entrega!, endereco } })} /></Campo><Campo rotulo="Data" classe="c4"><Texto type="date" valor={d.entrega.data} aoMudar={(data) => setD({ ...d, entrega: { ...d.entrega!, data } })} /></Campo></>}
         <Campo rotulo="Frete cobrado" classe="c4"><Numero valor={d.frete} aoMudar={(v) => setD({ ...d, frete: v ?? 0 })} /></Campo>
-        {pode('vendas.ver_todas') ? <Campo rotulo="Venda de quem" classe="c8"><Lista vazio={c.orcamento_id ? 'Quem fez o orçamento' : eu.nome} valor={d.vendedor_id} aoMudar={(v) => setD({ ...d, vendedor_id: v ? Number(v) : null })} opcoes={(vs.data ?? []).filter((v) => c.orcamento_id || v.id !== eu.id).map((v) => [v.id, v.nome])} /></Campo> : <p className="c8 fraco mini" style={{ alignSelf: 'end' }}>Para vender com o seu nome neste computador, use o botão com o nome de quem vende, no alto da tela.</p>}
+        {podeTrocar(pode) ? <Campo rotulo="Venda de quem" classe="c8" dica={c.pedido ? 'A comissão e a meta contam para quem estiver aqui.' : undefined}><Lista vazio={c.pedido?.vendedor ?? (c.orcamento_id ? 'Quem fez o orçamento' : eu.nome)} valor={d.vendedor_id} aoMudar={(v) => setD({ ...d, vendedor_id: v ? Number(v) : null })} opcoes={(vs.data ?? []).filter((v) => v.id !== deOutro).map((v) => [v.id, v.nome])} /></Campo> : <p className="c8 fraco mini" style={{ alignSelf: 'end' }}>Para vender com o seu nome neste computador, use o botão com o nome de quem vende, no alto da tela.</p>}
         <Campo rotulo="Quem retirou" classe="c6" dica={c.cliente?.autorizados ? `Autorizados: ${c.cliente.autorizados}` : 'Útil quando um funcionário da fazenda busca'}><Texto valor={d.retirado_por} aoMudar={(retirado_por) => setD({ ...d, retirado_por })} /></Campo>
         <Campo rotulo="CPF/CNPJ na nota" classe="c6" dica="Vazio usa o do cliente"><Texto valor={d.doc_nota} aoMudar={(doc_nota) => setD({ ...d, doc_nota })} /></Campo>
         <Campo rotulo="Observação"><Texto valor={d.obs} aoMudar={(obs) => setD({ ...d, obs })} /></Campo>
@@ -435,31 +457,41 @@ const OPCOES: { forma: Forma; icone: ReactNode; tecla: string }[] = [
 ];
 type Pg = { forma: Forma; valor: number; parcelas?: number; vencimentos?: { data: string; valor: number }[] };
 
-function Pagar({ total, cliente, pedido, chave, aoFechar, aoConcluir, pedirCliente }: { total: number; cliente: Cli | null; pedido: () => object; chave: string; aoFechar: () => void; aoConcluir: (r: { id: number; troco: number; nota: any; aviso: string | null; prazo: boolean }) => void; pedirCliente: () => void }) {
+/** `envia`: quem vende só combina a forma de pagamento; quem recebe é o caixa, que abre com ela já preenchida (`inicial`). */
+function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConcluir, pedirCliente }: { envia: boolean; inicial?: Pg[]; total: number; cliente: Cli | null; pedido: () => object; chave: string; aoFechar: () => void; aoConcluir: (r: { id: number; troco: number; nota: any; aviso: string | null; prazo: boolean; aguardando?: boolean }) => void; pedirCliente: () => void }) {
   const { eu } = useSessao();
   const pode = usePode();
-  const [pags, setPags] = useState<Pg[]>([]);
-  const [forma, setForma] = useState<Forma>('dinheiro');
+  // O último pagamento combinado fica aberto na tela, para informar o troco ou trocar.
+  const ultimo = inicial?.at(-1);
+  const primeiros = inicial?.slice(0, -1) ?? [];
+  const vale = primeiros.reduce((s, p) => s + p.valor, 0) < total;
+  const [pags, setPags] = useState<Pg[]>(vale ? primeiros : []);
+  const [forma, setForma] = useState<Forma>(ultimo?.forma ?? 'dinheiro');
   const pago = pags.reduce((s, p) => s + p.valor, 0);
   const falta = total - pago;
   const [valor, setValor] = useState<number | null>(null);
-  const [parcelas, setParcelas] = useState(1);
-  const [venc, setVenc] = useState(somaDias(hojeIso(), cliente?.prazo_dias ?? 30));
+  const [parcelas, setParcelas] = useState(ultimo?.vencimentos?.length || ultimo?.parcelas || 1);
+  const [venc, setVenc] = useState(ultimo?.vencimentos?.[0]?.data ?? somaDias(hojeIso(), cliente?.prazo_dias ?? 30));
   const [emitir, setEmitir] = useState<'' | '65' | '55'>(pode('fiscal.emitir') && eu.config.fiscal.emitir_nfce_auto ? '65' : '');
   const [indo, setIndo] = useState(false);
-  const v = valor ?? falta;
-  const troco = forma === 'dinheiro' ? Math.max(0, v - falta) : 0;
+  const v = envia ? Math.min(valor ?? falta, falta) : valor ?? falta;
+  const troco = !envia && forma === 'dinheiro' ? Math.max(0, v - falta) : 0;
   const datas = useMemo(() => { const p = ratear(Math.min(v, falta), Array(parcelas).fill(1)); return p.map((x, i) => ({ data: somaMeses(venc, i), valor: x })); }, [v, falta, parcelas, venc]);
-  const pix = useDados<{ codigo: string; imagem: string }>(forma === 'pix' && falta > 0 && v > 0 ? `/pix?valor=${v}&txid=V${chave.replace(/-/g, '').slice(0, 20)}` : null, { manter: false });
+  const pix = useDados<{ codigo: string; imagem: string }>(!envia && forma === 'pix' && falta > 0 && v > 0 ? `/pix?valor=${v}&txid=V${chave.replace(/-/g, '').slice(0, 20)}` : null, { manter: false });
   const precisaCliente = (forma === 'prazo' || forma === 'vale') && !cliente;
   const linha = (): Pg => ({ forma, valor: v, ...(forma === 'prazo' ? { vencimentos: datas } : forma === 'credito' ? { parcelas } : {}) });
 
+  const mandar = async (lista: Pg[]) => {
+    setIndo(true);
+    try { aoConcluir({ ...(await api('POST', '/vendas', { ...pedido(), pagamentos: lista })), troco: 0, prazo: false }); } catch (e) { avisarErro(e); } finally { setIndo(false); }
+  };
   async function concluir() {
     if (precisaCliente) return pedirCliente();
     if (v <= 0 && falta > 0) return avisarErro('Informe o valor.');
     const lista = falta > 0 ? [...pags, linha()] : pags;
     const soma = lista.reduce((s, p) => s + p.valor, 0);
     if (soma < total) { setPags(lista); setValor(null); setParcelas(1); setForma('pix'); return; } // pagamento em mais de uma forma
+    if (envia) return mandar(lista);
     setIndo(true);
     try {
       const r = await api('POST', '/vendas', { ...pedido(), pagamentos: lista, emitir: emitir || null });
@@ -468,20 +500,21 @@ function Pagar({ total, cliente, pedido, chave, aoFechar, aoConcluir, pedirClien
   }
   const trocar = (f: Forma) => { setForma(f); setValor(null); setParcelas(1); };
   return (
-    <JanelaForm titulo={<>Receber <span className="num">{reais(total)}</span></>} tam="g" aoFechar={aoFechar} gravando={indo} aoGravar={() => void concluir()} botao={precisaCliente ? 'Escolher cliente' : falta - v > 0 ? `Lançar ${reais(v)} e continuar` : 'Concluir venda'}>
+    <JanelaForm titulo={<>{envia ? 'Como vai pagar' : 'Receber'} <span className="num">{reais(total)}</span></>} extra={envia && <button type="button" className="bt" disabled={indo} onClick={() => void mandar([])}>O caixa combina</button>} tam="g" aoFechar={aoFechar} gravando={indo} aoGravar={() => void concluir()} botao={precisaCliente ? 'Escolher cliente' : falta - v > 0 ? `Lançar ${reais(v)} e continuar` : envia ? 'Enviar para o caixa' : inicial ? 'Receber e aceitar' : 'Concluir venda'}>
       <div className="grade dois" onKeyDown={(e) => { const o = OPCOES.find((x) => e.altKey && x.tecla === e.key); if (o) { e.preventDefault(); trocar(o.forma); } }}>
         <div className="pilha">
           {pags.map((p, i) => <div key={i} className="linha entre fixa cartao" style={{ padding: '6px 6px 6px 14px' }}><span className="cresce">{nomeForma(p.forma)}</span><b className="num">{reais(p.valor)}</b><button type="button" className="bt leve p" aria-label="Tirar" onClick={() => setPags(pags.filter((_, k) => k !== i))}><Trash2 size={15} /></button></div>)}
           <div className="formas">{OPCOES.filter((o) => o.forma !== 'vale' || (cliente?.credito ?? 0) > 0).map((o) => <button type="button" key={o.forma} className={forma === o.forma ? 'on' : ''} aria-pressed={forma === o.forma} title={`Alt+${o.tecla}`} onClick={() => trocar(o.forma)}>{o.icone}{o.forma === 'prazo' ? 'Fiado' : o.forma === 'vale' ? `Crédito (${numero2(cliente!.credito)})` : nomeForma(o.forma).replace('Cartão de ', '').replace(/^./, (x) => x.toUpperCase())}</button>)}</div>
-          <Campo rotulo={forma === 'dinheiro' ? 'Quanto o cliente deu' : 'Valor'}><Numero key={`${forma}${pags.length}`} valor={v} aoMudar={(x) => setValor(x ?? 0)} className="grande" autoFocus /></Campo>
-          {forma === 'dinheiro' && <div className="linha">{[...new Set([falta, ...[1000, 2000, 5000, 10_000, 20_000].map((n) => Math.ceil(falta / n) * n)])].filter((n) => n >= falta && n > 0).slice(0, 5).map((n) => <button type="button" key={n} className="bt p num" onClick={() => setValor(n)}>{n === falta ? 'Exato' : reais(n)}</button>)}</div>}
+          <Campo rotulo={forma === 'dinheiro' && !envia ? 'Quanto o cliente deu' : 'Valor'}><Numero key={`${forma}${pags.length}`} valor={v} aoMudar={(x) => setValor(x ?? 0)} className="grande" autoFocus /></Campo>
+          {forma === 'dinheiro' && !envia && <div className="linha">{[...new Set([falta, ...[1000, 2000, 5000, 10_000, 20_000].map((n) => Math.ceil(falta / n) * n)])].filter((n) => n >= falta && n > 0).slice(0, 5).map((n) => <button type="button" key={n} className="bt p num" onClick={() => setValor(n)}>{n === falta ? 'Exato' : reais(n)}</button>)}</div>}
         </div>
         <div className="pilha">
           {falta - v > 0 && <Faixa>Depois deste, ainda faltam <b className="num">{reais(falta - v)}</b>. Você poderá escolher outra forma.</Faixa>}
-          {forma === 'dinheiro' && <div className="cartao dado"><span className="fraco">Troco</span><b className="num" style={{ fontSize: 36 }}>{reais(troco)}</b></div>}
-          {forma === 'pix' && (pix.error ? <Faixa tipo="alerta">{pix.error.message}</Faixa> : pix.data && <div className="pilha p" style={{ justifyItems: 'center' }}><img src={pix.data.imagem} alt="QR Code do Pix" width={210} height={210} /><button type="button" className="bt p" onClick={() => { void navigator.clipboard?.writeText(pix.data!.codigo).then(() => avisar('Código Pix copiado.')); }}>Copiar código</button><span className="fraco mini" style={{ textAlign: 'center' }}>Confira o recebimento no aplicativo do banco antes de concluir.</span></div>)}
+          {envia && <Faixa>O cliente paga no caixa. A venda só entra no sistema quando o caixa aceitar.</Faixa>}
+          {forma === 'dinheiro' && !envia && <div className="cartao dado"><span className="fraco">Troco</span><b className="num" style={{ fontSize: 36 }}>{reais(troco)}</b></div>}
+          {forma === 'pix' && !envia && (pix.error ? <Faixa tipo="alerta">{pix.error.message}</Faixa> : pix.data && <div className="pilha p" style={{ justifyItems: 'center' }}><img src={pix.data.imagem} alt="QR Code do Pix" width={210} height={210} /><button type="button" className="bt p" onClick={() => { void navigator.clipboard?.writeText(pix.data!.codigo).then(() => avisar('Código Pix copiado.')); }}>Copiar código</button><span className="fraco mini" style={{ textAlign: 'center' }}>Confira o recebimento no aplicativo do banco antes de concluir.</span></div>)}
           {forma === 'credito' && <Campo rotulo="Parcelas no cartão"><Lista valor={parcelas} aoMudar={(x) => setParcelas(Number(x))} opcoes={Array.from({ length: 12 }, (_, i) => [i + 1, i ? `${i + 1}x de ${reais(v / (i + 1))}` : 'À vista'])} /></Campo>}
-          {(forma === 'debito' || forma === 'credito') && <p className="fraco">Passe o cartão na maquininha e conclua depois de aprovado.</p>}
+          {!envia && (forma === 'debito' || forma === 'credito') && <p className="fraco">Passe o cartão na maquininha e conclua depois de aprovado.</p>}
           {forma === 'prazo' && cliente && <>
             {cliente.limite === undefined || cliente.devendo === undefined ? <p className="fraco">O sistema confere o limite do cliente ao concluir.</p> : <div className="lista-def num"><div><span>Limite</span><span>{reais(cliente.limite)}</span></div><div><span>Já deve</span><span className={cliente.vencido ? 'ruim' : ''}>{reais(cliente.devendo)}</span></div><div><span>Fica devendo</span><b className={cliente.devendo + v > cliente.limite ? 'ruim' : ''}>{reais(cliente.devendo + v)}</b></div></div>}
             <div className="form"><Campo rotulo="Parcelas" classe="c4"><Lista valor={parcelas} aoMudar={(x) => setParcelas(Number(x))} opcoes={Array.from({ length: 24 }, (_, i) => [i + 1, `${i + 1}x`])} /></Campo><Campo rotulo="Primeiro vencimento" classe="c8"><Texto type="date" min={hojeIso()} valor={venc} aoMudar={(x) => x && setVenc(x)} /></Campo></div>
@@ -489,18 +522,23 @@ function Pagar({ total, cliente, pedido, chave, aoFechar, aoConcluir, pedirClien
             {parcelas > 1 && <p className="fraco mini num">{datas.map((d) => `${dataBr(d.data)}: ${reais(d.valor)}`).join('  ·  ')}</p>}
           </>}
           {precisaCliente && <Faixa tipo="alerta">Para {forma === 'prazo' ? 'vender fiado' : 'usar crédito'}, primeiro escolha o cliente.</Faixa>}
-          {pode('fiscal.emitir') && <Campo rotulo="Nota fiscal" dica={eu.config.fiscal.provedor === 'simulado' ? 'Modo de teste: a nota não tem valor fiscal.' : eu.config.fiscal.ambiente === 'homologacao' ? 'Ambiente de homologação: sem valor fiscal.' : undefined}><Lista valor={emitir} aoMudar={(x) => setEmitir(x as '')} opcoes={[['', 'Não emitir agora'], ['65', 'NFC-e (cupom fiscal)'], ['55', 'NF-e (nota grande)']]} /></Campo>}
+          {!envia && pode('fiscal.emitir') && <Campo rotulo="Nota fiscal" dica={eu.config.fiscal.provedor === 'simulado' ? 'Modo de teste: a nota não tem valor fiscal.' : eu.config.fiscal.ambiente === 'homologacao' ? 'Ambiente de homologação: sem valor fiscal.' : undefined}><Lista valor={emitir} aoMudar={(x) => setEmitir(x as '')} opcoes={[['', 'Não emitir agora'], ['65', 'NFC-e (cupom fiscal)'], ['55', 'NF-e (nota grande)']]} /></Campo>}
         </div>
       </div>
     </JanelaForm>
   );
 }
 
-function Concluida({ v, aoFechar }: { v: { id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null; prazo: boolean }; aoFechar: () => void }) {
+function Concluida({ v, aoFechar }: { v: { id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null; prazo: boolean; aguardando?: boolean; aceita?: boolean }; aoFechar: () => void }) {
   const { eu } = useSessao();
   const pode = usePode();
   const [boleto, setBoleto] = useState(false);
   if (boleto) return <GerarBoletos filtro={`venda=${v.id}`} aoFechar={() => setBoleto(false)} />;
+  if (v.aguardando) return (
+    <Janela titulo={`Venda ${v.id} enviada para o caixa`} aoFechar={aoFechar} rodape={<button className="bt pri g larga" autoFocus onClick={aoFechar}>Próximo cliente</button>}>
+      <div className="pilha" style={{ textAlign: 'center' }}><div className="num" style={{ fontSize: 40, fontWeight: 750 }}>{reais(v.total)}</div><p>Peça para o cliente passar no caixa e informar o número <b className="num">{v.id}</b>{v.cliente && <> ou o nome <b>{v.cliente.nome}</b></>}.</p><p className="fraco">Ela entra no sistema quando o caixa aceitar. Se precisar de correção, você recebe um aviso na tela.</p></div>
+    </Janela>
+  );
   return (
     <Janela titulo={`Venda ${v.id} concluída`} aoFechar={aoFechar} rodape={<button className="bt pri g larga" autoFocus onClick={aoFechar}>Próximo cliente</button>}>
       <div className="pilha" style={{ justifyItems: 'center', textAlign: 'center' }}>

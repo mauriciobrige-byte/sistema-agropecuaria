@@ -7,7 +7,7 @@ export const CONFIG_PADRAO = {
   },
   vendas: {
     exigir_cliente_acima: 0, orcamento_dias: 7, pix_chave: '', mensagem_cupom: 'Obrigado pela preferência!',
-    dias_atraso_bloqueio: 30, validade_notificacao_dias: 30, validade_agronomica_dias: 0,
+    dias_atraso_bloqueio: 30, validade_notificacao_dias: 30, validade_agronomica_dias: 0, aceite_caixa: true,
   },
   balanca: { digitos_codigo: 5, conteudo: 'preco' as 'preco' | 'peso' },
   financeiro: { multa: 200, juros_mes: 100, carencia_dias: 3, taxa_debito: 150, taxa_credito: 350, imposto_venda: 0 },

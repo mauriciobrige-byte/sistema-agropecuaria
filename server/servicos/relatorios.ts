@@ -5,6 +5,7 @@ import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { type Contexto, Erro, hoje } from '../nucleo.ts';
 import { sugestaoCompra } from './estoque.ts';
+import { SQL_CANCELADAS } from './fechamento.ts';
 import { metas } from './metas.ts';
 
 const fim = (d: string) => `${d} 23:59:59`;
@@ -61,8 +62,8 @@ export function livroCaixa(c: Contexto, de: string, ate: string) {
   return { linhas: l, entrou: l.reduce((s, x) => s + Math.max(0, x.valor), 0), saiu: -l.reduce((s, x) => s + Math.min(0, x.valor), 0) };
 }
 
-export type Coluna = { chave: string; titulo: string; tipo: 'texto' | 'dinheiro' | 'qtd' | 'numero' | 'data' | 'pct' | 'custo'; soma?: boolean; custo?: boolean };
-type Relatorio = { nome: string; descricao: string; grupo: string; periodo: boolean; permissao?: Permissao; /** Exigida além da permissão de relatórios. */ tambem?: Permissao; colunas: Coluna[]; dados: (bd: Banco, de: string, ate: string) => Linha[] };
+export type Coluna = { chave: string; titulo: string; tipo: 'texto' | 'venda' | 'formas' | 'dinheiro' | 'qtd' | 'numero' | 'data' | 'pct' | 'custo'; soma?: boolean; custo?: boolean };
+type Relatorio = { nome: string; descricao: string; grupo: string; periodo: boolean; permissao?: Permissao | Permissao[]; /** Exigida além da permissão de relatórios. */ tambem?: Permissao; colunas: Coluna[]; dados: (bd: Banco, de: string, ate: string) => Linha[] };
 const col = (chave: string, titulo: string, tipo: Coluna['tipo'] = 'texto', o: Partial<Coluna> = {}): Coluna => ({ chave, titulo, tipo, soma: tipo === 'dinheiro', ...o });
 const lucro = [col('custo', 'Custo', 'dinheiro', { custo: true }), col('lucro', 'Lucro bruto', 'dinheiro', { custo: true }), col('margem', 'Margem', 'pct', { custo: true })];
 const comMargem = (l: Linha[]) => l.map((x) => ({ ...x, lucro: x.total - x.custo, margem: x.total ? Math.round(((x.total - x.custo) / x.total) * 10_000) : 0 }));
@@ -92,6 +93,9 @@ export const RELATORIOS: Record<string, Relatorio> = {
   formas: { nome: 'Formas de pagamento', descricao: 'Quanto entrou em dinheiro, Pix, cartão e fiado', grupo: 'Vendas', periodo: true,
     colunas: [col('forma', 'Forma'), col('n', 'Pagamentos', 'numero', { soma: true }), col('total', 'Total', 'dinheiro')],
     dados: (bd, de, ate) => bd.todos(`SELECT p.forma, COUNT(*) AS n, SUM(p.valor) AS total FROM venda_pagamentos p JOIN vendas v ON v.id=p.venda_id WHERE ${V} GROUP BY p.forma ORDER BY total DESC`, de, fim(ate)) },
+  cancelamentos: { nome: 'Cancelamentos', descricao: 'Vendas canceladas no período, pelo dia do cancelamento: valor, motivo, quem cancelou e quem autorizou', grupo: 'Vendas', periodo: true, permissao: ['relatorios.ver', 'vendas.cancelar'],
+    colunas: [col('cancelada_em', 'Cancelada em', 'data'), col('id', 'Venda', 'venda'), col('concluida_em', 'Vendida em', 'data'), col('cliente', 'Cliente'), col('vendedor', 'Vendedor'), col('formas', 'Pagamento', 'formas'), col('total', 'Valor', 'dinheiro'), col('motivo', 'Motivo'), col('cancelou', 'Quem cancelou'), col('autorizou', 'Quem autorizou')],
+    dados: (bd, de, ate) => bd.todos(`${SQL_CANCELADAS} AND v.cancelada_em BETWEEN ? AND ? ORDER BY v.cancelada_em`, de, fim(ate)) },
   clientes: { nome: 'Melhores clientes', descricao: 'Quem mais compra e quando comprou pela última vez', grupo: 'Clientes', periodo: true,
     colunas: [col('nome', 'Cliente'), col('telefone', 'Telefone'), col('n', 'Compras', 'numero', { soma: true }), col('total', 'Total', 'dinheiro'), col('ultima', 'Última compra', 'data')],
     dados: (bd, de, ate) => bd.todos(`SELECT c.nome, c.telefone, COUNT(*) AS n, SUM(v.total-v.devolvido) AS total, MAX(v.concluida_em) AS ultima FROM vendas v JOIN clientes c ON c.id=v.cliente_id WHERE ${V} GROUP BY c.id ORDER BY total DESC LIMIT 200`, de, fim(ate)) },
@@ -130,7 +134,8 @@ export const RELATORIOS: Record<string, Relatorio> = {
 export function gerar(c: Contexto, id: string, de: string, ate: string) {
   const r = Object.hasOwn(RELATORIOS, id) ? RELATORIOS[id] : undefined;
   if (!r) throw new Erro('Relatório não encontrado.', 404);
-  c.exigir(r.permissao ?? 'relatorios.ver');
+  const ps = [r.permissao ?? 'relatorios.ver'].flat();
+  if (!ps.some((p) => c.pode(p))) c.exigir(ps[0]!);
   if (r.tambem) c.exigir(r.tambem);
   if (de > ate) throw new Erro('A data inicial é maior que a final.');
   const colunas = r.colunas.filter((x) => !x.custo || c.pode('produtos.ver_custo'));
@@ -147,7 +152,7 @@ export function resultado(c: Contexto, de: string, ate: string) {
   const cartao = (f: string) => bd.valor(`SELECT COALESCE(SUM(p.valor),0) FROM venda_pagamentos p JOIN vendas v ON v.id=p.venda_id WHERE p.forma=? AND ${V}`, f, de, fim(ate));
   const taxas = aplicaPct(cartao('debito'), cfg.taxa_debito) + aplicaPct(cartao('credito'), cfg.taxa_credito);
   const juros = bd.valor(`SELECT COALESCE(SUM(b.juros),0) FROM baixas b JOIN titulos t ON t.id=b.titulo_id WHERE t.tipo='receber' AND b.estornada=0 AND b.data BETWEEN ? AND ?`, de, ate);
-  const outras = bd.valor(`SELECT COALESCE(SUM(t.valor),0) FROM titulos t WHERE t.tipo='receber' AND t.venda_id IS NULL AND t.status<>'cancelado' AND t.vencimento BETWEEN ? AND ?`, de, ate);
+  const outras = bd.valor(`SELECT COALESCE(SUM(t.valor),0) FROM titulos t WHERE t.tipo='receber' AND t.venda_id IS NULL AND t.status<>'cancelado' AND t.categoria_id IS NOT (SELECT id FROM categorias_fin WHERE nome = 'Venda a prazo') AND t.vencimento BETWEEN ? AND ?`, de, ate);
   const perdas = -bd.valor(`SELECT COALESCE(ROUND(SUM(quantidade*custo4)/100000.0),0) FROM movimentos WHERE tipo IN ('perda','vencido','uso','inventario','ajuste') AND quando BETWEEN ? AND ?`, de, fim(ate));
   const porGrupo = (g: string) => bd.todos(`SELECT c.nome, SUM(t.valor) AS valor FROM titulos t JOIN categorias_fin c ON c.id=t.categoria_id WHERE t.tipo='pagar' AND t.status<>'cancelado' AND c.grupo=? AND t.vencimento BETWEEN ? AND ? GROUP BY c.id ORDER BY valor DESC`, g, de, ate);
   const despesas = porGrupo('despesa');

@@ -7,6 +7,7 @@ import { agora, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { caixaAberto, exigirDinheiro, lancar } from '../servicos/caixa.ts';
 import { baixar } from '../servicos/fiado.ts';
 import { conferirCodigo } from '../servicos/compras.ts';
+import { exportar, importarContas } from '../servicos/dados.ts';
 import { definirMeta, metas } from '../servicos/metas.ts';
 import { comissoes, comissoesDe, compararVendas, fluxo, gerar, livroCaixa, painel, RELATORIOS, resultado } from '../servicos/relatorios.ts';
 import { curto, data, int, periodo, pos, texto } from './comum.ts';
@@ -37,6 +38,9 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
     }
     return bd.todos(`SELECT t.*, t.valor - t.pago AS saldo, COALESCE(c.nome, f.nome) AS pessoa, COALESCE(c.telefone, f.telefone) AS telefone, k.nome AS categoria, (SELECT b.status FROM boletos b WHERE b.titulo_id = t.id AND b.status IN ('pendente','registrado','recusado','cancelando')) AS boleto FROM titulos t LEFT JOIN clientes c ON c.id=t.cliente_id LEFT JOIN fornecedores f ON f.id=t.fornecedor_id LEFT JOIN categorias_fin k ON k.id=t.categoria_id WHERE ${onde.join(' AND ')} ORDER BY t.vencimento, t.id LIMIT 1000`, ...args);
   });
+  rota('POST', '/titulos/importar', 'financeiro.editar', ({ c, corpo }) => importarContas(c, corpo.tipo, corpo.linhas, corpo.simular), z.object({ tipo: z.enum(['receber', 'pagar']), simular: z.boolean(), linhas: z.array(z.record(z.string(), z.any())).min(1).max(20_000) }));
+  rota('POST', '/exportar', 'dados.exportar', ({ c, corpo }) => exportar(c, corpo.tipo, corpo.tudo), z.object({ tipo: z.enum(['clientes', 'produtos', 'pagar', 'receber']), tudo: z.boolean().default(false) }));
+
   const conta = z.object({ tipo: z.enum(['receber', 'pagar']), descricao: curto.min(2, 'descreva a conta'), categoria_id: int, fornecedor_id: int.nullish(), cliente_id: int.nullish(), vencimento: data, valor: int.min(1, 'informe o valor'), parcelas: int.min(1).max(120).default(1), recorrente: z.boolean().default(false), documento: curto.optional(), obs: texto.optional(), codigo_barras: curto.nullish() });
   rota('POST', '/titulos', 'financeiro.editar', ({ c, corpo }) => bd.transacao(() => {
     const { parcelas, recorrente, ...t } = corpo;
@@ -101,7 +105,7 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
   rota('GET', '/financeiro/resultado', 'financeiro.ver', ({ c, q }) => { const p = periodo(q); return resultado(c, p.de, p.ate); });
   rota('GET', '/financeiro/movimento', 'financeiro.ver', ({ c, q }) => { const p = periodo(q); return livroCaixa(c, p.de, p.ate); });
   rota('GET', '/painel', null, ({ c }) => painel(c));
-  rota('GET', '/relatorios', null, ({ c }) => Object.entries(RELATORIOS).filter(([, r]) => c.pode(r.permissao ?? 'relatorios.ver') && (!r.tambem || c.pode(r.tambem))).map(([id, r]) => ({ id, nome: r.nome, descricao: r.descricao, grupo: r.grupo, periodo: r.periodo })));
+  rota('GET', '/relatorios', null, ({ c }) => Object.entries(RELATORIOS).filter(([, r]) => [r.permissao ?? 'relatorios.ver'].flat().some((p) => c.pode(p)) && (!r.tambem || c.pode(r.tambem))).map(([id, r]) => ({ id, nome: r.nome, descricao: r.descricao, grupo: r.grupo, periodo: r.periodo })));
   rota('GET', '/relatorios/comparar', 'relatorios.ver', ({ c, q }) => compararVendas(c, { vendedor_id: Number(q.vendedor) || null, categoria_id: Number(q.categoria) || null }));
   /** Quem não vê relatórios da loja enxerga só a própria comissão. */
   rota('GET', '/comissoes', 'vendas.criar', ({ c, q }) => { const p = periodo(q); return comissoes(c, p.de, p.ate); });
