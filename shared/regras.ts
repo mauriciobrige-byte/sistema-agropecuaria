@@ -87,3 +87,11 @@ export type OperacaoNota = keyof typeof OPERACOES_NOTA;
 
 /** Por que a contagem não bateu com o sistema. */
 export const CAUSAS = { perda: 'Quebra, vazamento ou perda', venda: 'Saiu sem registrar a venda', entrada: 'Erro na entrada da nota', cadastro: 'Erro de unidade ou cadastro', lugar: 'Estava em outro lugar', desvio: 'Suspeita de desvio', desconhecida: 'Não descobrimos' } as const;
+
+/** Quantas das palavras digitadas aparecem no nome. "25kg" também acha "Saco 25 kg". */
+export function palavrasNoNome(nome: string, texto: string): number {
+  const limpa = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  const n = limpa(nome);
+  const junto = n.replaceAll(' ', '');
+  return limpa(texto).split(' ').filter((w) => w && (n.includes(w) || junto.includes(w))).length;
+}

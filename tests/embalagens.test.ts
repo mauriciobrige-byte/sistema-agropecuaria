@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { comoVendido, paraEstoque, precoVenda } from '../shared/regras.ts';
+import { comoVendido, paraEstoque, precoVenda, palavrasNoNome } from '../shared/regras.ts';
 import { lerConfig } from '../server/config.ts';
 import { Contexto, hoje } from '../server/nucleo.ts';
 import { embalagensDe, lancar, salvarProduto } from '../server/servicos/compras.ts';
@@ -156,4 +156,10 @@ test('metas: cada pessoa vê só a sua, e mudar a meta não altera mês passado'
   assert.throws(() => definirMeta(new Contexto(l.bd, vera), vera.id, 1), /permissão/);
   assert.throws(() => definirMeta(l.dono, vera.id, 1, '2020-01'), /fechou/);
   assert.equal(metas(l.dono, mes).mes, mes);
+});
+
+test('busca da venda: quem cita a embalagem recebe a embalagem antes do produto solto', () => {
+  const nomes = ['Milho', 'Milho, Saco 10 kg', 'Milho, Saco 25 kg'];
+  const primeiro = (t: string) => nomes.map((n) => ({ n, k: palavrasNoNome(n, t) })).sort((a, b) => b.k - a.k)[0]!.n;
+  assert.deepEqual(['milho', 'milho saco', 'milho 25', 'MILHO 25kg', 'mílho  saco 25'].map(primeiro), ['Milho', 'Milho, Saco 10 kg', 'Milho, Saco 25 kg', 'Milho, Saco 25 kg', 'Milho, Saco 25 kg']);
 });

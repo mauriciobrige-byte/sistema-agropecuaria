@@ -1,0 +1,50 @@
+name: Testes
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Copiar para uma pasta com espaço e acento
+        shell: pwsh
+        run: Copy-Item -Recurse . "C:\Loja São João"
+      - name: Abrir o Iniciar.bat e o Experimentar.bat como na loja
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $p = "C:\Loja São João"
+          function Esperar($u) { for ($i = 0; $i -lt 150; $i++) { try { return Invoke-WebRequest $u -UseBasicParsing -TimeoutSec 5 } catch { Start-Sleep 2 } }; throw "Nao abriu: $u" }
+          Start-Process cmd -ArgumentList '/c', "`"$p\Iniciar.bat`"" -RedirectStandardOutput "$env:TEMP\a.txt" -RedirectStandardError "$env:TEMP\ae.txt"
+          try { $r = Esperar 'http://localhost:3333' } finally { Get-Content "$env:TEMP\a.txt", "$env:TEMP\ae.txt" }
+          if ($r.Content -notmatch 'raiz') { throw 'A tela nao veio' }
+          $h = @{ 'x-app' = '1' }
+          $c = Invoke-RestMethod 'http://localhost:3333/api/primeiro-acesso' -Method Post -Headers $h -ContentType 'application/json' -Body '{"loja":"Loja","nome":"Dono","senha":"senha-de-teste","demo":false}'
+          if ($c.codigo -ne 101) { throw 'Primeiro acesso falhou' }
+          Write-Host '--- abrir de novo, com o sistema ja aberto'
+          Start-Process cmd -ArgumentList '/c', "`"$p\Iniciar.bat`"" -RedirectStandardOutput "$env:TEMP\b.txt"
+          Start-Sleep 12
+          $b = Get-Content "$env:TEMP\b.txt" -Raw -Encoding utf8
+          Write-Host $b
+          if ($b -notmatch 'aberto em outra janela') { throw 'Faltou o aviso de sistema aberto' }
+          Write-Host '--- loja ficticia'
+          Start-Process cmd -ArgumentList '/c', "`"$p\Experimentar.bat`"" -RedirectStandardOutput "$env:TEMP\d.txt" -RedirectStandardError "$env:TEMP\de.txt"
+          try { Esperar 'http://localhost:3334' | Out-Null } finally { Get-Content "$env:TEMP\d.txt", "$env:TEMP\de.txt" }
+          Invoke-RestMethod 'http://localhost:3334/api/entrar' -Method Post -Headers $h -ContentType 'application/json' -Body '{"codigo":"102","senha":"demonstracao"}' | Out-Null
+          if (-not (Get-ChildItem "$p\dados\backups")) { throw 'Sem copia de seguranca' }
+          Write-Host 'Tudo abriu.'
+      - name: Todos os testes
+        shell: pwsh
+        working-directory: "C:\\Loja São João"
+        run: |
+          npm run typecheck
+          if ($LASTEXITCODE) { exit 1 }
+          npm test

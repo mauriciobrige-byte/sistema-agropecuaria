@@ -20,17 +20,11 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-if not exist node_modules (
-  echo  Primeira vez: preparando o sistema. Leva alguns minutos e precisa de internet.
-  call npm ci --no-audit --no-fund
-  if errorlevel 1 goto erro
-)
-if not exist dist\index.html (
-  call npm run build
-  if errorlevel 1 goto erro
-)
-start "" cmd /c "timeout /t 4 >nul & start http://localhost:3333"
-call npm start
+node preparar.mjs
+if errorlevel 1 goto erro
+rem O navegador abre sozinho quando o sistema estiver pronto.
+set ABRIR=1
+call npm run start
 pause
 exit /b 0
 
@@ -38,4 +32,3 @@ exit /b 0
 echo.
 echo  Nao foi possivel preparar o sistema. Confira a internet e tente de novo.
 pause
-exit /b 1

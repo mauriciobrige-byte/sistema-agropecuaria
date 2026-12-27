@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import { networkInterfaces } from 'node:os';
 import { criarApp } from './app.ts';
 import { Banco } from './banco.ts';
@@ -7,11 +8,22 @@ import { rotinaDiaria } from './servicos/conferencia.ts';
 const bd = new Banco(process.env.BANCO || 'dados/loja.db');
 const { app, fiscal, boletos } = await criarApp(bd, { log: true });
 const porta = Number(process.env.PORTA || 3333);
-await app.listen({ port: porta, host: process.env.HOST || '0.0.0.0' });
+/** O Iniciar.bat pede para abrir o navegador, e só quando já dá para usar. */
+const abrirNavegador = () => { if (process.env.ABRIR === '1' && process.platform === 'win32') spawn('cmd', ['/c', 'start', '', `http://localhost:${porta}`], { stdio: 'ignore', detached: true }).unref(); };
+try {
+  await app.listen({ port: porta, host: process.env.HOST || '0.0.0.0' });
+} catch (e) {
+  if ((e as { code?: string }).code !== 'EADDRINUSE') throw e;
+  console.log(`\n  O sistema já está aberto em outra janela. Use http://localhost:${porta}\n  Se nenhuma outra janela preta estiver aberta, reinicie o computador e tente de novo.\n`);
+  abrirNavegador();
+  bd.fechar();
+  process.exit(0);
+}
 
 console.log(`\n  Sistema da loja no ar.\n  Neste computador:  http://localhost:${porta}`);
 for (const i of Object.values(networkInterfaces()).flat()) if (i?.family === 'IPv4' && !i.internal) console.log(`  Outros aparelhos:  http://${i.address}:${porta}`);
 console.log('\n  Deixe esta janela aberta enquanto a loja estiver funcionando.\n');
+abrirNavegador();
 
 let ultimoBackup = '';
 let ultimaLista = '';

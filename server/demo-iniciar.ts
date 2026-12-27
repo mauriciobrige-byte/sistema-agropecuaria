@@ -7,7 +7,12 @@ import { popularDemo } from './demo.ts';
 import { agora } from './nucleo.ts';
 
 const arq = process.env.BANCO || 'dados/demo.db';
-for (const s of ['', '-wal', '-shm']) rmSync(arq + s, { force: true });
+try {
+  for (const s of ['', '-wal', '-shm']) rmSync(arq + s, { force: true });
+} catch {
+  console.log('\n  A loja fictícia já está aberta em outra janela preta. Feche aquela janela e tente de novo.\n');
+  process.exit(0);
+}
 const bd = new Banco(arq);
 gravarConfig(bd, 'empresa', { ...CONFIG_PADRAO.empresa, nome: 'Agropecuária Exemplo', razao: 'Agropecuaria Exemplo Ltda', cnpj: '11222333000181', ie: '130000000', municipio: 'Cidade Exemplo', uf: 'MT', logradouro: 'Avenida Principal', numero: '100', bairro: 'Centro', cep: '78000000', telefone: '(00) 3000-1234' });
 const id = bd.inserir('usuarios', { nome: 'Dono da Loja', codigo: 101, login: 'admin', senha: cifrar('demonstracao'), pin: cifrar('2580'), perfil_id: 1, criado_em: agora() });

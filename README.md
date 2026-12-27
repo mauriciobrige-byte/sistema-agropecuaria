@@ -20,6 +20,8 @@ npm run demo
 
 Abra http://localhost:3333 e entre com o código `101`, senha `demonstracao`. É uma loja fictícia, com vendas de três anos para os comparativos. Para ver o que cada função enxerga, entre com `102` (Ana, caixa), `103` (Bruno, vendas) ou `104` (Carla, estoque), com a mesma senha. Cada `npm run demo` recomeça do zero e não mexe nos dados reais.
 
+**No Windows, sem digitar comandos:** clique duas vezes em `Experimentar.bat`. Ele abre a loja fictícia em http://localhost:3334, separada da loja de verdade.
+
 ## Usar na loja (Windows)
 
 1. Instale o Node.js LTS no computador que vai ficar ligado durante o expediente.
@@ -30,6 +32,8 @@ Abra http://localhost:3333 e entre com o código `101`, senha `demonstracao`. É
 A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win + R`, digite `shell:startup` e coloque ali um atalho do `Iniciar.bat`.
 
 **Outros caixas e celulares:** a janela mostra o endereço, como `http://192.168.0.10:3333`. Se não abrir, libere o Node.js no firewall do Windows para **redes privadas** e peça para fixar o IP desse computador no roteador. Não exponha essa porta na internet.
+
+**Atualizar para uma versão nova:** feche a janela preta, copie os arquivos novos por cima dos antigos, sem apagar a pasta `dados`, e abra o `Iniciar.bat`. Ele percebe a mudança e prepara tudo de novo.
 
 **Impressão:** cupom de 80 mm, etiquetas e recibos saem pela impressora configurada no navegador. Para não aparecer a janela de impressão a cada venda, abra o Chrome com `--kiosk-printing`.
 

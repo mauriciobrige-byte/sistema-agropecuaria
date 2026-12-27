@@ -128,6 +128,7 @@ export function FormProduto() {
           <Campo rotulo="Preço de venda" classe="c3" dica={sug && sug !== d.preco ? <button type="button" className="bt p" onClick={() => m('preco')(sug)}>Usar sugestão: {reais(sug)}</button> : undefined}><Numero key={sug === d.preco ? 's' : 'n'} valor={d.preco} aoMudar={(v) => m('preco')(v ?? 0)} required /></Campo>
           <div className="c3" style={{ alignSelf: 'center' }}><Marcar valor={d.favorito} aoMudar={m('favorito')}>Mostrar na tela do caixa</Marcar></div>
         </div></Cartao>
+        {!!d.nome && !d.preco && <Faixa tipo="alerta">Sem preço de venda, este produto não pode ser vendido. Se for definir depois, pode salvar assim mesmo.</Faixa>}
         {!id && igual.data?.produto && <Faixa tipo="alerta">Já existe <Link to={`/produtos/${igual.data.produto.id}`}>{igual.data.produto.nome}</Link>. Se for só outro tamanho, <Link to={`/produtos/${igual.data.produto.id}/editar`}>acrescente em Embalagens</Link> desse cadastro, em vez de criar outro.</Faixa>}
         {!d.granel_origem_id && <Cartao titulo="Embalagens"><div className="pilha"><p className="fraco">Um estoque só, em {d.unidade}. Ao vender um saco, fardo ou caixa, o sistema desconta quanto tem dentro.</p><FormEmbalagens valor={d.embalagens ?? []} aoMudar={m('embalagens')} produto={d} custo4={custo ? base : undefined} /></div></Cartao>}
         <Cartao titulo="Estoque"><div className="form">

@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formataDoc, linkWhats, UFS } from '../../../shared/documentos.ts';
 import { aplicaPct, dataBr, lerQtd, numero2, pct, qtd, ratear, reais, somaDias, somaMeses, totalItem } from '../../../shared/numeros.ts';
-import { comoVendido, type Embalagem, type Forma, nomeForma, paraEstoque, precoVenda, type Promocao, RECEITAS, type TipoReceita } from '../../../shared/regras.ts';
+import { comoVendido, type Embalagem, type Forma, nomeForma, palavrasNoNome, paraEstoque, precoVenda, type Promocao, RECEITAS, type TipoReceita } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, Escolher, Faixa, hojeIso, Janela, JanelaForm, Lista, Marcar, Numero, Segmento, Texto, useAtraso, useDados } from '../componentes/base.tsx';
 import { api, imprimir, pegar, usarPasse } from '../lib/api.ts';
 import { type Eu, SessaoCtx, usePode, useSessao } from '../lib/sessao.tsx';
@@ -28,8 +28,16 @@ function guardado<T>(k: string, padrao: T): T {
 const precoDe = (i: Item) => i.preco ?? precoVenda(i.p, i.e, i.quantidade).preco;
 const nomeDe = (i: { p: Prod; e?: Embalagem | null }) => (i.e ? `${i.p.nome}, ${i.e.nome}` : i.p.nome);
 type Opcao = { p: Prod; e: Embalagem | null };
-/** Cada jeito de vender vira uma linha da busca: solto e cada embalagem. Código de barras de um saco traz só ele. */
-const opcoesDe = (r?: { embalagem_id?: number; itens: Prod[] }): Opcao[] => (r?.itens ?? []).flatMap((p) => (r!.embalagem_id ? [{ p, e: p.embalagens!.find((e) => e.id === r!.embalagem_id)! }] : [{ p, e: null }, ...(p.embalagens ?? []).map((e) => ({ p, e }))]));
+/**
+ * Cada jeito de vender vira uma linha da busca: solto e cada embalagem. Código de barras de um saco traz só ele.
+ * Quem digita "milho saco" ou "milho 25" quer o saco: a embalagem citada vem antes do produto solto.
+ */
+const opcoesDe = (r?: { embalagem_id?: number; itens: Prod[] }, texto = ''): Opcao[] => {
+  return (r?.itens ?? []).flatMap((p) => {
+    if (r!.embalagem_id) return [{ p, e: p.embalagens!.find((e) => e.id === r!.embalagem_id)! }];
+    return [{ p, e: null }, ...(p.embalagens ?? []).map((e) => ({ p, e }))].map((o) => ({ o, n: palavrasNoNome(nomeDe(o), texto) })).sort((a, b) => b.n - a.n).map((x) => x.o);
+  });
+};
 const totalDe = (i: Item) => totalItem(precoDe(i), i.quantidade);
 
 /**
@@ -137,7 +145,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
     try {
       // Leitor de código de barras é mais rápido que a busca da tela: consulta na hora.
       const r = b === busca.trim() && q.data && !q.isPlaceholderData ? q.data : await qc.fetchQuery({ queryKey: [`/produtos/busca?q=${encodeURIComponent(b)}`], queryFn: () => pegar(`/produtos/busca?q=${encodeURIComponent(b)}`), staleTime: 0 });
-      const o = opcoesDe(r)[sel];
+      const o = opcoesDe(r, b)[sel];
       if (!o) return avisarErro(`Nenhum produto encontrado para “${b}”.`);
       escolher(o, r.quantidade ?? n);
     } catch (e) { avisarErro(e); }
@@ -231,7 +239,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   };
   useEffect(() => { const f = (e: KeyboardEvent) => teclas.current(e); addEventListener('keydown', f); return () => removeEventListener('keydown', f); }, []);
 
-  const lista = opcoesDe(q.data);
+  const lista = opcoesDe(q.data, busca);
   /** Solto e em sacos, tudo sai do mesmo saldo. */
   const pedido = (p: Prod) => c.itens.reduce((s, i) => s + (i.p.id === p.id ? paraEstoque(i.e, i.quantidade) : 0), 0);
   return (
