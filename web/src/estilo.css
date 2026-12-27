@@ -198,7 +198,8 @@ tfoot td { font-weight: 700; background: var(--suave); border-top: 2px solid var
   .lateral { position: fixed; inset: 0 auto 0 0; width: 264px; z-index: 40; transform: translateX(-102%); transition: transform .2s; }
   .lateral.aberta { transform: none; box-shadow: var(--sombra2); }
   .topo { padding: 9px 10px; gap: 4px; } .topo .busca { min-width: 0; } .topo .bt { padding-inline: 10px; }
-  .seg { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; } .seg button { white-space: nowrap; }
+  .linha .linha { min-width: 0; max-width: 100%; }
+  .seg { flex-wrap: nowrap; overflow-x: auto; min-width: 0; max-width: 100%; } .cartao > header .seg { max-width: calc(100vw - 66px); } .seg button { white-space: nowrap; }
   .pdv .barra { padding: 9px 10px; gap: 6px; } .pdv kbd, .pdv .fecha .bt.pri .mini { display: none; }
   .topo .menu { display: inline-flex; } .topo kbd, .topo .nome { display: none; }
   .conteudo { padding: 16px 14px 60px; }

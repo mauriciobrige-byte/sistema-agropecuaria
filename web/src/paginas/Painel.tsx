@@ -8,7 +8,7 @@ import { BarrasLista, BarrasPorDia } from '../componentes/graficos.tsx';
 import { usePode, useSessao } from '../lib/sessao.tsx';
 
 function Compara({ agora, antes, com }: { agora: number; antes: number; com: string }) {
-  if (!antes) return <span className="fraco mini">Nada vendido {com.replace(/^que /, '')}</span>;
+  if (!antes) return <span className="fraco mini">{com.includes('semana') ? 'Sem vendas neste dia da semana passada' : 'Sem vendas no mês passado para comparar'}</span>;
   const v = Math.round(((agora - antes) / antes) * 10_000);
   return <span className="mini fraco"><span className={v >= 0 ? 'bom forte' : 'ruim forte'}>{v >= 0 ? '+' : '−'}{pct(Math.abs(Math.round(v / 100) * 100))}</span> {com}</span>;
 }
