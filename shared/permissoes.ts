@@ -1,0 +1,64 @@
+export const GRUPOS_PERMISSAO = [
+  { grupo: 'Vendas e caixa', itens: [
+    ['vendas.criar', 'Vender e fazer orçamentos'],
+    ['vendas.prazo', 'Vender fiado (a prazo)'],
+    ['vendas.acima_limite', 'Liberar fiado acima do limite ou para cliente em atraso'],
+    ['vendas.desconto_livre', 'Dar desconto acima do limite do usuário'],
+    ['vendas.alterar_preco', 'Alterar o preço do item na venda'],
+    ['vendas.estoque_negativo', 'Vender sem saldo em estoque'],
+    ['vendas.cancelar', 'Cancelar venda'],
+    ['vendas.devolver', 'Fazer troca ou devolução'],
+    ['vendas.ver_todas', 'Ver vendas de todos os vendedores'],
+    ['entregas.gerir', 'Organizar entregas'],
+    ['caixa.operar', 'Abrir e fechar o próprio caixa'],
+    ['caixa.sangria', 'Fazer sangria e suprimento'],
+    ['caixa.ver_todos', 'Ver e conferir todos os caixas'],
+  ] },
+  { grupo: 'Produtos e estoque', itens: [
+    ['produtos.ver', 'Consultar produtos'],
+    ['produtos.editar', 'Cadastrar e alterar produtos, preços e promoções'],
+    ['produtos.ver_custo', 'Ver custo e margem de lucro'],
+    ['estoque.ajustar', 'Ajustar estoque, perdas e abrir sacos'],
+    ['estoque.inventario', 'Fazer inventário'],
+    ['compras.gerir', 'Lançar compras e importar XML'],
+  ] },
+  { grupo: 'Clientes', itens: [
+    ['clientes.ver', 'Consultar clientes'],
+    ['clientes.editar', 'Cadastrar e alterar clientes'],
+    ['clientes.limite', 'Definir limite de crédito e bloqueio'],
+    ['clientes.receber', 'Receber contas de clientes (fiado)'],
+    ['clientes.perdoar_juros', 'Dar desconto ou dispensar juros no recebimento'],
+  ] },
+  { grupo: 'Fiscal e receituário', itens: [
+    ['fiscal.emitir', 'Emitir NFC-e e NF-e'],
+    ['fiscal.gerir', 'Cancelar, corrigir, inutilizar e exportar notas'],
+    ['receitas.ver', 'Ver receituários e livro de controlados'],
+  ] },
+  { grupo: 'Gestão', itens: [
+    ['financeiro.ver', 'Ver contas, fluxo de caixa e resultado'],
+    ['financeiro.editar', 'Lançar e baixar contas'],
+    ['relatorios.ver', 'Ver relatórios e indicadores da loja'],
+    ['usuarios.gerir', 'Gerenciar usuários e permissões'],
+    ['config.gerir', 'Alterar configurações e backup'],
+    ['auditoria.ver', 'Ver o registro de ações (auditoria)'],
+  ] },
+] as const;
+
+export type Permissao = (typeof GRUPOS_PERMISSAO)[number]['itens'][number][0];
+export const TODAS_PERMISSOES = GRUPOS_PERMISSAO.flatMap((g) => g.itens.map((i) => i[0])) as Permissao[];
+export const nomePermissao = (p: string) =>
+  GRUPOS_PERMISSAO.flatMap((g) => g.itens as readonly (readonly [string, string])[]).find((i) => i[0] === p)?.[1] ?? p;
+
+export const PERFIS_PADRAO: { nome: string; descricao: string; permissoes: Permissao[]; desconto_max: number }[] = [
+  { nome: 'Administrador', descricao: 'Dono da loja: acesso total', permissoes: TODAS_PERMISSOES, desconto_max: 10_000 },
+  { nome: 'Gerente', descricao: 'Toca a loja, menos usuários e configurações', desconto_max: 2_000,
+    permissoes: TODAS_PERMISSOES.filter((p) => !['usuarios.gerir', 'config.gerir'].includes(p)) },
+  { nome: 'Caixa', descricao: 'Vende, recebe e emite nota', desconto_max: 300,
+    permissoes: ['vendas.criar', 'vendas.prazo', 'caixa.operar', 'produtos.ver', 'clientes.ver', 'clientes.editar', 'clientes.receber', 'fiscal.emitir'] },
+  { nome: 'Vendedor', descricao: 'Faz orçamentos e atende no balcão', desconto_max: 500,
+    permissoes: ['vendas.criar', 'produtos.ver', 'clientes.ver', 'clientes.editar', 'entregas.gerir'] },
+  { nome: 'Estoquista', descricao: 'Recebe mercadoria e cuida do estoque', desconto_max: 0,
+    permissoes: ['produtos.ver', 'produtos.editar', 'produtos.ver_custo', 'estoque.ajustar', 'estoque.inventario', 'compras.gerir', 'entregas.gerir'] },
+  { nome: 'Financeiro', descricao: 'Contas, notas e relatórios', desconto_max: 0,
+    permissoes: ['produtos.ver', 'produtos.ver_custo', 'vendas.ver_todas', 'caixa.ver_todos', 'clientes.ver', 'clientes.editar', 'clientes.limite', 'clientes.receber', 'clientes.perdoar_juros', 'financeiro.ver', 'financeiro.editar', 'fiscal.gerir', 'fiscal.emitir', 'receitas.ver', 'relatorios.ver', 'compras.gerir'] },
+];

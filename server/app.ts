@@ -1,0 +1,82 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import cookie from '@fastify/cookie';
+import estatico from '@fastify/static';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { z, ZodError, type ZodType } from 'zod';
+import { explicar } from './rotas/comum.ts';
+import type { Permissao } from '../shared/permissoes.ts';
+import { autorizador, usuarioDaSessao } from './autenticacao.ts';
+import type { Banco } from './banco.ts';
+import { Contexto, Erro } from './nucleo.ts';
+import { rotasAcesso } from './rotas/acesso.ts';
+import { rotasCadastros } from './rotas/cadastros.ts';
+import { rotasEstoque } from './rotas/estoque.ts';
+import { rotasFinanceiro } from './rotas/financeiro.ts';
+import { rotasFiscal } from './rotas/fiscal.ts';
+import { rotasGestao } from './rotas/gestao.ts';
+import { rotasVendas } from './rotas/vendas.ts';
+import { Fiscal } from './servicos/fiscal.ts';
+
+export type Req<B = any> = { c: Contexto; corpo: B; q: Record<string, string>; id: number; p: Record<string, string>; req: FastifyRequest; res: FastifyReply };
+export type Rotas = {
+  app: FastifyInstance;
+  bd: Banco;
+  fiscal: Fiscal;
+  /** Rota autenticada. Sem `permissao` = qualquer usuário logado (use `null` para deixar isso explícito). */
+  rota: <S extends ZodType>(metodo: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, permissao: Permissao | null, fn: (r: Req<z.infer<S>>) => unknown, esquema?: S) => void;
+};
+
+export const COOKIE = 'sessao';
+
+export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; log?: boolean } = {}) {
+  const app = Fastify({ logger: op.log ? { level: 'warn' } : false, bodyLimit: 15 * 1024 * 1024, trustProxy: process.env.PROXY === '1' });
+  await app.register(cookie);
+  const fiscal = op.fiscal ?? new Fiscal(bd);
+
+  app.addHook('onSend', async (_req, res) => {
+    res.header('x-content-type-options', 'nosniff').header('x-frame-options', 'DENY').header('referrer-policy', 'same-origin')
+      .header('content-security-policy', "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'");
+  });
+  app.addHook('onRequest', async (req, res) => {
+    if (!req.url.startsWith('/api/')) return;
+    res.header('cache-control', 'no-store');
+    // Além do cookie SameSite, exige JSON do próprio site em toda gravação.
+    if (req.method !== 'GET' && req.headers['x-app'] !== '1') throw new Erro('Requisição recusada.', 403, 'ORIGEM');
+  });
+  app.setErrorHandler((e: unknown, req, res) => {
+    if (e instanceof Erro) return res.status(e.status).send({ erro: e.message, codigo: e.codigo, ...e.extra });
+    if (e instanceof ZodError) {
+      return res.status(400).send({ erro: explicar(e), codigo: 'VALIDACAO' });
+    }
+    const f = e as { statusCode?: number; message?: string; code?: string };
+    if (f.statusCode && f.statusCode < 500) return res.status(f.statusCode).send({ erro: 'Requisição inválida.', codigo: f.code });
+    console.error(new Date().toISOString(), req.method, req.url, e);
+    return res.status(500).send({ erro: 'Erro inesperado. Nada foi gravado. Tente de novo.', codigo: 'INTERNO' });
+  });
+
+  const rota: Rotas['rota'] = (method, url, permissao, fn, esquema) => {
+    app.route({
+      method, url: `/api${url}`,
+      handler: async (req, res) => {
+        const u = usuarioDaSessao(bd, req.cookies[COOKIE]);
+        if (!u) throw new Erro('Entre com seu usuário e senha.', 401, 'SESSAO');
+        const c = new Contexto(bd, u, autorizador(bd, req.headers['x-autorizacao'] as string | undefined));
+        if (permissao) c.exigir(permissao);
+        const p = req.params as Record<string, string>;
+        const r = await fn({ c, corpo: esquema ? esquema.parse(req.body ?? {}) : (undefined as any), q: req.query as Record<string, string>, id: Number(p.id), p, req, res });
+        return res.sent ? res : (r ?? { ok: true });
+      },
+    });
+  };
+  const r: Rotas = { app, bd, fiscal, rota };
+  for (const registrar of [rotasAcesso, rotasCadastros, rotasEstoque, rotasVendas, rotasFinanceiro, rotasFiscal, rotasGestao]) registrar(r);
+
+  const dist = fileURLToPath(new URL('../dist', import.meta.url));
+  if (existsSync(dist)) await app.register(estatico, { root: dist });
+  app.setNotFoundHandler((req, res) => {
+    if (req.url.startsWith('/api/') || req.method !== 'GET' || !existsSync(dist)) return res.status(404).send({ erro: 'Não encontrado.', codigo: 'ROTA' });
+    return res.sendFile('index.html');
+  });
+  return { app, fiscal };
+}

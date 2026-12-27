@@ -1,0 +1,18 @@
+/* npm run demo: cria um banco separado, só para experimentar. */
+import { rmSync } from 'node:fs';
+import { cifrar } from './autenticacao.ts';
+import { Banco } from './banco.ts';
+import { CONFIG_PADRAO, gravarConfig } from './config.ts';
+import { popularDemo } from './demo.ts';
+import { agora } from './nucleo.ts';
+
+const arq = process.env.BANCO || 'dados/demo.db';
+for (const s of ['', '-wal', '-shm']) rmSync(arq + s, { force: true });
+const bd = new Banco(arq);
+gravarConfig(bd, 'empresa', { ...CONFIG_PADRAO.empresa, nome: 'Agropecuária Exemplo', razao: 'Agropecuaria Exemplo Ltda', cnpj: '11222333000181', ie: '130000000', municipio: 'Cidade Exemplo', uf: 'MT', logradouro: 'Avenida Principal', numero: '100', bairro: 'Centro', cep: '78000000', telefone: '(00) 3000-1234' });
+const id = bd.inserir('usuarios', { nome: 'Dono da Loja', login: 'admin', senha: cifrar('demonstracao'), pin: cifrar('2580'), perfil_id: 1, criado_em: agora() });
+bd.transacao(() => popularDemo(bd, id));
+bd.fechar();
+process.env.BANCO = arq;
+console.log('Demonstração: usuário "admin", senha "demonstracao", PIN 2580.');
+await import('./index.ts');

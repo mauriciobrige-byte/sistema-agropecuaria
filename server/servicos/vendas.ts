@@ -1,0 +1,312 @@
+import { limpaDoc, docValido } from '../../shared/documentos.ts';
+import { custoTotal, diasEntre, ratear, reais, somaDias, totalItem } from '../../shared/numeros.ts';
+import { type Forma, FORMAS, precoAutomatico, type Promocao, RECEITAS } from '../../shared/regras.ts';
+import type { Banco, Linha } from '../banco.ts';
+import { lerConfig } from '../config.ts';
+import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
+import { exigirCaixa, exigirDinheiro, lancar } from './caixa.ts';
+import * as estoque from './estoque.ts';
+import { baixar, situacao, verificarCredito } from './fiado.ts';
+
+export type ItemVenda = { produto_id: number; quantidade: number; preco?: number | null; receita?: number | null };
+export type Receita = { tipo: string; numero: string; emissao: string; profissional: string; registro: string; uf?: string; art?: string; comprador?: string; comprador_doc?: string; propriedade?: string; alvo?: string; area?: string; obs?: string; retida?: boolean };
+export type Pagamento = { forma: Forma; valor: number; parcelas?: number; vencimentos?: { data: string; valor: number }[]; detalhe?: string };
+export type DadosVenda = {
+  chave?: string; cliente_id?: number | null; vendedor_id?: number | null; itens: ItemVenda[]; receitas?: Receita[]; desconto?: number; frete?: number;
+  pagamentos?: Pagamento[]; obs?: string; retirado_por?: string; doc_nota?: string; orcamento_id?: number | null;
+  entrega?: { data?: string; endereco: string } | null;
+};
+
+export function promocaoVigente(bd: Banco, p: Linha): Promocao | null {
+  const l = bd.todos(`SELECT tipo, valor FROM promocoes WHERE ativo = 1 AND inicio <= ? AND fim >= ? AND (produto_id = ? OR categoria_id = ?)`, hoje(), hoje(), p.id, p.categoria_id);
+  let melhor: Promocao | null = null;
+  let menor = Infinity;
+  for (const x of l as Promocao[]) {
+    const v = precoAutomatico({ preco: p.preco, promocao: x }, 0).preco;
+    if (v < menor) [menor, melhor] = [v, x];
+  }
+  return melhor;
+}
+
+/** Calcula tudo no servidor. O que a tela manda é só intenção: produto, quantidade, preço pedido e desconto. */
+function montar(c: Contexto, d: DadosVenda) {
+  if (!d.itens.length) throw new Erro('Adicione pelo menos um produto.');
+  const itens = d.itens.map((i) => {
+    const p = estoque.produto(c, i.produto_id);
+    if (!p.ativo) throw new Erro(`"${p.nome}" está inativo.`);
+    if (i.quantidade <= 0) throw new Erro(`Quantidade inválida em "${p.nome}".`);
+    if (!p.fracionado && i.quantidade % 1000 !== 0) throw new Erro(`"${p.nome}" não pode ser vendido fracionado.`);
+    const auto = precoAutomatico({ ...(p as any), promocao: promocaoVigente(c.bd, p) }, i.quantidade).preco;
+    let preco = auto;
+    if (i.preco !== undefined && i.preco !== null && i.preco !== auto) {
+      if (i.preco < 0) throw new Erro('Preço inválido.');
+      c.exigir('vendas.alterar_preco', `Alterar o preço de "${p.nome}" precisa de autorização.`);
+      preco = i.preco;
+    }
+    if (preco === 0) throw new Erro(`"${p.nome}" está sem preço de venda.`);
+    return { p, quantidade: i.quantidade, preco_tabela: auto, preco, bruto: totalItem(preco, i.quantidade), receita: i.receita ?? null };
+  });
+  const subtotal = itens.reduce((s, i) => s + i.bruto, 0);
+  const desconto = d.desconto ?? 0;
+  const frete = d.frete ?? 0;
+  if (desconto < 0 || frete < 0 || desconto >= subtotal && desconto > 0) throw new Erro('Desconto ou frete inválido.');
+  // O limite considera o desconto geral mais o abatimento feito nos preços dos itens.
+  const cheio = itens.reduce((s, i) => s + totalItem(Math.max(i.preco_tabela, i.preco), i.quantidade), 0);
+  const abatido = cheio - (subtotal - desconto);
+  const limite = Math.max(c.usuario.desconto_max, c.autorizador?.desconto_max ?? 0);
+  if (abatido * 10_000 > cheio * limite) {
+    c.exigir('vendas.desconto_livre', `Desconto acima do seu limite de ${limite / 100}%.`);
+  }
+  const partes = ratear(desconto, itens.map((i) => i.bruto));
+  return { itens: itens.map((i, k) => ({ ...i, desconto: partes[k]!, total: i.bruto - partes[k]! })), subtotal, desconto, frete, total: subtotal - desconto + frete };
+}
+
+function cabecalho(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar>) {
+  if (d.cliente_id && !c.bd.um('SELECT 1 FROM clientes WHERE id = ? AND ativo = 1', d.cliente_id)) throw naoAchou('Cliente');
+  const vendedor = d.vendedor_id && c.bd.um('SELECT id FROM usuarios WHERE id = ? AND ativo = 1', d.vendedor_id) ? d.vendedor_id : c.usuario.id;
+  return {
+    cliente_id: d.cliente_id, vendedor_id: vendedor, usuario_id: c.usuario.id, subtotal: m.subtotal, desconto: m.desconto, frete: m.frete, total: m.total,
+    obs: d.obs || null, retirado_por: d.retirado_por || null,
+    entrega_status: d.entrega ? 'pendente' : null, entrega_data: d.entrega?.data || (d.entrega ? hoje() : null), entrega_endereco: d.entrega?.endereco || null,
+  };
+}
+const gravarItem = (c: Contexto, venda_id: number, i: ReturnType<typeof montar>['itens'][number], receita_id: number | null) =>
+  c.bd.inserir('venda_itens', {
+    venda_id, produto_id: i.p.id, nome: i.p.nome, unidade: i.p.unidade, quantidade: i.quantidade, preco_tabela: i.preco_tabela, preco: i.preco,
+    bruto: i.bruto, desconto: i.desconto, total: i.total, custo4: i.p.custo4, receita_id,
+  });
+
+export function salvarOrcamento(c: Contexto, d: DadosVenda, id?: number) {
+  c.exigir('vendas.criar');
+  return c.bd.transacao(() => {
+    const m = montar(c, d);
+    const cab = { ...cabecalho(c, d, m), entrega_status: null, valido_ate: somaDias(hoje(), lerConfig(c.bd).vendas.orcamento_dias) };
+    if (id) {
+      const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
+      if (v?.status !== 'orcamento') throw new Erro('Este orçamento não pode mais ser alterado.');
+      c.bd.atualizar('vendas', id, cab);
+      c.bd.exec('DELETE FROM venda_itens WHERE venda_id = ?', id);
+    } else id = c.bd.inserir('vendas', { ...cab, status: 'orcamento', criado_em: agora() });
+    for (const i of m.itens) gravarItem(c, id, i, null);
+    return id;
+  });
+}
+
+function validarReceitas(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar>) {
+  const cfg = lerConfig(c.bd).vendas;
+  for (const i of m.itens) {
+    const tipo = i.p.exige_receita as keyof typeof RECEITAS;
+    if (tipo === 'nao') continue;
+    const r = i.receita === null ? undefined : d.receitas?.[i.receita];
+    const falta = (m: string) => new Erro(`"${i.p.nome}": ${m}`, 422, 'RECEITA', { produto_id: i.p.id, tipo });
+    if (!r) throw falta(`a venda exige ${RECEITAS[tipo].toLowerCase()}.`);
+    if (r.tipo !== tipo) throw falta(`o documento informado não serve; é preciso ${RECEITAS[tipo].toLowerCase()}.`);
+    if (!r.numero?.trim() || !r.profissional?.trim() || !r.registro?.trim() || !/^\d{4}-\d{2}-\d{2}$/.test(r.emissao)) throw falta('preencha número, data, profissional e registro da receita.');
+    if (r.emissao > hoje()) throw falta('a data da receita está no futuro.');
+    const idade = diasEntre(r.emissao, hoje());
+    if (tipo === 'controle_especial') {
+      if (idade > cfg.validade_notificacao_dias) throw falta(`a notificação venceu (validade de ${cfg.validade_notificacao_dias} dias).`);
+      if (!r.retida) throw falta('confirme que a notificação ficou retida na loja.');
+    }
+    if (tipo === 'agronomica') {
+      if (cfg.validade_agronomica_dias && idade > cfg.validade_agronomica_dias) throw falta('a receita agronômica está fora do prazo.');
+      if (!r.propriedade?.trim() || !r.alvo?.trim()) throw falta('informe a propriedade e a cultura/alvo.');
+    }
+    if (tipo !== 'veterinaria' && !d.cliente_id) throw falta('identifique o cliente.');
+  }
+}
+
+export function finalizar(c: Contexto, d: DadosVenda) {
+  c.exigir('vendas.criar');
+  // Mesmo pedido enviado duas vezes (duplo clique, rede lenta) não vira duas vendas.
+  const repetida = d.chave && c.bd.um('SELECT id FROM vendas WHERE chave = ?', d.chave);
+  if (repetida) return repetida.id as number;
+  const cx = exigirCaixa(c);
+  const cfg = lerConfig(c.bd);
+
+  return c.bd.transacao(() => {
+    const m = montar(c, d);
+    const doc = limpaDoc(d.doc_nota);
+    if (doc && !docValido(doc)) throw new Erro('CPF/CNPJ na nota inválido.');
+    if (cfg.vendas.exigir_cliente_acima > 0 && m.total >= cfg.vendas.exigir_cliente_acima && !d.cliente_id) throw new Erro(`Vendas a partir de ${reais(cfg.vendas.exigir_cliente_acima)} precisam de cliente identificado.`);
+    validarReceitas(c, d, m);
+
+    /* Pagamentos */
+    const pags = (d.pagamentos ?? []).filter((p) => p.valor > 0);
+    if (pags.some((p) => !(p.forma in FORMAS))) throw new Erro('Forma de pagamento inválida.');
+    const pago = pags.reduce((s, p) => s + p.valor, 0);
+    const dinheiro = pags.filter((p) => p.forma === 'dinheiro').reduce((s, p) => s + p.valor, 0);
+    if (pago < m.total) throw new Erro(`Falta receber ${reais(m.total - pago)}.`);
+    const troco = pago - m.total;
+    if (troco > dinheiro) throw new Erro('O troco só pode sair de pagamento em dinheiro.');
+    const prazo = pags.filter((p) => p.forma === 'prazo').reduce((s, p) => s + p.valor, 0);
+    const vale = pags.filter((p) => p.forma === 'vale').reduce((s, p) => s + p.valor, 0);
+    if ((prazo || vale) && !d.cliente_id) throw new Erro('Identifique o cliente para vender a prazo ou usar crédito.');
+    if (prazo) {
+      c.exigir('vendas.prazo');
+      verificarCredito(c, d.cliente_id!, prazo);
+    }
+    if (vale && situacao(c.bd, d.cliente_id!).credito < vale) throw new Erro('O cliente não tem crédito suficiente.');
+
+    /* Venda, receitas, itens e estoque */
+    if (d.orcamento_id && c.bd.um('SELECT status FROM vendas WHERE id = ?', d.orcamento_id)?.status !== 'orcamento') throw new Erro('Este orçamento já virou venda ou foi cancelado.');
+    const venda = c.bd.inserir('vendas', { ...cabecalho(c, d, m), chave: d.chave, status: 'concluida', caixa_id: cx.id, doc_nota: doc || null, criado_em: agora(), concluida_em: agora(), orcamento_id: d.orcamento_id });
+    if (d.orcamento_id) c.bd.atualizar('vendas', d.orcamento_id, { status: 'convertido' });
+    const receitas = (d.receitas ?? []).map((r, k) => m.itens.some((i) => i.receita === k && i.p.exige_receita !== 'nao')
+      ? c.bd.inserir('receitas', { tipo: r.tipo, numero: r.numero.trim(), emissao: r.emissao, profissional: r.profissional.trim(), registro: r.registro.trim(), uf: r.uf, art: r.art, comprador: r.comprador, comprador_doc: limpaDoc(r.comprador_doc) || null, propriedade: r.propriedade, alvo: r.alvo, area: r.area, obs: r.obs, retida: r.retida ? 1 : 0, venda_id: venda, cliente_id: d.cliente_id, criado_em: agora() })
+      : null);
+    let custo = 0;
+    for (const i of m.itens) {
+      const item = gravarItem(c, venda, i, i.receita === null ? null : receitas[i.receita] ?? null);
+      for (const l of estoque.sair(c, i.p.id, 'venda', i.quantidade, { tipo: 'venda', id: venda })) c.bd.inserir('venda_item_lotes', { item_id: item, ...l });
+      // A abertura automática de saco pode ter mudado o custo do granel: usa o custo já atualizado.
+      const custo4 = estoque.produto(c, i.p.id).custo4;
+      c.bd.atualizar('venda_itens', item, { custo4 });
+      custo += custoTotal(custo4, i.quantidade);
+      if (i.p.ciclo_dias && d.cliente_id) {
+        c.bd.exec(`DELETE FROM lembretes WHERE cliente_id = ? AND produto_id = ? AND status = 'pendente'`, d.cliente_id, i.p.id);
+        c.bd.inserir('lembretes', { cliente_id: d.cliente_id, produto_id: i.p.id, venda_id: venda, data: somaDias(hoje(), i.p.ciclo_dias), texto: i.p.ciclo_texto || `Hora de repor ${i.p.nome}`, criado_em: agora() });
+      }
+    }
+    c.bd.atualizar('vendas', venda, { custo });
+
+    /* Dinheiro */
+    let trocoResta = troco;
+    for (const p of pags) {
+      const t = p.forma === 'dinheiro' ? Math.min(trocoResta, p.valor) : 0;
+      trocoResta -= t;
+      c.bd.inserir('venda_pagamentos', { venda_id: venda, forma: p.forma, valor: p.valor - t, troco: t, parcelas: Math.max(1, p.parcelas ?? 1), detalhe: p.detalhe });
+      lancar(c, cx.id, 'venda', p.forma, p.valor - t, { tipo: 'venda', id: venda });
+      if (p.forma === 'prazo') criarParcelas(c, d.cliente_id!, venda, p);
+    }
+    if (vale) c.bd.exec('UPDATE clientes SET credito = credito - ? WHERE id = ?', vale, d.cliente_id);
+    if (c.autorizador) c.auditar('venda.autorizada', 'venda', venda, { total: m.total, desconto: m.desconto });
+    return venda;
+  });
+}
+
+function criarParcelas(c: Contexto, cliente_id: number, venda_id: number, p: Pagamento) {
+  const cli = c.bd.um('SELECT nome, prazo_dias FROM clientes WHERE id = ?', cliente_id)!;
+  const venc = p.vencimentos?.length ? p.vencimentos : [{ data: somaDias(hoje(), cli.prazo_dias), valor: p.valor }];
+  if (venc.reduce((s, v) => s + v.valor, 0) !== p.valor || venc.some((v) => v.valor <= 0)) throw new Erro('A soma das parcelas não bate com o valor a prazo.');
+  if (venc.some((v) => v.data < hoje())) throw new Erro('Há parcela com vencimento no passado.');
+  const cat = c.bd.valor(`SELECT id FROM categorias_fin WHERE nome = 'Venda a prazo'`);
+  venc.forEach((v, k) => c.bd.inserir('titulos', {
+    tipo: 'receber', cliente_id, categoria_id: cat, descricao: `Venda ${venda_id}`, documento: String(venda_id), parcela: `${k + 1}/${venc.length}`,
+    emissao: hoje(), vencimento: v.data, valor: v.valor, venda_id, criado_em: agora(),
+  }));
+}
+
+const lotesDoItem = (c: Contexto, item_id: number) => c.bd.todos('SELECT * FROM venda_item_lotes WHERE item_id = ? ORDER BY id DESC', item_id);
+
+/** A nota autorizada precisa ser cancelada antes (rota cuida disso). Aqui desfaz estoque, contas e dinheiro. */
+export function cancelar(c: Contexto, id: number, motivo: string) {
+  c.exigir('vendas.cancelar');
+  if (motivo.trim().length < 5) throw new Erro('Explique o motivo do cancelamento.');
+  c.bd.transacao(() => {
+    const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
+    if (!v) throw naoAchou('Venda');
+    if (v.status === 'orcamento') {
+      c.bd.atualizar('vendas', id, { status: 'cancelada', cancelada_em: agora(), cancelamento: motivo });
+      return;
+    }
+    if (v.status !== 'concluida') throw new Erro('Esta venda não pode ser cancelada.');
+    if (v.devolvido > 0) throw new Erro('Esta venda já teve devolução. Devolva os itens restantes em vez de cancelar.');
+    if (c.bd.um(`SELECT 1 FROM notas WHERE venda_id = ? AND finalidade = 'venda' AND status IN ('autorizada','processando')`, id)) throw new Erro('Cancele a nota fiscal antes de cancelar a venda.', 409, 'NOTA');
+    if (c.bd.valor(`SELECT COUNT(*) FROM titulos WHERE venda_id = ? AND pago > 0`, id)) throw new Erro('Já houve pagamento do fiado desta venda. Faça uma devolução em vez de cancelar.');
+    for (const i of c.bd.todos('SELECT * FROM venda_itens WHERE venda_id = ?', id)) {
+      estoque.devolver(c, i.produto_id, 'cancelamento', i.quantidade, lotesDoItem(c, i.id) as any, { tipo: 'venda', id });
+    }
+    c.bd.exec(`UPDATE titulos SET status = 'cancelado' WHERE venda_id = ?`, id);
+    c.bd.exec(`UPDATE lembretes SET status = 'cancelado' WHERE venda_id = ? AND status = 'pendente'`, id);
+    c.bd.exec(`UPDATE notas SET status = 'descartada' WHERE venda_id = ? AND status IN ('pendente','rejeitada')`, id);
+    const pags = c.bd.todos('SELECT * FROM venda_pagamentos WHERE venda_id = ?', id);
+    const origem = c.bd.um('SELECT * FROM caixas WHERE id = ?', v.caixa_id)!;
+    const destino = origem.fechado_em ? exigirCaixa(c).id : origem.id;
+    for (const p of pags) {
+      if (p.forma === 'vale') c.bd.exec('UPDATE clientes SET credito = credito + ? WHERE id = ?', p.valor, v.cliente_id);
+      if (p.forma === 'dinheiro') exigirDinheiro(c, destino, p.valor);
+      lancar(c, destino, 'cancelamento', p.forma, -p.valor, { tipo: 'venda', id });
+    }
+    c.bd.atualizar('vendas', id, { status: 'cancelada', cancelada_em: agora(), cancelamento: motivo, entrega_status: null });
+    c.auditar('venda.cancelamento', 'venda', id, { total: v.total, motivo });
+  });
+}
+
+export type Devolucao = { venda_id: number; itens: { item_id: number; quantidade: number; volta_estoque: boolean }[]; destino: 'dinheiro' | 'credito' | 'abater'; motivo: string };
+
+export function devolverVenda(c: Contexto, d: Devolucao) {
+  c.exigir('vendas.devolver');
+  return c.bd.transacao(() => {
+    const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', d.venda_id);
+    if (!v) throw naoAchou('Venda');
+    if (v.status !== 'concluida') throw new Erro('Só é possível devolver itens de uma venda concluída.');
+    let total = 0;
+    let custo = 0;
+    const itens: Linha[] = [];
+    for (const x of d.itens.filter((i) => i.quantidade > 0)) {
+      const i = c.bd.um('SELECT * FROM venda_itens WHERE id = ? AND venda_id = ?', x.item_id, v.id);
+      if (!i) throw naoAchou('Item');
+      if (x.quantidade > i.quantidade - i.devolvido) throw new Erro(`Quantidade maior que a vendida em "${i.nome}".`);
+      // Diferença entre acumulados: devolver em partes soma exatamente o total pago.
+      const antes = Math.round((i.total * i.devolvido) / i.quantidade);
+      const valor = Math.round((i.total * (i.devolvido + x.quantidade)) / i.quantidade) - antes;
+      total += valor;
+      if (x.volta_estoque) {
+        const partes: { lote_id: number; quantidade: number }[] = [];
+        let falta = x.quantidade;
+        for (const l of lotesDoItem(c, i.id)) {
+          const q = Math.min(falta, l.quantidade - l.devolvido);
+          if (q <= 0) continue;
+          c.bd.exec('UPDATE venda_item_lotes SET devolvido = devolvido + ? WHERE id = ?', q, l.id);
+          partes.push({ lote_id: l.lote_id, quantidade: q });
+          falta -= q;
+        }
+        estoque.devolver(c, i.produto_id, 'devolucao', x.quantidade, partes, { tipo: 'venda', id: v.id, obs: d.motivo });
+        custo += custoTotal(i.custo4, x.quantidade);
+      }
+      c.bd.atualizar('venda_itens', i.id, { devolvido: i.devolvido + x.quantidade });
+      itens.push({ item_id: i.id, produto_id: i.produto_id, nome: i.nome, quantidade: x.quantidade, valor, volta_estoque: x.volta_estoque });
+    }
+    if (!itens.length) throw new Erro('Escolha o que está sendo devolvido.');
+    let resto = total;
+    if (d.destino === 'abater') {
+      if (!v.cliente_id) throw new Erro('A venda não tem cliente identificado.');
+      // Abate primeiro as parcelas desta venda; se sobrar, vira crédito.
+      for (const t of c.bd.todos(`SELECT * FROM titulos WHERE venda_id = ? AND status = 'aberto' ORDER BY vencimento DESC`, v.id)) {
+        const q = Math.min(resto, t.valor - t.pago);
+        if (q > 0) baixar(c, t.id, { principal: 0, desconto: q, forma: 'devolucao' });
+        resto -= q;
+      }
+    }
+    if (d.destino === 'dinheiro') {
+      if (c.bd.valor(`SELECT COUNT(*) FROM titulos WHERE venda_id = ? AND status = 'aberto'`, v.id)) throw new Erro('Esta venda tem fiado em aberto. Abata da conta em vez de devolver dinheiro.');
+      const cx = exigirCaixa(c);
+      exigirDinheiro(c, cx.id, total);
+      lancar(c, cx.id, 'devolucao', 'dinheiro', -total, { tipo: 'venda', id: v.id, obs: d.motivo });
+    } else if (resto > 0) {
+      if (!v.cliente_id) throw new Erro('Para gerar crédito, a venda precisa ter cliente identificado.');
+      c.bd.exec('UPDATE clientes SET credito = credito + ? WHERE id = ?', resto, v.cliente_id);
+    }
+    c.bd.exec('UPDATE vendas SET devolvido = devolvido + ?, custo = custo - ? WHERE id = ?', total, custo, v.id);
+    const id = c.bd.inserir('devolucoes', { venda_id: v.id, quando: agora(), total, destino: d.destino, motivo: d.motivo, usuario_id: c.usuario.id, itens: JSON.stringify(itens) });
+    c.auditar('venda.devolucao', 'venda', v.id, { total, destino: d.destino, motivo: d.motivo });
+    return { id, total, credito: d.destino === 'dinheiro' ? 0 : resto };
+  });
+}
+
+export function detalhe(c: Contexto, id: number) {
+  const v = c.bd.um(`SELECT v.*, c.nome AS cliente, c.doc AS cliente_doc, c.telefone AS cliente_fone, u.nome AS vendedor, o.nome AS operador
+    FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id JOIN usuarios o ON o.id = v.usuario_id WHERE v.id = ?`, id);
+  if (!v) throw naoAchou('Venda');
+  if (v.vendedor_id !== c.usuario.id && v.usuario_id !== c.usuario.id && !c.pode('vendas.ver_todas') && !c.pode('entregas.gerir') && v.status !== 'orcamento') c.exigir('vendas.ver_todas');
+  if (!c.pode('produtos.ver_custo')) delete v.custo;
+  const itens = c.bd.todos(`SELECT i.*, p.codigo, p.exige_receita, p.fracionado, (SELECT GROUP_CONCAT(l.lote || COALESCE(' (val. ' || strftime('%m/%Y', l.validade) || ')', ''), ', ') FROM venda_item_lotes x JOIN lotes l ON l.id = x.lote_id WHERE x.item_id = i.id) AS lotes
+    FROM venda_itens i JOIN produtos p ON p.id = i.produto_id WHERE i.venda_id = ? ORDER BY i.id`, id);
+  if (!c.pode('produtos.ver_custo')) for (const i of itens) delete i.custo4;
+  return {
+    ...v, itens, pagamentos: c.bd.todos('SELECT * FROM venda_pagamentos WHERE venda_id = ?', id), titulos: c.bd.todos('SELECT * FROM titulos WHERE venda_id = ? ORDER BY vencimento', id),
+    receitas: c.bd.todos('SELECT * FROM receitas WHERE venda_id = ?', id), devolucoes: c.bd.todos('SELECT * FROM devolucoes WHERE venda_id = ?', id),
+    notas: c.bd.todos(`SELECT id, modelo, finalidade, status, numero, serie, chave, protocolo, mensagem, url_danfe, url_qrcode, url_consulta, provedor, ambiente, autorizada_em FROM notas WHERE venda_id = ? ORDER BY id DESC`, id),
+  };
+}

@@ -1,0 +1,84 @@
+import { diasEntre, reais } from '../../shared/numeros.ts';
+import { encargos, type Forma } from '../../shared/regras.ts';
+import type { Banco } from '../banco.ts';
+import { lerConfig } from '../config.ts';
+import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
+import { exigirCaixa, lancar } from './caixa.ts';
+
+/** Títulos em aberto do cliente, do mais antigo ao mais novo, com multa e juros de hoje. */
+export function titulosAbertos(bd: Banco, cliente_id: number) {
+  const cfg = lerConfig(bd).financeiro;
+  return bd.todos(`SELECT t.*, t.valor - t.pago AS saldo FROM titulos t WHERE t.tipo='receber' AND t.status='aberto' AND t.cliente_id=? ORDER BY t.vencimento, t.id`, cliente_id)
+    .map((t) => {
+      const atraso = Math.max(0, diasEntre(t.vencimento, hoje()));
+      return { ...t, saldo: t.saldo as number, id: t.id as number, atraso, juros: encargos(t.saldo, atraso, cfg) };
+    });
+}
+
+export function situacao(bd: Banco, cliente_id: number) {
+  const cli = bd.um('SELECT * FROM clientes WHERE id = ?', cliente_id);
+  if (!cli) throw naoAchou('Cliente');
+  const ts = titulosAbertos(bd, cliente_id);
+  const devendo = ts.reduce((s, t) => s + t.saldo, 0);
+  return {
+    limite: cli.limite as number, devendo, juros: ts.reduce((s, t) => s + t.juros, 0), vencido: ts.filter((t) => t.atraso > 0).reduce((s, t) => s + t.saldo, 0),
+    maior_atraso: Math.max(0, ...ts.map((t) => t.atraso)), disponivel: Math.max(0, cli.limite - devendo), bloqueado: !!cli.bloqueado, credito: cli.credito as number, titulos: ts,
+  };
+}
+
+export function verificarCredito(c: Contexto, cliente_id: number, valor: number) {
+  const s = situacao(c.bd, cliente_id);
+  const limiteDias = lerConfig(c.bd).vendas.dias_atraso_bloqueio;
+  if (s.bloqueado) c.exigir('vendas.acima_limite', 'Este cliente está bloqueado para compras a prazo.');
+  if (s.devendo + valor > s.limite) {
+    c.exigir('vendas.acima_limite', `A compra passa do limite do cliente. Limite ${reais(s.limite)}, já deve ${reais(s.devendo)}.`);
+  }
+  if (limiteDias > 0 && s.maior_atraso > limiteDias) {
+    c.exigir('vendas.acima_limite', `O cliente tem conta vencida há ${s.maior_atraso} dias (${reais(s.vencido)}).`);
+  }
+}
+
+/**
+ * Recebe um valor e quita as contas da mais antiga para a mais nova (ou só as escolhidas).
+ * Em cada conta, paga primeiro os juros e depois o principal.
+ */
+export function receber(c: Contexto, d: { cliente_id: number; valor: number; forma: Forma; dispensar_juros?: boolean; titulos?: number[] }) {
+  c.exigir('clientes.receber');
+  if (d.forma === 'prazo' || d.forma === 'vale') throw new Erro('Escolha uma forma de pagamento à vista.');
+  if (d.valor <= 0) throw new Erro('Informe o valor recebido.');
+  if (d.dispensar_juros) c.exigir('clientes.perdoar_juros');
+  const cx = exigirCaixa(c);
+  return c.bd.transacao(() => {
+    let ts = titulosAbertos(c.bd, d.cliente_id);
+    if (d.titulos?.length) ts = ts.filter((t) => d.titulos!.includes(t.id));
+    const divida = ts.reduce((s, t) => s + t.saldo + (d.dispensar_juros ? 0 : t.juros), 0);
+    if (!ts.length) throw new Erro('Este cliente não tem contas em aberto.');
+    if (d.valor > divida) throw new Erro(`O valor é maior que a dívida (${reais(divida)}).`);
+    const rid = c.bd.inserir('recebimentos', { cliente_id: d.cliente_id, quando: agora(), valor: d.valor, forma: d.forma, usuario_id: c.usuario.id, saldo_depois: 0 });
+    let resto = d.valor;
+    for (const t of ts) {
+      if (resto <= 0) break;
+      const devido = d.dispensar_juros ? 0 : t.juros;
+      const juros = Math.min(resto, devido);
+      const principal = Math.min(resto - juros, t.saldo);
+      resto -= juros + principal;
+      baixar(c, t.id, { principal, juros, forma: d.forma, caixa_id: cx.id, recebimento_id: rid });
+    }
+    lancar(c, cx.id, 'recebimento', d.forma, d.valor, { tipo: 'recebimento', id: rid });
+    const saldo = situacao(c.bd, d.cliente_id).devendo;
+    c.bd.atualizar('recebimentos', rid, { saldo_depois: saldo });
+    if (d.dispensar_juros) c.auditar('fiado.juros_dispensados', 'cliente', d.cliente_id, { valor: d.valor });
+    return { id: rid, saldo };
+  });
+}
+
+export function baixar(c: Contexto, titulo_id: number, b: { principal: number; juros?: number; desconto?: number; forma: string; caixa_id?: number | null; recebimento_id?: number; data?: string }) {
+  const t = c.bd.um('SELECT * FROM titulos WHERE id = ?', titulo_id);
+  if (!t) throw naoAchou('Conta');
+  if (t.status !== 'aberto') throw new Erro('Esta conta não está em aberto.');
+  const abate = b.principal + (b.desconto ?? 0);
+  if (abate < 0 || abate > t.valor - t.pago) throw new Erro('O valor é maior que o saldo da conta.');
+  c.bd.inserir('baixas', { titulo_id, recebimento_id: b.recebimento_id, quando: agora(), data: b.data ?? hoje(), principal: b.principal, juros: b.juros ?? 0, desconto: b.desconto ?? 0, forma: b.forma, caixa_id: b.caixa_id, usuario_id: c.usuario.id });
+  const pago = t.pago + abate;
+  c.bd.atualizar('titulos', titulo_id, { pago, status: pago >= t.valor ? 'pago' : 'aberto' });
+}

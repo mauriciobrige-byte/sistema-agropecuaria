@@ -1,0 +1,55 @@
+import { AlertTriangle, Bell, CalendarClock, ChevronRight, FileWarning, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { Link } from 'react-router';
+import { pct, reais } from '../../../shared/numeros.ts';
+import { nomeForma } from '../../../shared/regras.ts';
+import { Cartao, Estado, Pagina, periodoPadrao, useDados } from '../componentes/base.tsx';
+import { BarrasLista, BarrasPorDia } from '../componentes/graficos.tsx';
+import { usePode, useSessao } from '../lib/sessao.tsx';
+
+function Compara({ agora, antes, com }: { agora: number; antes: number; com: string }) {
+  if (!antes) return <span className="fraco mini">Nada vendido {com.replace(/^que /, '')}</span>;
+  const v = Math.round(((agora - antes) / antes) * 10_000);
+  return <span className="mini fraco"><span className={v >= 0 ? 'bom forte' : 'ruim forte'}>{v >= 0 ? '+' : '−'}{pct(Math.abs(Math.round(v / 100) * 100))}</span> {com}</span>;
+}
+const Alerta = ({ para, icone, children }: { para: string; icone: ReactNode; children: ReactNode }) => (
+  <Link to={para} className="linha fixa" style={{ padding: '12px 18px', borderBottom: '1px solid var(--linha)', textDecoration: 'none', color: 'inherit' }}>{icone}<span className="cresce">{children}</span><ChevronRight size={17} color="var(--tinta3)" /></Link>
+);
+
+export function Painel() {
+  const { eu } = useSessao();
+  const pode = usePode();
+  const q = useDados<any>('/painel', { cada: 60_000 });
+  const d = q.data;
+  const per = periodoPadrao('30d');
+  const h = new Date().getHours();
+  const s = (n: number, um: string, mais: string) => <><b className="num">{n}</b> {n === 1 ? um : mais}</>;
+  return (
+    <Pagina titulo={`${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}, ${eu.nome.split(' ')[0]}`} sub={d?.geral === false ? 'Aqui estão as suas vendas.' : 'Como está a loja agora.'}>
+      <Estado q={q}>{d && <>
+        <div className="grade">
+          <div className="cartao dado"><span className="fraco">Vendas de hoje</span><b className="num">{reais(d.hoje.total)}</b><Compara agora={d.hoje.total} antes={d.semana_passada.total} com="que há uma semana" /></div>
+          <div className="cartao dado"><span className="fraco">Atendimentos hoje</span><b className="num">{d.hoje.n}</b><span className="mini fraco">Ticket médio {reais(d.hoje.n ? d.hoje.total / d.hoje.n : 0)}</span></div>
+          <div className="cartao dado"><span className="fraco">Vendas do mês</span><b className="num">{reais(d.mes.total)}</b><Compara agora={d.mes.total} antes={d.mes_anterior.total} com="que no mesmo período do mês passado" /></div>
+          {d.mes.custo !== undefined && <div className="cartao dado"><span className="fraco">Lucro bruto do mês</span><b className="num">{reais(d.mes.total - d.mes.custo)}</b><span className="mini fraco">Margem de {pct(d.mes.total ? Math.round(((d.mes.total - d.mes.custo) / d.mes.total) * 1000) * 10 : 0)}</span></div>}
+        </div>
+        <div className="grade dois">
+          <Cartao titulo="Precisa da sua atenção" dentro={false}>
+            {d.notas_problema > 0 && <Alerta para="/notas?situacao=problema" icone={<FileWarning size={19} className="ruim" />}>{s(d.notas_problema, 'nota fiscal com problema', 'notas fiscais com problema')}</Alerta>}
+            {d.vencidos > 0 && <Alerta para="/estoque?aba=validade" icone={<AlertTriangle size={19} className="ruim" />}>{s(d.vencidos, 'lote vencido na prateleira', 'lotes vencidos na prateleira')}</Alerta>}
+            {d.pagar_hoje?.n > 0 && <Alerta para="/financeiro" icone={<Wallet size={19} className="ruim" />}>{s(d.pagar_hoje.n, 'conta para pagar hoje ou atrasada', 'contas para pagar hoje ou atrasadas')}: {reais(d.pagar_hoje.total)}</Alerta>}
+            {d.receber_vencido?.n > 0 && <Alerta para="/clientes?filtro=vencido" icone={<Users size={19} className="alerta" />}>{reais(d.receber_vencido.total)} de fiado vencido</Alerta>}
+            {d.vencendo > 0 && <Alerta para="/estoque?aba=validade" icone={<CalendarClock size={19} className="alerta" />}>{s(d.vencendo, 'lote perto de vencer', 'lotes perto de vencer')}</Alerta>}
+            {d.acabando > 0 && <Alerta para="/estoque?aba=comprar" icone={<ShoppingCart size={19} className="alerta" />}>{s(d.acabando, 'produto acabando', 'produtos acabando')}, com sugestão de compra pronta</Alerta>}
+            {d.entregas > 0 && pode('entregas.gerir') && <Alerta para="/entregas" icone={<Truck size={19} />}>{s(d.entregas, 'entrega pendente', 'entregas pendentes')}</Alerta>}
+            {d.lembretes > 0 && pode('clientes.ver') && <Alerta para="/lembretes" icone={<Bell size={19} />}>{s(d.lembretes, 'cliente para chamar', 'clientes para chamar')}: hora de repor ou repetir a dose</Alerta>}
+            {![d.notas_problema, d.vencidos, d.pagar_hoje?.n, d.receber_vencido?.n, d.vencendo, d.acabando, d.entregas, d.lembretes].some((x) => x > 0) && <div className="vazio">Tudo em dia.</div>}
+          </Cartao>
+          <Cartao titulo="Vendas nos últimos 30 dias"><BarrasPorDia dados={d.dias} de={per.de} ate={per.ate} /></Cartao>
+          {d.top && <Cartao titulo="Mais vendidos do mês" acoes={<Link className="bt p" to="/relatorios/vendas_produto">Curva ABC</Link>}>{d.top.length ? <BarrasLista dados={d.top.map((x: any) => ({ chave: x.id, nome: x.nome, valor: x.total, texto: reais(x.total) }))} /> : <p className="fraco">Ainda sem vendas neste mês.</p>}</Cartao>}
+          {d.formas && <Cartao titulo="Como os clientes pagaram no mês">{d.formas.length ? <BarrasLista dados={d.formas.map((x: any) => ({ chave: x.forma, nome: nomeForma(x.forma), valor: x.total, texto: reais(x.total) }))} /> : <p className="fraco">Ainda sem vendas neste mês.</p>}</Cartao>}
+        </div>
+      </>}</Estado>
+    </Pagina>
+  );
+}

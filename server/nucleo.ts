@@ -1,0 +1,56 @@
+import type { Permissao } from '../shared/permissoes.ts';
+import { nomePermissao } from '../shared/permissoes.ts';
+import type { Banco, Linha } from './banco.ts';
+
+export class Erro extends Error {
+  status: number;
+  codigo: string;
+  extra?: Linha;
+  constructor(msg: string, status = 400, codigo = 'ERRO', extra?: Linha) {
+    super(msg);
+    this.status = status;
+    this.codigo = codigo;
+    this.extra = extra;
+  }
+}
+export const naoAchou = (o: string) => new Erro(`${o} não encontrado(a).`, 404, 'NAO_ENCONTRADO');
+
+export type Usuario = { id: number; nome: string; login: string; perfil: string; permissoes: Set<string>; desconto_max: number; trocar_senha: boolean };
+
+// Usa o fuso do computador da loja (MT, MS, AM e outros não seguem Brasília). Servidor em UTC cai em Brasília.
+const DO_SISTEMA = Intl.DateTimeFormat().resolvedOptions().timeZone;
+export const TZ = process.env.FUSO || (/^America\//.test(DO_SISTEMA ?? '') ? DO_SISTEMA : 'America/Sao_Paulo');
+const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short', timeStyle: 'medium' });
+/** Data e hora no fuso da loja: "2026-12-27 14:03:09". Guardar assim simplifica "vendas de hoje". */
+export const agora = () => fmt.format(new Date()).replace(',', '');
+export const hoje = () => agora().slice(0, 10);
+
+/** Quem está fazendo a operação. Um gerente pode liberar uma ação pontual com o PIN dele. */
+export class Contexto {
+  bd: Banco;
+  usuario: Usuario;
+  autorizador: Usuario | null;
+  constructor(bd: Banco, usuario: Usuario, autorizador: Usuario | null = null) {
+    this.bd = bd;
+    this.usuario = usuario;
+    this.autorizador = autorizador;
+  }
+  pode(p: Permissao) {
+    return this.usuario.permissoes.has(p);
+  }
+  podeOuAutorizado(p: Permissao) {
+    return this.pode(p) || !!this.autorizador?.permissoes.has(p);
+  }
+  /** Lança um erro que a tela transforma em "peça a liberação de um gerente". */
+  exigir(p: Permissao, motivo?: string) {
+    if (!this.podeOuAutorizado(p)) {
+      throw new Erro(motivo ?? `Você não tem permissão para: ${nomePermissao(p).toLowerCase()}.`, 403, 'AUTORIZACAO', { permissao: p });
+    }
+  }
+  auditar(acao: string, entidade?: string, entidade_id?: number | null, detalhes?: Linha) {
+    this.bd.inserir('auditoria', {
+      quando: agora(), usuario_id: this.usuario.id, autorizador_id: this.autorizador?.id ?? null, acao, entidade, entidade_id,
+      detalhes: detalhes ? JSON.stringify(detalhes) : null,
+    });
+  }
+}

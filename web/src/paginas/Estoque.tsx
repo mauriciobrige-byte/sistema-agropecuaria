@@ -1,0 +1,126 @@
+import { ClipboardCheck, MessageCircle, Printer } from 'lucide-react';
+import { useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
+import { formataFone, linkWhats } from '../../../shared/documentos.ts';
+import { custoTotal, dataBr, dataHoraBr, qtd, reais, totalItem } from '../../../shared/numeros.ts';
+import { Abas, avisar, avisarErro, Campo, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, JanelaForm, Lista, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { baixarArquivo, consulta, imprimir, paraCsv } from '../lib/api.ts';
+import { usePode, useSessao } from '../lib/sessao.tsx';
+
+type Aba = 'validade' | 'comprar' | 'movimento' | 'inventario';
+export function Estoque() {
+  const pode = usePode();
+  const [ps, setPs] = useSearchParams();
+  const abas = ([['comprar', 'O que comprar', 'compras.gerir'], ['validade', 'Validade', 'produtos.ver'], ['inventario', 'Inventário', 'estoque.inventario'], ['movimento', 'Movimentação', 'produtos.ver']] as const).filter((a) => pode(a[2]));
+  const aba = (abas.some((a) => a[0] === ps.get('aba')) ? ps.get('aba') : abas[0]![0]) as Aba;
+  const [ajuste, setAjuste] = useState(false);
+  return (
+    <Pagina titulo="Estoque" acoes={<><Link className="bt" to="/produtos?filtro=baixo">Ver estoque baixo</Link>{pode('estoque.ajustar') && <button className="bt pri" onClick={() => setAjuste(true)}>Ajustar ou lançar perda</button>}</>}>
+      <Abas valor={aba} aoMudar={(a) => setPs({ aba: a })} opcoes={abas.map((a) => [a[0], a[1]] as const)} />
+      {aba === 'comprar' ? <Comprar /> : aba === 'validade' ? <Validade /> : aba === 'inventario' ? <Inventarios /> : <Movimento />}
+      {ajuste && <AjusteEstoque aoFechar={() => setAjuste(false)} />}
+    </Pagina>
+  );
+}
+
+function Comprar() {
+  const { eu } = useSessao();
+  const [cob, setCob] = useState('15');
+  const q = useDados<any[]>(`/estoque/sugestao?cobertura=${cob}`);
+  const [ed, setEd] = useState<Record<number, number>>({});
+  const grupos = Object.entries(Object.groupBy(q.data ?? [], (x: any) => String(x.fornecedor ?? 'Sem fornecedor definido')));
+  const n = (x: any) => ed[x.id] ?? x.sugerido;
+  return (
+    <>
+      <div className="linha entre"><p className="fraco" style={{ maxWidth: '62ch' }}>Calculado pelo que saiu nos últimos 60 dias, pelo prazo de cada fornecedor e pelo estoque mínimo. Mude as quantidades se quiser.</p><label className="linha">Comprar para <span style={{ width: 130 }}><Lista valor={cob} aoMudar={setCob} opcoes={[['7', '7 dias'], ['15', '15 dias'], ['30', '30 dias'], ['60', '60 dias']]} /></span></label></div>
+      <Estado q={q}>{grupos.length ? grupos.map(([f, l]) => {
+        const itens = l!;
+        const texto = `Olá! Pedido da ${eu.config.empresa.nome}:\n\n${itens.filter((x) => n(x) > 0).map((x) => `${qtd(n(x))} ${x.unidade} ${x.nome}`).join('\n')}`;
+        return <Cartao key={f} titulo={f} dentro={false} acoes={<><button className="bt p" onClick={() => baixarArquivo(`pedido-${f}.csv`, paraCsv([['Código', 'Produto', 'Quantidade', 'Unidade'], ...itens.map((x) => [x.codigo, x.nome, qtd(n(x)), x.unidade])]))}>Baixar planilha</button><a className="bt p pri" target="_blank" rel="noreferrer" href={linkWhats(itens[0].telefone, texto)}><MessageCircle size={15} />Enviar pedido</a></>}>
+          <div className="rolagem"><table><thead><tr><th>Produto</th><th className="dir">Tem</th><th className="dir">Sai por dia</th><th>Acaba em</th><th style={{ width: 130 }}>Comprar</th><th className="dir">Estimativa</th></tr></thead><tbody>{itens.map((x) => <tr key={x.id}><td><Link to={`/produtos/${x.id}`}>{x.nome}</Link></td><td className="dir num">{qtd(x.estoque)} {x.unidade}</td><td className="dir num">{qtd(Math.round(x.media_dia / 100) * 100)}</td><td>{x.estoque <= 0 ? <span className="selo ruim">Acabou</span> : x.acaba_em === null ? <span className="fraco">Sem saída recente</span> : <span className={`selo ${x.acaba_em <= x.prazo ? 'ruim' : 'alerta'}`}>{x.acaba_em} dias</span>}</td><td><Numero casas={3} aria-label={`Comprar ${x.nome}`} valor={n(x)} aoMudar={(v) => setEd({ ...ed, [x.id]: v ?? 0 })} /></td><td className="dir num">{reais(custoTotal(x.ultimo_custo4, n(x)))}</td></tr>)}</tbody><tfoot><tr><td colSpan={5}>Total estimado</td><td className="dir num">{reais(itens.reduce((s, x) => s + custoTotal(x.ultimo_custo4, n(x)), 0))}</td></tr></tfoot></table></div></Cartao>;
+      }) : <section className="cartao"><Vazio>Nada para comprar agora.</Vazio></section>}</Estado>
+    </>
+  );
+}
+
+function Validade() {
+  const pode = usePode();
+  const [dias, setDias] = useState<'60' | '30' | '90' | '180'>('60');
+  const q = useDados<any[]>(`/estoque/validade?dias=${dias}`);
+  const [descartar, setDescartar] = useState<any>(null);
+  const [rastro, setRastro] = useState<any>(null);
+  const r = useDados<any[]>(rastro ? `/lotes/${rastro.id}/rastreio` : null, { manter: false });
+  const h = hojeIso();
+  return (
+    <>
+      <div className="linha"><Segmento valor={dias} aoMudar={setDias} opcoes={[['30', '30 dias'], ['60', '60 dias'], ['90', '90 dias'], ['180', '6 meses']]} />{pode('produtos.editar') && <Link className="bt" to="/promocoes">Criar promoção para girar</Link>}</div>
+      <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Produto</th><th>Lote</th><th>Validade</th><th>Onde fica</th><th className="dir">Saldo</th><th className="dir">Valor de venda</th><th /></tr></thead><tbody>{q.data.map((l) => <tr key={l.id}><td><Link to={`/produtos/${l.produto_id}`}>{l.produto}</Link></td><td>{l.lote}</td><td className="num">{dataBr(l.validade)} {l.validade < h ? <span className="selo ruim">Vencido</span> : <span className="selo alerta">A vencer</span>}</td><td>{l.local}</td><td className="dir num">{qtd(l.quantidade)} {l.unidade}</td><td className="dir num">{reais(totalItem(l.preco, l.quantidade))}</td><td><div className="linha fixa" style={{ justifyContent: 'flex-end' }}>{pode('clientes.ver') && <button className="bt p leve" onClick={() => setRastro(l)}>Quem comprou</button>}{pode('estoque.ajustar') && l.validade < h && <button className="bt p perigo" onClick={() => setDescartar(l)}>Descartar</button>}</div></td></tr>)}</tbody></table> : <Vazio>Nenhum lote vence nesse prazo.</Vazio>}</section></Estado>
+      {descartar && <AjusteEstoque produto={{ id: descartar.produto_id, nome: descartar.produto, controla_lote: 1, unidade: descartar.unidade }} inicial={{ motivo: 'vencido', lote: descartar }} aoFechar={() => setDescartar(null)} />}
+      {rastro && <Janela titulo={`Quem comprou o lote ${rastro.lote}`} tam="g" aoFechar={() => setRastro(null)}>{r.data?.length ? <table><thead><tr><th>Venda</th><th>Data</th><th>Cliente</th><th>Telefone</th><th className="dir">Qtd.</th></tr></thead><tbody>{r.data.map((x) => <tr key={x.venda}><td><Link to={`/vendas/${x.venda}`}>{x.venda}</Link></td><td className="num">{dataBr(x.concluida_em)}</td><td>{x.cliente ?? 'Não identificado'}</td><td className="num">{formataFone(x.telefone)}</td><td className="dir num">{qtd(x.quantidade)}</td></tr>)}</tbody></table> : <Vazio>Nenhuma venda deste lote.</Vazio>}</Janela>}
+    </>
+  );
+}
+
+export function AjusteEstoque({ produto, inicial, aoFechar }: { produto?: any; inicial?: { motivo: string; lote: any }; aoFechar: () => void }) {
+  const [p, setP] = useState<any>(produto ?? null);
+  const [motivo, setMotivo] = useState(inicial?.motivo ?? 'perda');
+  const entrada = motivo === 'bonificacao' || motivo === 'ajuste_mais';
+  const [n, setN] = useState<number | null>(inicial?.lote.quantidade ?? null);
+  const [d, setD] = useState({ lote: '', validade: '', lote_id: String(inicial?.lote.id ?? ''), obs: '' });
+  const f = useDados<any>(p ? `/produtos/${p.id}` : null, { manter: false });
+  const g = useGravar('Estoque atualizado.', aoFechar);
+  return (
+    <JanelaForm titulo="Ajustar estoque" aoFechar={aoFechar} gravando={g.isPending} botao="Lançar" aoGravar={() => { if (!p || !n) return avisarErro('Escolha o produto e a quantidade.'); g.mutate(['POST', '/estoque/ajuste', { produto_id: p.id, motivo: motivo === 'ajuste_mais' ? 'ajuste' : motivo, quantidade: entrada ? n : -n, lote: entrada ? d.lote : null, validade: entrada ? d.validade || null : null, lote_id: !entrada && d.lote_id ? Number(d.lote_id) : null, obs: d.obs }]); }}>
+      <div className="form">
+        <Campo rotulo="Produto"><Escolher url="/produtos" placeholder="Buscar produto" valor={p?.nome} aoEscolher={(x) => { setP(x); setD({ ...d, lote_id: '' }); }} /></Campo>
+        <Campo rotulo="O que aconteceu" classe="c6"><Lista valor={motivo} aoMudar={setMotivo} opcoes={[['perda', 'Perda, quebra ou furto (sai)'], ['vencido', 'Descarte por validade (sai)'], ['uso', 'Uso na própria loja (sai)'], ['ajuste', 'Correção para menos (sai)'], ['ajuste_mais', 'Correção para mais (entra)'], ['bonificacao', 'Bonificação recebida (entra)']]} /></Campo>
+        <Campo rotulo={`Quantidade ${p ? `(${p.unidade})` : ''}`} classe="c6" dica={f.data && `Saldo atual: ${qtd(f.data.estoque)}`}><Numero casas={3} valor={n} aoMudar={setN} required /></Campo>
+        {!!f.data?.controla_lote && (entrada ? <><Campo rotulo="Lote" classe="c6"><Texto valor={d.lote} aoMudar={(lote) => setD({ ...d, lote })} required /></Campo><Campo rotulo="Validade" classe="c6"><Texto type="date" valor={d.validade} aoMudar={(validade) => setD({ ...d, validade })} /></Campo></> : <Campo rotulo="Lote"><Lista vazio="O que vence primeiro" valor={d.lote_id} aoMudar={(lote_id) => setD({ ...d, lote_id })} opcoes={f.data.lotes.map((l: any) => [l.id, `${l.lote}, vence ${dataBr(l.validade) || 'sem data'}, saldo ${qtd(l.quantidade)}`])} /></Campo>)}
+        <Campo rotulo="Observação"><Texto valor={d.obs} aoMudar={(obs) => setD({ ...d, obs })} required={motivo === 'ajuste'} /></Campo>
+      </div>
+    </JanelaForm>
+  );
+}
+
+const TIPOS = [['venda', 'Vendas'], ['compra', 'Compras'], ['abertura', 'Abertura de embalagem'], ['devolucao', 'Devoluções'], ['perda', 'Perdas'], ['vencido', 'Vencidos'], ['uso', 'Uso interno'], ['ajuste', 'Correções'], ['inventario', 'Inventário']] as const;
+function Movimento() {
+  const [p, setP] = useState(periodoPadrao('hoje'));
+  const [tipo, setTipo] = useState('');
+  const q = useDados<any[]>(`/estoque/movimentos${consulta({ ...p, tipo })}`);
+  return <><div className="linha"><Periodo valor={p} aoMudar={setP} /><div style={{ width: 200 }}><Lista aria-label="Tipo" vazio="Todos os tipos" valor={tipo} aoMudar={setTipo} opcoes={TIPOS} /></div></div>
+    <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Quando</th><th>Produto</th><th>Tipo</th><th>Lote</th><th>Quem</th><th className="dir">Quantidade</th><th className="dir">Saldo</th></tr></thead><tbody>{q.data.map((m) => <tr key={m.id}><td className="num">{dataHoraBr(m.quando)}</td><td><Link to={`/produtos/${m.produto_id}`}>{m.produto}</Link>{m.obs && <div className="mini fraco">{m.obs}</div>}</td><td>{TIPOS.find((t) => t[0] === m.tipo)?.[1] ?? m.tipo}</td><td>{m.lote}</td><td>{m.usuario}</td><td className={`dir num ${m.quantidade > 0 ? 'bom' : ''}`}>{m.quantidade > 0 && '+'}{qtd(m.quantidade)} {m.unidade}</td><td className="dir num">{qtd(m.saldo)}</td></tr>)}</tbody></table> : <Vazio>Sem movimentação neste período.</Vazio>}</section></Estado></>;
+}
+
+function Inventarios() {
+  const q = useDados<any[]>('/inventarios');
+  const cats = useDados<any[]>('/categorias');
+  const [aberto, setAberto] = useState<number | null>(null);
+  const [novo, setNovo] = useState<{ nome: string; categoria_id: string } | null>(null);
+  const g = useGravar<{ id: number }>(null, (r) => { setNovo(null); setAberto(r.id); });
+  if (aberto) return <Contagem id={aberto} voltar={() => setAberto(null)} />;
+  return <><div className="linha entre"><p className="fraco">Conte por categoria, aos poucos. Pode usar o celular, e a loja não precisa fechar.</p><button className="bt" onClick={() => setNovo({ nome: `Contagem ${dataBr(hojeIso())}`, categoria_id: '' })}><ClipboardCheck size={16} />Começar contagem</button></div>
+    <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Inventário</th><th>Início</th><th>Responsável</th><th className="dir">Contados</th><th>Situação</th></tr></thead><tbody>{q.data.map((i) => <tr key={i.id} className="toca" onClick={() => setAberto(i.id)}><td className="forte">{i.nome}<div className="mini fraco">{i.categoria ?? 'Toda a loja'}</div></td><td className="num">{dataHoraBr(i.criado_em)}</td><td>{i.usuario}</td><td className="dir num">{i.contados}</td><td><Selo s={i.status} /></td></tr>)}</tbody></table> : <Vazio>Nenhuma contagem feita ainda.</Vazio>}</section></Estado>
+    {novo && <JanelaForm titulo="Nova contagem" botao="Começar" aoFechar={() => setNovo(null)} gravando={g.isPending} aoGravar={() => g.mutate(['POST', '/inventarios', { nome: novo.nome, categoria_id: novo.categoria_id ? Number(novo.categoria_id) : null }])}><div className="pilha"><Campo rotulo="Nome"><Texto valor={novo.nome} aoMudar={(nome) => setNovo({ ...novo, nome })} /></Campo><Campo rotulo="O que contar"><Lista vazio="Toda a loja" valor={novo.categoria_id} aoMudar={(categoria_id) => setNovo({ ...novo, categoria_id })} opcoes={(cats.data ?? []).map((c) => [c.id, c.nome])} /></Campo></div></JanelaForm>}</>;
+}
+function Contagem({ id, voltar }: { id: number; voltar: () => void }) {
+  const q = useDados<any>(`/inventarios/${id}`);
+  const [p, setP] = useState<any>(null);
+  const [n, setN] = useState<number | null>(null);
+  const g = useGravar(null, () => { setP(null); setN(null); });
+  const fim = useGravar<any>(null, (r) => { avisar(`Inventário concluído. ${r.ajustes} produtos ajustados.`); voltar(); });
+  const i = q.data;
+  if (!i) return <Estado q={q}>{null}</Estado>;
+  const ab = i.status === 'aberto';
+  const dif = i.itens.filter((x: any) => x.contado !== x.sistema);
+  return (
+    <>
+      <div className="linha entre"><div><h2>{i.nome} <Selo s={i.status} /></h2><span className="fraco">{i.categoria ?? 'Toda a loja'}: {i.itens.length} {i.itens.length === 1 ? 'contado' : 'contados'}{ab && `, faltam ${i.faltam.length}`}</span></div><div className="linha"><button className="bt" onClick={voltar}>Voltar</button>{ab && <button className="bt" onClick={() => imprimir(`contagem/${id}`)}><Printer size={16} />Folha para contar</button>}{ab && <button className="bt pri" disabled={!i.itens.length || fim.isPending} onClick={() => confirm(`Concluir? ${dif.length} produtos com diferença serão ajustados. Os não contados ficam como estão.`) && fim.mutate(['POST', `/inventarios/${id}/concluir`])}>Concluir e ajustar</button>}</div></div>
+      {ab && <Cartao><form className="form" onSubmit={(e) => { e.preventDefault(); if (p && n !== null) g.mutate(['POST', `/inventarios/${id}/contagem`, { produto_id: p.id, contado: n }]); }}><Campo rotulo="Produto (leia o código de barras)" classe="c6"><Escolher key={i.itens.length} url="/produtos" autoFocus placeholder="Código ou nome" valor={p?.nome} aoEscolher={setP} /></Campo><Campo rotulo="Quantidade contada" classe="c4"><Numero key={p?.id ?? 0} casas={3} valor={n} aoMudar={setN} autoFocus={!!p} /></Campo><div className="c2" style={{ alignSelf: 'end' }}><button className="bt pri larga" disabled={!p || n === null || g.isPending}>Anotar</button></div></form></Cartao>}
+      <div className="grade dois">
+        <Cartao titulo="Contados" dentro={false}>{i.itens.length ? <div className="rolagem"><table><thead><tr><th>Produto</th><th className="dir">Contado</th><th className="dir">Sistema</th><th className="dir">Diferença</th></tr></thead><tbody>{i.itens.map((x: any) => <tr key={x.produto_id}><td>{x.nome}</td><td className="dir num forte">{qtd(x.contado)}</td><td className="dir num">{qtd(x.sistema)}</td><td className={`dir num ${x.contado < x.sistema ? 'ruim forte' : x.contado > x.sistema ? 'alerta forte' : 'fraco'}`}>{x.contado === x.sistema ? 'Certo' : <>{x.contado > x.sistema && '+'}{qtd(x.contado - x.sistema)}</>}</td></tr>)}</tbody></table></div> : <Vazio>Nada contado ainda.</Vazio>}</Cartao>
+        {ab && <Cartao titulo="Faltam contar" dentro={false}>{i.faltam.length ? <div className="rolagem" style={{ maxHeight: 460, overflowY: 'auto' }}><table><tbody>{i.faltam.map((x: any) => <tr key={x.id} className="toca" onClick={() => setP(x)}><td>{x.nome}<div className="mini fraco">Cód. {x.codigo}</div></td><td>{x.local}</td></tr>)}</tbody></table></div> : <Vazio>Tudo contado.</Vazio>}</Cartao>}
+      </div>
+      {!ab && <Faixa>Concluído em {dataHoraBr(i.concluido_em)}.</Faixa>}
+    </>
+  );
+}

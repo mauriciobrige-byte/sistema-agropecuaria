@@ -1,0 +1,185 @@
+import { useQueryClient } from '@tanstack/react-query';
+import { ArrowLeftRight, BarChart3, Bell, Boxes, ClipboardList, FileText, History, Home, LogOut, Menu, Package, Percent, Receipt, ScrollText, Search, Settings, ShoppingBasket, ShoppingCart, Truck, UserCog, Users, Wallet, Warehouse } from 'lucide-react';
+import { type ComponentType, type ReactNode, useEffect, useState } from 'react';
+import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
+import type { Permissao } from '../../shared/permissoes.ts';
+import { qtd, reais } from '../../shared/numeros.ts';
+import { Campo, Carregando, Janela, JanelaForm, Lista, Texto, useAtraso, useDados, Vazio } from './componentes/base.tsx';
+import { api, ligarAutorizacao, ligarSessao } from './lib/api.ts';
+import { type Eu, SessaoCtx, usePode, useSessao } from './lib/sessao.tsx';
+import { Auditoria, Configuracoes, Usuarios } from './paginas/Administracao.tsx';
+import { Clientes, FichaCliente, Fornecedores, Lembretes } from './paginas/Clientes.tsx';
+import { Compras, NovaCompra } from './paginas/Compras.tsx';
+import { Entrar, PrimeiroAcesso, TrocarSenha } from './paginas/Entrada.tsx';
+import { Estoque } from './paginas/Estoque.tsx';
+import { Caixas, Financeiro } from './paginas/Financeiro.tsx';
+import { Imprimir } from './paginas/Imprimir.tsx';
+import { Notas } from './paginas/Notas.tsx';
+import { Painel } from './paginas/Painel.tsx';
+import { Pdv } from './paginas/Pdv.tsx';
+import { FichaProduto, FormProduto, ImportarPlanilha, Produtos, Promocoes } from './paginas/Produtos.tsx';
+import { Relatorio, Relatorios } from './paginas/Relatorios.tsx';
+import { Entregas, Orcamentos, Venda, Vendas } from './paginas/Vendas.tsx';
+
+type Item = { para: string; nome: string; icone: ComponentType<{ size?: number }>; perm?: Permissao | Permissao[]; selo?: string };
+const MENU: { grupo?: string; itens: Item[] }[] = [
+  { itens: [{ para: '/', nome: 'Início', icone: Home }] },
+  { grupo: 'Vendas', itens: [
+    { para: '/vendas', nome: 'Vendas', icone: ShoppingBasket, perm: 'vendas.criar' }, { para: '/orcamentos', nome: 'Orçamentos', icone: ClipboardList, perm: 'vendas.criar' },
+    { para: '/entregas', nome: 'Entregas', icone: Truck, perm: 'entregas.gerir', selo: 'entregas' }, { para: '/caixas', nome: 'Caixa', icone: Wallet, perm: ['caixa.operar', 'caixa.ver_todos'] },
+  ] },
+  { grupo: 'Clientes', itens: [{ para: '/clientes', nome: 'Clientes e fiado', icone: Users, perm: 'clientes.ver' }, { para: '/lembretes', nome: 'Pós-venda', icone: Bell, perm: 'clientes.ver', selo: 'lembretes' }] },
+  { grupo: 'Mercadoria', itens: [
+    { para: '/produtos', nome: 'Produtos', icone: Package, perm: 'produtos.ver' }, { para: '/estoque', nome: 'Estoque', icone: Boxes, perm: 'produtos.ver' },
+    { para: '/compras', nome: 'Compras', icone: ShoppingCart, perm: 'compras.gerir' }, { para: '/fornecedores', nome: 'Fornecedores', icone: Warehouse, perm: 'compras.gerir' }, { para: '/promocoes', nome: 'Promoções', icone: Percent, perm: 'produtos.editar' },
+  ] },
+  { grupo: 'Gestão', itens: [
+    { para: '/financeiro', nome: 'Financeiro', icone: ArrowLeftRight, perm: 'financeiro.ver' }, { para: '/notas', nome: 'Notas fiscais', icone: FileText, perm: 'fiscal.emitir', selo: 'notas_problema' },
+    { para: '/receituario', nome: 'Receituário', icone: ScrollText, perm: 'receitas.ver' }, { para: '/relatorios', nome: 'Relatórios', icone: BarChart3, perm: 'relatorios.ver' },
+  ] },
+  { grupo: 'Sistema', itens: [
+    { para: '/usuarios', nome: 'Usuários', icone: UserCog, perm: 'usuarios.gerir' }, { para: '/auditoria', nome: 'Auditoria', icone: History, perm: 'auditoria.ver' }, { para: '/configuracoes', nome: 'Configurações', icone: Settings, perm: 'config.gerir' },
+  ] },
+];
+
+export function App() {
+  const qc = useQueryClient();
+  const inicio = useDados<{ primeira_vez: boolean; loja: string }>('/inicio');
+  const eu = useDados<Eu>('/eu', { manter: false });
+  useEffect(() => ligarSessao(() => { if (qc.getQueryData(['/eu'])) void qc.resetQueries({ queryKey: ['/eu'] }); }), [qc]);
+  const entrou = () => { qc.clear(); void inicio.refetch(); void eu.refetch(); };
+  if (inicio.data?.primeira_vez) return <PrimeiroAcesso aoEntrar={entrou} />;
+  if (eu.isPending || inicio.isPending) return <Carregando />;
+  if (!eu.data) {
+    if (eu.error && eu.error.status !== 401) return <Vazio acao={<button className="bt" onClick={() => { void eu.refetch(); void inicio.refetch(); }}>Tentar de novo</button>}>{eu.error.message}</Vazio>;
+    return <Entrar loja={inicio.data?.loja ?? ''} aoEntrar={entrou} />;
+  }
+  const sair = async () => { await api('POST', '/sair', {}).catch(() => {}); location.href = '/'; };
+  return (
+    <SessaoCtx.Provider value={{ eu: eu.data, recarregar: () => void eu.refetch(), sair }}>
+      {eu.data.trocar_senha ? <TrocarSenha obrigatorio /> : (
+        <Routes>
+          <Route path="/vender" element={<Exige perm="vendas.criar"><Pdv /></Exige>} />
+          <Route path="/imprimir/*" element={<Imprimir />} />
+          <Route path="*" element={<Casca />} />
+        </Routes>
+      )}
+      <Autorizacao />
+    </SessaoCtx.Provider>
+  );
+}
+
+function Exige({ perm, children }: { perm: Permissao | Permissao[]; children: ReactNode }) {
+  const pode = usePode();
+  return [perm].flat().some(pode) ? children : <Vazio acao={<Link className="bt" to="/">Voltar ao início</Link>}>Seu usuário não tem acesso a esta área.</Vazio>;
+}
+
+function Casca() {
+  const { eu, sair } = useSessao();
+  const pode = usePode();
+  const nav = useNavigate();
+  const local = useLocation();
+  const [menu, setMenu] = useState(false);
+  const [busca, setBusca] = useState(false);
+  const [senha, setSenha] = useState(false);
+  const painel = useDados<any>('/painel', { cada: 60_000 });
+  useEffect(() => { setMenu(false); document.querySelector('.conteudo')?.scrollTo(0, 0); }, [local.pathname]);
+  useEffect(() => {
+    const f = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setBusca(true); }
+      if (e.key === 'F2' && pode('vendas.criar') && !document.querySelector('.veu')) { e.preventDefault(); nav('/vender'); }
+    };
+    addEventListener('keydown', f);
+    return () => removeEventListener('keydown', f);
+  });
+  const R = (p: string, perm: Permissao | Permissao[], el: ReactNode) => <Route path={p} element={<Exige perm={perm}>{el}</Exige>} />;
+  return (
+    <div className="app">
+      {menu && <div className="veu so-celular" style={{ zIndex: 39 }} onClick={() => setMenu(false)} />}
+      <nav className={`lateral ${menu ? 'aberta' : ''}`} aria-label="Menu principal">
+        <div className="marca"><img src="/icone.svg" alt="" />{eu.config.empresa.nome || 'Minha loja'}</div>
+        {pode('vendas.criar') && <Link to="/vender" className="vender"><Receipt size={18} />Vender <span className="mini" style={{ opacity: .75 }}>F2</span></Link>}
+        {MENU.map((g, i) => {
+          const itens = g.itens.filter((x) => !x.perm || [x.perm].flat().some(pode));
+          return itens.length ? (
+            <div key={i}>{g.grupo && <div className="grupo">{g.grupo}</div>}
+              {itens.map((x) => <NavLink key={x.para} to={x.para} end={x.para === '/'} className="item"><x.icone size={17} />{x.nome}{x.selo && painel.data?.[x.selo] > 0 && <span className="selo alerta">{painel.data[x.selo]}</span>}</NavLink>)}
+            </div>
+          ) : null;
+        })}
+      </nav>
+      <div className="principal">
+        <header className="topo">
+          <button className="bt leve menu" onClick={() => setMenu(true)} aria-label="Abrir menu"><Menu size={20} /></button>
+          <button className="busca" onClick={() => setBusca(true)}><Search size={16} /><span className="cresce corta">Buscar produto, cliente ou venda</span><kbd>Ctrl K</kbd></button>
+          <div className="linha fixa" style={{ marginLeft: 'auto' }}>
+            <button className="bt leve" onClick={() => setSenha(true)} title="Trocar senha"><span className="nome">{eu.nome} <span className="fraco">({eu.perfil})</span></span><UserCog size={17} /></button>
+            <button className="bt leve" onClick={sair} aria-label="Sair" title="Sair"><LogOut size={18} /></button>
+          </div>
+        </header>
+        <main className="conteudo">
+          <Routes>
+            <Route path="/" element={<Painel />} />
+            {R('/vendas', 'vendas.criar', <Vendas />)}{R('/vendas/:id', 'vendas.criar', <Venda />)}{R('/orcamentos', 'vendas.criar', <Orcamentos />)}{R('/entregas', ['entregas.gerir', 'vendas.criar'], <Entregas />)}{R('/caixas', ['caixa.operar', 'caixa.ver_todos'], <Caixas />)}
+            {R('/clientes', 'clientes.ver', <Clientes />)}{R('/clientes/importar', 'clientes.editar', <ImportarPlanilha tipo="clientes" />)}{R('/clientes/:id', 'clientes.ver', <FichaCliente />)}{R('/lembretes', 'clientes.ver', <Lembretes />)}
+            {R('/produtos', 'produtos.ver', <Produtos />)}{R('/produtos/novo', 'produtos.editar', <FormProduto />)}{R('/produtos/importar', 'produtos.editar', <ImportarPlanilha tipo="produtos" />)}{R('/produtos/:id', 'produtos.ver', <FichaProduto />)}{R('/produtos/:id/editar', 'produtos.editar', <FormProduto />)}
+            {R('/estoque', 'produtos.ver', <Estoque />)}{R('/compras', 'compras.gerir', <Compras />)}{R('/compras/nova', 'compras.gerir', <NovaCompra />)}{R('/fornecedores', 'compras.gerir', <Fornecedores />)}{R('/promocoes', 'produtos.editar', <Promocoes />)}
+            {R('/financeiro', 'financeiro.ver', <Financeiro />)}{R('/notas', 'fiscal.emitir', <Notas />)}{R('/receituario', 'receitas.ver', <Relatorio fixo="controlados" />)}{R('/relatorios', 'relatorios.ver', <Relatorios />)}{R('/relatorios/:nome', 'relatorios.ver', <Relatorio />)}
+            {R('/usuarios', 'usuarios.gerir', <Usuarios />)}{R('/auditoria', 'auditoria.ver', <Auditoria />)}{R('/configuracoes', 'config.gerir', <Configuracoes />)}
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </main>
+      </div>
+      {busca && <BuscaGeral aoFechar={() => setBusca(false)} />}
+      {senha && <Janela titulo="Trocar minha senha" aoFechar={() => setSenha(false)}><TrocarSenha aoTerminar={() => setSenha(false)} /></Janela>}
+    </div>
+  );
+}
+
+function BuscaGeral({ aoFechar }: { aoFechar: () => void }) {
+  const [t, setT] = useState('');
+  const termo = useAtraso(t);
+  const [sel, setSel] = useState(0);
+  const nav = useNavigate();
+  const q = useDados<any>(termo.trim() ? `/busca?q=${encodeURIComponent(termo)}` : null);
+  const itens = q.data ? [
+    ...q.data.vendas.map((v: any) => ({ k: `v${v.id}`, tipo: 'Venda', nome: `Venda ${v.id}`, d: reais(v.total), para: `/vendas/${v.id}` })),
+    ...q.data.produtos.map((p: any) => ({ k: `p${p.id}`, tipo: 'Produto', nome: p.nome, d: `${reais(p.preco)}, ${qtd(p.estoque)} ${p.unidade}`, para: `/produtos/${p.id}` })),
+    ...q.data.clientes.map((c: any) => ({ k: `c${c.id}`, tipo: 'Cliente', nome: c.nome, d: c.municipio ?? '', para: `/clientes/${c.id}` })),
+  ] : [];
+  const ir = (x?: { para: string }) => { if (x) { nav(x.para); aoFechar(); } };
+  return (
+    <Janela titulo="Buscar em toda a loja" aoFechar={aoFechar}>
+      <input className="ent" autoFocus value={t} aria-label="Buscar" placeholder="Nome, código, telefone ou número da venda" onChange={(e) => { setT(e.target.value); setSel(0); }}
+        onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(sel + 1, itens.length - 1)); } if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(0, sel - 1)); } if (e.key === 'Enter') ir(itens[sel]); }} />
+      <div className="pilha p" style={{ marginTop: 12, minHeight: 120, alignContent: 'start' }}>
+        {itens.map((x, i) => <button key={x.k} className="bt" style={{ justifyContent: 'flex-start', ...(i === sel ? { background: 'var(--verde-claro)' } : {}) }} onClick={() => ir(x)}><span className="selo">{x.tipo}</span><span className="cresce corta" style={{ textAlign: 'left' }}>{x.nome}</span><span className="fraco mini num">{x.d}</span></button>)}
+        {termo.trim() && q.data && !itens.length && <Vazio>Nada encontrado para “{termo}”.</Vazio>}
+      </div>
+    </Janela>
+  );
+}
+
+/** Quando falta permissão, um gerente libera só aquela ação com o PIN dele. Fica registrado na auditoria. */
+function Autorizacao() {
+  const [p, setP] = useState<{ permissao: string; motivo: string; responder: (c: string | null) => void } | null>(null);
+  const [quem, setQuem] = useState('');
+  const [pin, setPin] = useState('');
+  useEffect(() => { ligarAutorizacao((x) => { setPin(''); setP(x); }); return () => ligarAutorizacao(null); }, []);
+  const q = useDados<{ usuarios: { id: number; nome: string; perfil: string }[] }>(p ? `/autorizadores/${p.permissao}` : null, { manter: false });
+  if (!p) return null;
+  const us = q.data?.usuarios ?? [];
+  const id = us.some((u) => String(u.id) === quem) ? quem : String(us[0]?.id ?? '');
+  const fim = (c: string | null) => { p.responder(c); setP(null); };
+  return (
+    <JanelaForm titulo="Precisa de liberação" botao="Liberar" aoFechar={() => fim(null)} aoGravar={() => id && pin && fim(`${id}:${pin}`)}>
+      <div className="pilha">
+        <p>{p.motivo}</p>
+        {q.data && !us.length ? <p className="fraco">Ninguém com essa permissão cadastrou um PIN ainda. O administrador faz isso em Usuários.</p> : <>
+          <Campo rotulo="Quem autoriza"><Lista valor={id} aoMudar={setQuem} opcoes={us.map((u) => [u.id, `${u.nome} (${u.perfil})`])} /></Campo>
+          <Campo rotulo="PIN"><Texto valor={pin} aoMudar={setPin} type="password" inputMode="numeric" autoComplete="off" autoFocus maxLength={8} /></Campo>
+        </>}
+      </div>
+    </JanelaForm>
+  );
+}
