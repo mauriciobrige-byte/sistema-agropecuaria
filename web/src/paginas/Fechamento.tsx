@@ -31,7 +31,7 @@ export function RelatorioMovimento({ r, papel }: { r: any; papel?: boolean }) {
         {dado('Vendas', reais(r.vendas.total), `${r.vendas.n} ${r.vendas.n === 1 ? 'venda' : 'vendas'}, média de ${reais(r.vendas.n ? r.vendas.total / r.vendas.n : 0)}${r.vendas.desconto ? `. Descontos: ${reais(r.vendas.desconto)}` : ''}`)}
         {dado('Vendido a prazo', reais(soma(r.prazo, 'valor')), `${r.prazo.length} ${r.prazo.length === 1 ? 'venda' : 'vendas'}`)}
         {dado('Fiado recebido', reais(fiadoRecebido))}
-        {dado('Cancelado', reais(soma(r.canceladas, 'total')), `${r.canceladas.length} ${r.canceladas.length === 1 ? 'venda' : 'vendas'}${r.recusadas ? `, mais ${r.recusadas} recusadas antes de entrar` : ''}`)}
+        {dado('Cancelado', reais(soma(r.canceladas, 'total')), `${r.canceladas.length} ${r.canceladas.length === 1 ? 'venda' : 'vendas'}${r.recusadas ? `, mais ${r.recusadas} ${r.recusadas === 1 ? 'recusada' : 'recusadas'} antes de entrar` : ''}`)}
       </div>
       {cx && <Parte titulo="Conferência da gaveta">
         <table><thead><tr><th>Forma</th><th className="dir">No sistema</th>{cx.contagem && <><th className="dir">Contado</th><th className="dir">Diferença</th></>}</tr></thead><tbody>

@@ -122,7 +122,7 @@ function Conversa({ lado, alvo, aoFechar, aoMudar, voltar, pendente }: { lado: '
   const [indo, setIndo] = useState(false);
   const fim = useRef<HTMLDivElement>(null);
   const ms: any[] = q.data?.mensagens ?? [];
-  useEffect(() => fim.current?.scrollIntoView({ block: 'end' }), [ms.at(-1)?.id]);
+  useEffect(() => { fim.current?.scrollIntoView({ block: 'end' }); }, [ms.at(-1)?.id]);
   const enviar = async () => {
     if (!t.trim() || indo) return;
     setIndo(true);

@@ -39,21 +39,25 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 |---|---|
 | Caixa | Leitor de código de barras, atalhos de teclado, `3*enxada`, granel por peso ou por valor, etiqueta de balança, várias formas de pagamento, Pix com QR Code e valor, venda em espera, orçamento, repetir compra, troco |
 | Cada um vende no seu nome | O computador pode estar aberto no acesso de qualquer pessoa: em **Vender**, quem atende aperta F10, digita o próprio código e senha e vende com o seu nome, limite de desconto e comissão. Ao terminar, a tela volta para quem estava logado |
+| Aceite do caixa | O vendedor envia a venda e o caixa confere, recebe e aceita, ou recusa com motivo. Dá para trocar o vendedor da venda |
+| Chat | Conversa entre o caixa e cada vendedor, com aviso flutuante por cima de qualquer tela até alguém responder |
 | Agropecuária | Saco que abre sozinho quando o granel acaba, lote e validade (sai primeiro o que vence primeiro, e o vencido é barrado), receita obrigatória por produto, livro de controlados, carência na tela, rastreio de quem comprou um lote, pós-venda (repor ração, repetir dose) |
 | Fiado | Limite por cliente, prazo de safra, juros e multa, bloqueio por atraso, pagamento parcial, extrato e cobrança pelo WhatsApp, quem retirou |
 | Boletos | Emissão pelo Asaas a partir da venda, da ficha do cliente ou em lote, envio pelo WhatsApp, baixa automática quando o cliente paga, cancelamento automático se ele pagar na loja |
 | Estoque | Um cadastro em KG ou UN vendido solto, em saco, fardo ou caixa, com baixa proporcional, validade, estoque baixo, lista de **produtos a pedir** que o estoquista sinaliza e quem compra envia ao fornecedor (sai sozinha quando a nota entra), custo médio, sugestão de compra com pedido pelo WhatsApp, perdas, **conferência diária às cegas** dos produtos com mais risco de desvio, inventário por categoria no celular |
 | Notas de entrada | Mercadoria pelo XML da nota ou digitada, e notas de despesa que vão direto para contas a pagar. Do XML saem produtos, lote, custo com IPI, ST e frete, conversão de fardo em unidade e parcelas |
-| Financeiro | Contas a pagar e receber, leitura do código de barras dos boletos de fornecedores, contas mensais, entradas e saídas, previsão de caixa, resultado do mês, sangria, suprimento e fechamento cego |
+| Financeiro | Contas a pagar e receber, leitura do código de barras dos boletos de fornecedores, contas mensais, entradas e saídas, previsão de caixa, resultado do mês, sangria e suprimento |
+| Fechamento | Abertura com troco, **fechamento parcial** a qualquer hora, fechamento às cegas, relatório do fim do dia por caixa e da loja inteira, relatório de cancelamentos |
 | Fiscal | NFC-e e NF-e de venda, NF-e sem venda (devolução ao fornecedor, brinde, conserto, demonstração), devolução, cancelamento, carta de correção, inutilização, XML do mês para o contador |
 | Gestão | Painel, comparativo de vendas mês a mês e ano a ano em tabela e gráfico, comissões e **meta mensal** por pessoa, relatórios com exportação para Excel, curva ABC, entregas, promoções, atacado |
-| Segurança | Entrada por código e senha, seis perfis editáveis com 35 permissões e ajuste individual por pessoa, liberação na hora por quem tem a permissão, auditoria, backup diário |
+| Planilhas | Importar e exportar clientes, produtos, contas a pagar e contas a receber, em Excel ou CSV |
+| Segurança | Entrada por código e senha, seis perfis editáveis com 37 permissões e ajuste individual por pessoa, liberação na hora por quem tem a permissão, auditoria, backup diário |
 
 ## Trazer os dados do MaxData (ou de outro sistema)
 
-1. Exporte produtos e clientes para planilha e salve como **CSV**.
-2. Em **Produtos > Importar planilha** e **Clientes > Importar planilha**, confira as colunas e clique em **Testar**. Nada é gravado no teste.
-3. Importe. O saldo devedor dos clientes entra como uma conta única com vencimento no dia.
+1. Exporte do sistema antigo os clientes, os produtos e as contas, em Excel (.xlsx) ou CSV.
+2. Em **Importar e exportar**, comece pelos clientes, depois produtos, contas a pagar e contas a receber. Confira as colunas e clique em **Testar**: aparece o erro de cada linha e nada é gravado.
+3. Importe. As contas a receber são ligadas ao cliente pelo CPF, CNPJ ou nome, por isso os clientes entram antes.
 4. Faça um inventário antes de confiar no estoque.
 
 Use os dois sistemas em paralelo por alguns dias antes de desligar o antigo.
@@ -71,6 +75,42 @@ A comissão de cada pessoa é definida em **Usuários**. Mudar o percentual vale
 **Desconto:** cada pessoa dá desconto até o próprio limite, definido no perfil ou em **Usuários**. Baixar o preço do item na venda conta no mesmo limite. Acima dele, só com o código e a senha do acesso master (Administrador); nenhum outro perfil libera. Um orçamento já liberado fecha sem nova liberação enquanto estiver na validade e não mudar. A mesma regra vale para desconto ao dar baixa em contas a receber.
 
 **Meta:** defina quanto cada pessoa deve vender por mês em **Usuários** ou em **Comissões e metas > Metas**. Ela vale daquele mês em diante, e os meses fechados não mudam. Cada pessoa vê só a própria meta; quem tem a permissão de relatórios vê a de todos. Conta igual à comissão: sem frete e sem o que foi devolvido.
+
+## Aceite de vendas pelo caixa
+
+Quem não tem a permissão "Aceitar no caixa as vendas dos vendedores" só **envia** a venda. Ela não sai do estoque, não entra no caixa e não aparece em relatório até ser aceita.
+
+- **No envio**, o sistema já confere preço, desconto, receita, cliente e estoque. O estoque não fica reservado.
+- **No caixa**, em **Aceite do caixa**, dá para corrigir, receber e aceitar, ou recusar com motivo. A recusa chega ao vendedor pelo chat, com o botão para corrigir e reenviar. O número da venda não muda.
+- **Vendedor errado:** o caixa troca no aceite ou depois. Comissão e meta passam para a outra pessoa, e a troca aparece no relatório do dia. Venda de mês fechado pede autorização.
+- **Desligar:** em **Configurações > Vendas**.
+
+## Abrir, conferir e fechar o caixa
+
+1. Abra o caixa com o troco da gaveta, em **Caixa**.
+2. Durante o dia, use **Fechamento parcial** quando quiser conferir. O caixa continua aberto, e só entra na comparação a forma de pagamento que você contou.
+3. No fim do dia, **Fechar caixa**. O sistema avisa se ainda há vendas esperando aceite.
+
+A contagem é às cegas: o valor esperado só aparece depois. Cada conferência fica guardada como estava.
+
+**Relatório do fim do dia:** em **Fechamento do dia** (loja inteira) ou no próprio caixa. Traz vendas por forma e por vendedor, vendas a prazo com vencimentos, fiado recebido, cancelamentos, devoluções, trocas de vendedor, sangrias, conferência da gaveta e cada lançamento. Venda a prazo aparece, mas não conta como dinheiro na gaveta.
+
+**Cancelamentos:** o motivo é obrigatório. O relatório usa o dia do cancelamento, não o da venda, e mostra quem cancelou e quem autorizou.
+
+## Importar e exportar
+
+Clientes, produtos, contas a pagar e contas a receber, em Excel ou CSV. O arquivo exportado pode ser importado de volta sem ajustes.
+
+- **Produto que já existe** (mesmo código ou código de barras) é atualizado, sem mexer no estoque.
+- **Cliente repetido** é reconhecido pelo CPF ou CNPJ, ou por nome e telefone, e fica como está.
+- **Contas:** entra só o que falta pagar ou receber, e a mesma conta não entra duas vezes.
+- **Exportar** exige permissão e fica na auditoria. Quem não vê custo ou limite de crédito não recebe essas colunas.
+
+## Chat da loja
+
+Cada vendedor tem uma conversa com o caixa, e qualquer pessoa que aceita vendas pode responder. Um vendedor não vê a conversa do outro.
+
+O aviso aparece por cima de qualquer tela, com som, e só sai quando a pessoa responde, marca **Não precisa de resposta** ou adia por 2 minutos. Do lado do caixa, ele aparece para quem está com o caixa aberto; os outros veem só o contador. O navegador só libera o som depois do primeiro clique na página.
 
 ## Um produto, várias embalagens
 
