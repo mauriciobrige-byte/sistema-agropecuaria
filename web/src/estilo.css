@@ -230,3 +230,8 @@ footer:empty { display: none !important; }
 }
 @media (min-width: 961px) { .so-celular { display: none !important; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+.permissoes { border: 1px solid var(--linha); border-radius: 10px; padding: 14px; margin: 0; align-content: start; min-width: 0; }
+.conta { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--linha); } .conta:last-child { border-bottom: 0; }
+.conta .qt { display: flex; align-items: center; gap: 6px; } .conta .qt .ent { width: 110px; text-align: right; }
+@media (max-width: 700px) { .conta { flex-wrap: wrap; } .conta > .cresce { flex-basis: 100%; } .conta .qt { flex: 1; } .conta .qt .ent { width: 100%; } }

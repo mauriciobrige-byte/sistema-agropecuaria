@@ -1,4 +1,6 @@
 import { aplicaPct, somaDias, somaMeses } from '../../shared/numeros.ts';
+import { CAUSAS } from '../../shared/regras.ts';
+import type { Permissao } from '../../shared/permissoes.ts';
 import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { type Contexto, Erro, hoje } from '../nucleo.ts';
@@ -59,7 +61,7 @@ export function livroCaixa(c: Contexto, de: string, ate: string) {
 }
 
 export type Coluna = { chave: string; titulo: string; tipo: 'texto' | 'dinheiro' | 'qtd' | 'numero' | 'data' | 'pct' | 'custo'; soma?: boolean; custo?: boolean };
-type Relatorio = { nome: string; descricao: string; grupo: string; periodo: boolean; permissao?: 'receitas.ver'; colunas: Coluna[]; dados: (bd: Banco, de: string, ate: string) => Linha[] };
+type Relatorio = { nome: string; descricao: string; grupo: string; periodo: boolean; permissao?: Permissao; /** Exigida além da permissão de relatórios. */ tambem?: Permissao; colunas: Coluna[]; dados: (bd: Banco, de: string, ate: string) => Linha[] };
 const col = (chave: string, titulo: string, tipo: Coluna['tipo'] = 'texto', o: Partial<Coluna> = {}): Coluna => ({ chave, titulo, tipo, soma: tipo === 'dinheiro', ...o });
 const lucro = [col('custo', 'Custo', 'dinheiro', { custo: true }), col('lucro', 'Lucro bruto', 'dinheiro', { custo: true }), col('margem', 'Margem', 'pct', { custo: true })];
 const comMargem = (l: Linha[]) => l.map((x) => ({ ...x, lucro: x.total - x.custo, margem: x.total ? Math.round(((x.total - x.custo) / x.total) * 10_000) : 0 }));
@@ -88,7 +90,7 @@ export const RELATORIOS: Record<string, Relatorio> = {
   clientes: { nome: 'Melhores clientes', descricao: 'Quem mais compra e quando comprou pela última vez', grupo: 'Clientes', periodo: true,
     colunas: [col('nome', 'Cliente'), col('telefone', 'Telefone'), col('n', 'Compras', 'numero', { soma: true }), col('total', 'Total', 'dinheiro'), col('ultima', 'Última compra', 'data')],
     dados: (bd, de, ate) => bd.todos(`SELECT c.nome, c.telefone, COUNT(*) AS n, SUM(v.total-v.devolvido) AS total, MAX(v.concluida_em) AS ultima FROM vendas v JOIN clientes c ON c.id=v.cliente_id WHERE ${V} GROUP BY c.id ORDER BY total DESC LIMIT 200`, de, fim(ate)) },
-  fiado: { nome: 'Fiado em aberto', descricao: 'Quanto cada cliente deve e o que já venceu', grupo: 'Clientes', periodo: false,
+  fiado: { nome: 'Fiado em aberto', descricao: 'Quanto cada cliente deve e o que já venceu', grupo: 'Clientes', periodo: false, tambem: 'clientes.ver_fiado',
     colunas: [col('nome', 'Cliente'), col('telefone', 'Telefone'), col('limite', 'Limite', 'dinheiro', { soma: false }), col('devendo', 'Deve', 'dinheiro'), col('vencido', 'Vencido', 'dinheiro'), col('mais_antigo', 'Venc. mais antigo', 'data')],
     dados: (bd) => bd.todos(`SELECT c.nome, c.telefone, c.limite, SUM(t.valor-t.pago) AS devendo, SUM(CASE WHEN t.vencimento < ? THEN t.valor-t.pago ELSE 0 END) AS vencido, MIN(t.vencimento) AS mais_antigo FROM titulos t JOIN clientes c ON c.id=t.cliente_id WHERE t.tipo='receber' AND t.status='aberto' GROUP BY c.id ORDER BY vencido DESC, devendo DESC`, hoje()) },
   estoque: { nome: 'Posição de estoque', descricao: 'Saldo e valor parado em cada produto', grupo: 'Estoque', periodo: false,
@@ -100,6 +102,12 @@ export const RELATORIOS: Record<string, Relatorio> = {
   perdas: { nome: 'Perdas e ajustes', descricao: 'Quebras, vencidos, uso interno e correções', grupo: 'Estoque', periodo: true,
     colunas: [col('quando', 'Data', 'data'), col('nome', 'Produto'), col('tipo', 'Motivo'), col('quantidade', 'Qtd.', 'qtd'), col('valor', 'Valor', 'dinheiro', { custo: true }), col('usuario', 'Quem lançou'), col('obs', 'Observação')],
     dados: (bd, de, ate) => bd.todos(`SELECT m.quando, p.nome, m.tipo, m.quantidade, ROUND(m.quantidade*m.custo4/100000.0) AS valor, u.nome AS usuario, m.obs FROM movimentos m JOIN produtos p ON p.id=m.produto_id LEFT JOIN usuarios u ON u.id=m.usuario_id WHERE m.tipo IN ('ajuste','perda','vencido','uso','inventario','bonificacao') AND m.quando BETWEEN ? AND ? ORDER BY m.id DESC`, de, fim(ate)) },
+  conferencias: { nome: 'Conferências de estoque', descricao: 'O que foi contado, a diferença, a causa e quem decidiu', grupo: 'Estoque', periodo: true, permissao: 'estoque.divergencias',
+    colunas: [col('fechada_em', 'Data', 'data'), col('nome', 'Produto'), col('sistema', 'Sistema', 'qtd'), col('contado', 'Contado', 'qtd'), col('diferenca', 'Diferença', 'qtd'), col('valor', 'Valor', 'dinheiro', { custo: true }), col('situacao', 'Situação'), col('causa', 'Causa'), col('contou', 'Quem contou'), col('decidiu', 'Quem decidiu'), col('obs', 'Observação')],
+    dados: (bd, de, ate) => bd.todos(`SELECT x.fechada_em, p.nome, k.sistema, k.contado, x.diferenca, x.valor, CASE x.status WHEN 'conferido' THEN 'Certo' WHEN 'acertado' THEN 'Estoque acertado' ELSE 'Saldo mantido' END AS situacao, x.causa,
+        (SELECT GROUP_CONCAT(DISTINCT u.nome) FROM conferencia_contagens t JOIN usuarios u ON u.id = t.usuario_id WHERE t.conferencia_id = x.id) AS contou, CASE x.status WHEN 'conferido' THEN NULL ELSE d.nome END AS decidiu, x.obs
+      FROM conferencias x JOIN produtos p ON p.id = x.produto_id JOIN conferencia_contagens k ON k.id = (SELECT MAX(id) FROM conferencia_contagens t WHERE t.conferencia_id = x.id) LEFT JOIN usuarios d ON d.id = x.fechada_por
+      WHERE x.status IN ('conferido','acertado','mantido') AND x.fechada_em BETWEEN ? AND ? ORDER BY x.id DESC`, de, fim(ate)).map((l) => ({ ...l, causa: l.causa && CAUSAS[l.causa as keyof typeof CAUSAS] })) },
   controlados: { nome: 'Livro de controlados e receituários', descricao: 'Entradas e saídas de produtos que exigem receita, com lote e documento', grupo: 'Fiscal e receituário', periodo: true, permissao: 'receitas.ver',
     colunas: [col('quando', 'Data', 'data'), col('produto', 'Produto'), col('registro_mapa', 'Reg. MAPA'), col('principio_ativo', 'Princípio ativo'), col('lote', 'Lote'), col('operacao', 'Operação'), col('entrada', 'Entrada', 'qtd'), col('saida', 'Saída', 'qtd'), col('saldo', 'Saldo', 'qtd'), col('documento', 'Receita / NF'), col('profissional', 'Profissional'), col('pessoa', 'Cliente / fornecedor'), col('doc', 'CPF/CNPJ')],
     dados: (bd, de, ate) => bd.todos(`SELECT m.quando, p.nome AS produto, p.registro_mapa, p.principio_ativo, l.lote, CASE m.tipo WHEN 'venda' THEN 'Venda' WHEN 'compra' THEN 'Compra' WHEN 'implantacao' THEN 'Estoque inicial' WHEN 'cancelamento' THEN 'Venda cancelada' WHEN 'cancelamento_compra' THEN 'Compra cancelada' WHEN 'devolucao' THEN 'Devolução' WHEN 'ajuste' THEN 'Correção' WHEN 'perda' THEN 'Perda' WHEN 'vencido' THEN 'Descarte por validade' WHEN 'uso' THEN 'Uso interno' WHEN 'inventario' THEN 'Inventário' WHEN 'nota_saida' THEN 'Saída com nota' WHEN 'nota_cancelada' THEN 'Nota cancelada' WHEN 'bonificacao' THEN 'Bonificação' WHEN 'abertura' THEN 'Abertura de embalagem' ELSE m.tipo END AS operacao, MAX(m.quantidade,0) AS entrada, MAX(-m.quantidade,0) AS saida, m.saldo,
@@ -118,6 +126,7 @@ export function gerar(c: Contexto, id: string, de: string, ate: string) {
   const r = Object.hasOwn(RELATORIOS, id) ? RELATORIOS[id] : undefined;
   if (!r) throw new Erro('Relatório não encontrado.', 404);
   c.exigir(r.permissao ?? 'relatorios.ver');
+  if (r.tambem) c.exigir(r.tambem);
   if (de > ate) throw new Erro('A data inicial é maior que a final.');
   const colunas = r.colunas.filter((x) => !x.custo || c.pode('produtos.ver_custo'));
   const linhas = r.dados(c.bd, de, ate).map((l) => Object.fromEntries(colunas.map((x) => [x.chave, l[x.chave] ?? null])));
@@ -164,19 +173,20 @@ export function painel(c: Contexto) {
   const inicioMes = `${h.slice(0, 8)}01`;
   const antes = somaMeses(inicioMes, -1);
   const cfg = lerConfig(bd);
-  const r: Linha = {
-    geral, hoje: vendas(h, fim(h)), semana_passada: vendas(somaDias(h, -7), fim(somaDias(h, -7))), mes: vendas(inicioMes, fim(h)),
+  const r: Linha = { geral };
+  if (geral || c.pode('vendas.criar')) Object.assign(r, {
+    hoje: vendas(h, fim(h)), semana_passada: vendas(somaDias(h, -7), fim(somaDias(h, -7))), mes: vendas(inicioMes, fim(h)),
     // Compara com o mesmo trecho do mês anterior, não com o mês cheio.
     mes_anterior: vendas(antes, fim(somaMeses(h, -1))),
     dias: bd.todos(`SELECT substr(v.concluida_em,1,10) AS dia, SUM(v.total-v.devolvido) AS total, COUNT(*) AS n FROM vendas v WHERE ${V} ${meu} GROUP BY dia`, somaDias(h, -29), fim(h)),
-    entregas: bd.valor(`SELECT COUNT(*) FROM vendas WHERE entrega_status IN ('pendente','em_rota') AND status='concluida'`),
-    lembretes: bd.valor(`SELECT COUNT(*) FROM lembretes WHERE status='pendente' AND data <= ?`, h),
-  };
+  });
+  if (c.pode('entregas.gerir')) r.entregas = bd.valor(`SELECT COUNT(*) FROM vendas WHERE entrega_status IN ('pendente','em_rota') AND status='concluida'`);
+  if (c.pode('clientes.ver')) r.lembretes = bd.valor(`SELECT COUNT(*) FROM lembretes WHERE status='pendente' AND data <= ?`, h);
   if (geral) {
     r.top = bd.todos(`SELECT i.produto_id AS id, i.nome, SUM(${LIQ}) AS total FROM venda_itens i JOIN vendas v ON v.id=i.venda_id WHERE ${V} GROUP BY i.produto_id ORDER BY total DESC LIMIT 6`, inicioMes, fim(h));
     r.formas = bd.todos(`SELECT p.forma, SUM(p.valor) AS total FROM venda_pagamentos p JOIN vendas v ON v.id=p.venda_id WHERE ${V} GROUP BY p.forma ORDER BY total DESC`, inicioMes, fim(h));
   }
-  if (!c.pode('produtos.ver_custo')) for (const k of ['hoje', 'semana_passada', 'mes', 'mes_anterior']) delete r[k].custo;
+  if (!c.pode('produtos.ver_custo')) for (const k of ['hoje', 'semana_passada', 'mes', 'mes_anterior']) delete r[k]?.custo;
   if (c.pode('produtos.ver')) {
     r.acabando = c.pode('compras.gerir') ? sugestaoCompra(c, 60, 15).length : null;
     r.vencidos = bd.valor(`SELECT COUNT(*) FROM lotes WHERE quantidade > 0 AND validade < ?`, h);
@@ -188,6 +198,8 @@ export function painel(c: Contexto) {
     r.pagar_hoje = soma('pagar', 'vencimento <= ?', h);
     r.pagar_semana = soma('pagar', 'vencimento > ? AND vencimento <= ?', h, somaDias(h, 7));
   }
+  if (c.pode('estoque.inventario')) r.a_conferir = bd.valor(`SELECT COUNT(*) FROM conferencias WHERE status IN ('pendente','recontar')`);
+  if (c.pode('estoque.divergencias')) r.diferencas = bd.valor(`SELECT COUNT(*) FROM conferencias WHERE status = 'analise'`);
   if (c.pode('compras.gerir')) r.a_pedir = bd.valor(`SELECT COUNT(*) FROM pedidos_estoque WHERE status = 'sinalizado'`);
   if (c.pode('clientes.receber')) r.boletos_problema = bd.valor(`SELECT COUNT(*) FROM boletos WHERE status = 'recusado'`);
   if (c.pode('fiscal.emitir')) r.notas_problema = bd.valor(`SELECT COUNT(*) FROM notas WHERE status IN ('rejeitada','pendente')`);

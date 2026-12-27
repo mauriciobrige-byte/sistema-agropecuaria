@@ -1,5 +1,5 @@
 import { type Banco as TipoBanco, Banco, type Linha } from '../server/banco.ts';
-import { cifrar, montarUsuario } from '../server/autenticacao.ts';
+import { cifrar, montarUsuario, proximoCodigo, SQL_USUARIO } from '../server/autenticacao.ts';
 import { CONFIG_PADRAO, gravarConfig } from '../server/config.ts';
 import { agora, Contexto } from '../server/nucleo.ts';
 import * as caixa from '../server/servicos/caixa.ts';
@@ -10,8 +10,8 @@ const cache = new Map<string, string>();
 const cifra = (s: string) => cache.get(s) ?? (cache.set(s, cifrar(s)), cache.get(s)!);
 
 export function usuario(bd: TipoBanco, nome: string, perfil: string, x: Linha = {}) {
-  const id = bd.inserir('usuarios', { nome, login: nome.toLowerCase(), senha: cifra('senha-forte'), pin: cifra('2580'), perfil_id: bd.valor('SELECT id FROM perfis WHERE nome=?', perfil), criado_em: agora(), ...x });
-  return montarUsuario(bd.um('SELECT u.*, p.nome AS perfil, p.permissoes, p.desconto_max AS perfil_desconto FROM usuarios u JOIN perfis p ON p.id=u.perfil_id WHERE u.id=?', id)!);
+  const id = bd.inserir('usuarios', { nome, codigo: proximoCodigo(bd), login: nome.toLowerCase(), senha: cifra('senha-forte'), pin: cifra('2580'), perfil_id: bd.valor('SELECT id FROM perfis WHERE nome=?', perfil), criado_em: agora(), ...x });
+  return montarUsuario(bd.um(`${SQL_USUARIO} WHERE u.id = ?`, id)!);
 }
 export function loja() {
   const bd = new Banco(':memory:');

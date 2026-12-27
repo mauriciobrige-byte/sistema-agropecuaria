@@ -3,7 +3,8 @@ import { somaDias } from '../../shared/numeros.ts';
 import type { Rotas } from '../app.ts';
 import { filtroBusca } from '../banco.ts';
 import { lerConfig } from '../config.ts';
-import { agora, hoje, naoAchou } from '../nucleo.ts';
+import { agora, hoje, naoAchou, type Contexto } from '../nucleo.ts';
+import * as conferencia from '../servicos/conferencia.ts';
 import * as compras from '../servicos/compras.ts';
 import * as estoque from '../servicos/estoque.ts';
 import { bool, curto, data, int, opc, periodo, pos, texto } from './comum.ts';
@@ -29,6 +30,18 @@ export function rotasEstoque({ bd, rota }: Rotas) {
     z.object({ itens: z.array(z.object({ produto_id: int, quantidade: pos, urgente: z.boolean().optional(), obs: curto.nullish() })).min(1).max(500) }));
   rota('PUT', '/pedidos-estoque', null, ({ c, corpo }) => estoque.mudarPedido(c, corpo.ids, corpo.status), z.object({ ids: z.array(int).min(1).max(500), status: z.enum(['sinalizado', 'pedido', 'cancelado']) }));
 
+  /* Conferência rotativa */
+  rota('GET', '/conferencias', 'estoque.inventario', ({ c }) => conferencia.paraContar(c));
+  rota('POST', '/conferencias/gerar', 'estoque.inventario', ({ c }) => conferencia.gerar(c, lerConfig(bd).estoque.conferencia_por_dia || 10));
+  rota('POST', '/conferencias', 'estoque.inventario', ({ c, corpo }) => conferencia.incluir(c, corpo.produto_id), z.object({ produto_id: int }));
+  rota('POST', '/conferencias/:id/contagem', 'estoque.inventario', ({ c, id, corpo }) => conferencia.contar(c, id, corpo.contado), z.object({ contado: pos }));
+  rota('GET', '/conferencias/diferencas', 'estoque.divergencias', ({ c }) => conferencia.paraAnalisar(c));
+  rota('GET', '/conferencias/resultados', 'estoque.divergencias', ({ c, q }) => { const p = periodo(q); return conferencia.resultados(c, p.de, p.ate); });
+  rota('GET', '/conferencias/:id', 'estoque.divergencias', ({ c, id }) => conferencia.detalhe(c, id));
+  rota('POST', '/conferencias/:id/decidir', 'estoque.divergencias', ({ c, id, corpo }) => conferencia.decidir(c, id, corpo), z.object({ acao: z.enum(['acertar', 'manter', 'recontar', 'retirar']), causa: curto.nullish(), obs: curto.nullish() }));
+
+  /** Quem só conta não vê o saldo do sistema ao lado da contagem. */
+  const asCegas = (c: Contexto, x: any) => { if (!c.pode('estoque.divergencias')) delete x.sistema; if (!c.pode('produtos.ver_custo')) delete x.custo4; return x; };
   rota('GET', '/inventarios', 'estoque.inventario', () => bd.todos('SELECT i.*, c.nome AS categoria, u.nome AS usuario, (SELECT COUNT(*) FROM inventario_itens x WHERE x.inventario_id = i.id) AS contados FROM inventarios i LEFT JOIN categorias c ON c.id = i.categoria_id LEFT JOIN usuarios u ON u.id = i.usuario_id ORDER BY i.id DESC LIMIT 50'));
   rota('POST', '/inventarios', 'estoque.inventario', ({ c, corpo }) => ({ id: bd.inserir('inventarios', { ...corpo, criado_em: agora(), usuario_id: c.usuario.id }) }), z.object({ nome: curto.min(2), categoria_id: int.nullish() }));
   rota('GET', '/inventarios/:id', 'estoque.inventario', ({ c, id }) => {
@@ -37,7 +50,7 @@ export function rotasEstoque({ bd, rota }: Rotas) {
     const cat = i.categoria_id ? 'AND p.categoria_id = ?' : '';
     return {
       ...i,
-      itens: bd.todos('SELECT x.*, p.nome, p.codigo, p.unidade, p.custo4 FROM inventario_itens x JOIN produtos p ON p.id = x.produto_id WHERE x.inventario_id = ? ORDER BY x.contado_em DESC', id).map((x) => { if (!c.pode('produtos.ver_custo')) delete x.custo4; return x; }),
+      itens: bd.todos('SELECT x.*, p.nome, p.codigo, p.unidade, p.custo4 FROM inventario_itens x JOIN produtos p ON p.id = x.produto_id WHERE x.inventario_id = ? ORDER BY x.contado_em DESC', id).map((x) => asCegas(c, x)),
       faltam: bd.todos(`SELECT p.id, p.codigo, p.nome, p.local, p.unidade FROM produtos p WHERE p.ativo = 1 AND p.controla_estoque = 1 ${cat} AND NOT EXISTS (SELECT 1 FROM inventario_itens x WHERE x.inventario_id = ? AND x.produto_id = p.id) ORDER BY p.local IS NULL, p.local, p.nome LIMIT 1000`, ...(i.categoria_id ? [i.categoria_id, id] : [id])),
     };
   });

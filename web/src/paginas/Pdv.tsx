@@ -13,7 +13,7 @@ import { FormCliente } from './Clientes.tsx';
 
 type Prod = { id: number; nome: string; codigo: string; unidade: string; preco: number; preco_atacado: number | null; qtd_atacado: number | null; estoque: number; disponivel: number; controla_estoque: number; fracionado: number; exige_receita: TipoReceita; promocao: Promocao | null; carencia: string | null; indicacao: string | null; local: string | null; proximo_lote: { lote: string; validade: string | null } | null };
 type Item = { chave: string; p: Prod; quantidade: number; preco: number | null };
-type Cli = { id: number; nome: string; doc?: string | null; telefone?: string | null; limite: number; devendo: number; vencido: number; bloqueado: number; credito: number; prazo_dias: number; propriedade?: string | null; autorizados?: string | null };
+type Cli = { id: number; nome: string; doc?: string | null; telefone?: string | null; /** Sem permissão para ver o fiado, estes três não chegam. */ limite?: number; devendo?: number; vencido?: number; bloqueado: number; credito: number; prazo_dias: number; propriedade?: string | null; autorizados?: string | null };
 type Carrinho = { chave: string; itens: Item[]; cliente: Cli | null; desconto: number; frete: number; obs: string; retirado_por: string; vendedor_id: number | null; doc_nota: string; entrega: { data: string; endereco: string } | null; orcamento_id: number | null };
 
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
@@ -25,7 +25,7 @@ const precoDe = (i: Item) => i.preco ?? precoAutomatico(i.p, i.quantidade).preco
 const totalDe = (i: Item) => totalItem(precoDe(i), i.quantidade);
 
 /**
- * O computador pode estar aberto no acesso de qualquer pessoa da loja: quem vai vender digita o próprio PIN.
+ * O computador pode estar aberto no acesso de qualquer pessoa da loja: quem vai vender informa o próprio código e a senha.
  * A partir daí a tela inteira funciona com as permissões, o limite de desconto e a comissão dessa pessoa.
  */
 export function Vender() {
@@ -53,18 +53,15 @@ export function Vender() {
   );
 }
 function Identificar({ aoFechar, aoEntrar, dica }: { aoFechar: () => void; aoEntrar: (v: any) => void; dica: string }) {
-  const q = useDados<{ id: number; nome: string; tem_pin: number; vende: number }[]>('/vendedores');
-  const [id, setId] = useState<number | null>(null);
-  const [pin, setPin] = useState('');
+  const [codigo, setCodigo] = useState('');
+  const [senha, setSenha] = useState('');
   const [indo, setIndo] = useState(false);
-  const l = (q.data ?? []).filter((x) => x.vende);
-  const sem = l.filter((x) => !x.tem_pin);
   return (
-    <JanelaForm titulo="Quem está vendendo?" aoFechar={aoFechar} gravando={indo} botao="Vender com meu nome" aoGravar={async () => { if (!id) return avisarErro('Escolha o seu nome.'); setIndo(true); try { aoEntrar(await api('POST', '/vendedor', { id, pin })); } catch (e) { setPin(''); avisarErro(e); } finally { setIndo(false); } }}>
-      <div className="pilha">
-        <div className="nomes" role="group" aria-label="Quem está vendendo">{l.filter((x) => x.tem_pin).map((x) => <button key={x.id} type="button" className={`bt ${id === x.id ? 'on' : ''}`} aria-pressed={id === x.id} onClick={(e) => { setId(x.id); e.currentTarget.closest('form')?.querySelector('input')?.focus(); }}>{x.nome}</button>)}</div>
-        <Campo rotulo="Seu PIN" dica={dica}><Texto valor={pin} aoMudar={setPin} type="password" inputMode="numeric" autoComplete="off" maxLength={8} required /></Campo>
-        {sem.length > 0 && <p className="fraco mini">Sem PIN cadastrado: {sem.map((x) => x.nome).join(', ')}. Cada pessoa cria o seu clicando no próprio nome, no alto da tela, ou pede em Usuários.</p>}
+    <JanelaForm titulo="Quem está vendendo?" aoFechar={aoFechar} gravando={indo} botao="Vender com meu nome" aoGravar={async () => { setIndo(true); try { aoEntrar(await api('POST', '/vendedor', { codigo, senha })); } catch (e) { setSenha(''); avisarErro(e); } finally { setIndo(false); } }}>
+      <div className="form">
+        <Campo rotulo="Seu código" classe="c4"><Texto valor={codigo} aoMudar={setCodigo} autoComplete="off" autoCapitalize="none" autoFocus required /></Campo>
+        <Campo rotulo="Senha ou PIN" classe="c8"><Texto valor={senha} aoMudar={setSenha} type="password" autoComplete="new-password" required /></Campo>
+        <p className="fraco">{dica}</p>
       </div>
     </JanelaForm>
   );
@@ -241,8 +238,8 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
         </div>
         <div className="dirt">
           <button className="cli" onClick={() => setTela('cliente')}><UserRound size={20} />
-            <span className="cresce corta">{c.cliente ? <><b>{c.cliente.nome}</b><br /><span className="mini fraco">{c.cliente.propriedade || (c.cliente.limite ? `Limite livre: ${reais(Math.max(0, c.cliente.limite - c.cliente.devendo))}` : 'Sem limite de fiado')}</span></> : 'Escolher cliente'}</span>
-            {c.cliente && c.cliente.vencido > 0 && <span className="selo ruim">Deve {reais(c.cliente.vencido)} vencido</span>}<kbd>F3</kbd></button>
+            <span className="cresce corta">{c.cliente ? <><b>{c.cliente.nome}</b><br /><span className="mini fraco">{c.cliente.propriedade || (c.cliente.limite === undefined || c.cliente.devendo === undefined ? formataDoc(c.cliente.doc) : c.cliente.limite ? `Limite livre: ${reais(Math.max(0, c.cliente.limite - c.cliente.devendo))}` : 'Sem limite de fiado')}</span></> : 'Escolher cliente'}</span>
+            {!!c.cliente?.vencido && <span className="selo ruim">Deve {reais(c.cliente.vencido)} vencido</span>}<kbd>F3</kbd></button>
           <div className="itens">
             {!c.itens.length && <div className="vazio"><ShoppingCart size={30} />Os produtos da venda aparecem aqui.</div>}
             {c.itens.map((i) => {
@@ -335,7 +332,7 @@ function EscolherCliente({ atual, aoFechar, aoEscolher }: { atual: Cli | null; a
   if (cadastrar) return <FormCliente aoFechar={() => setCadastrar(false)} aoSalvar={async (id, nome) => { const r = await pegar(`/clientes?q=${encodeURIComponent(nome)}&tam=50`); aoEscolher(r.itens.find((x: Cli) => x.id === id) ?? null); }} />;
   return (
     <Janela titulo="Cliente da venda" aoFechar={aoFechar} rodape={<>{atual && <button className="bt" onClick={() => aoEscolher(null)}>Vender sem cliente</button>}{pode('clientes.editar') && <button className="bt pri" onClick={() => setCadastrar(true)}><Plus size={16} />Novo cliente</button>}</>}>
-      <div style={{ minHeight: 300 }}><Escolher<Cli> url="/clientes" placeholder="Nome, telefone, CPF ou fazenda" autoFocus aoEscolher={aoEscolher} detalhe={(x) => (x.vencido > 0 ? <span className="ruim">deve {reais(x.vencido)} vencido</span> : x.propriedade ?? formataDoc(x.doc))} /></div>
+      <div style={{ minHeight: 300 }}><Escolher<Cli> url="/clientes" placeholder="Nome, telefone, CPF ou fazenda" autoFocus aoEscolher={aoEscolher} detalhe={(x) => (x.vencido ? <span className="ruim">deve {reais(x.vencido)} vencido</span> : x.propriedade ?? formataDoc(x.doc))} /></div>
     </Janela>
   );
 }
@@ -359,7 +356,7 @@ function Desconto({ subtotal, atual, aoFechar, aoSalvar }: { subtotal: number; a
 }
 
 function Mais({ c, aoFechar, aoSalvar }: { c: Carrinho; aoFechar: () => void; aoSalvar: (x: Partial<Carrinho>) => void }) {
-  const vs = useDados<{ id: number; nome: string }[]>('/vendedores');
+  const vs = useDados<{ id: number; nome: string }[]>(usePode()('vendas.ver_todas') ? '/vendedores' : null);
   const { eu } = useSessao();
   const pode = usePode();
   const [d, setD] = useState({ frete: c.frete, obs: c.obs, retirado_por: c.retirado_por, vendedor_id: c.vendedor_id, doc_nota: c.doc_nota, entrega: c.entrega });
@@ -471,7 +468,7 @@ function Pagar({ total, cliente, pedido, chave, aoFechar, aoConcluir, pedirClien
           {forma === 'credito' && <Campo rotulo="Parcelas no cartão"><Lista valor={parcelas} aoMudar={(x) => setParcelas(Number(x))} opcoes={Array.from({ length: 12 }, (_, i) => [i + 1, i ? `${i + 1}x de ${reais(v / (i + 1))}` : 'À vista'])} /></Campo>}
           {(forma === 'debito' || forma === 'credito') && <p className="fraco">Passe o cartão na maquininha e conclua depois de aprovado.</p>}
           {forma === 'prazo' && cliente && <>
-            <div className="lista-def num"><div><span>Limite</span><span>{reais(cliente.limite)}</span></div><div><span>Já deve</span><span className={cliente.vencido ? 'ruim' : ''}>{reais(cliente.devendo)}</span></div><div><span>Fica devendo</span><b className={cliente.devendo + v > cliente.limite ? 'ruim' : ''}>{reais(cliente.devendo + v)}</b></div></div>
+            {cliente.limite === undefined || cliente.devendo === undefined ? <p className="fraco">O sistema confere o limite do cliente ao concluir.</p> : <div className="lista-def num"><div><span>Limite</span><span>{reais(cliente.limite)}</span></div><div><span>Já deve</span><span className={cliente.vencido ? 'ruim' : ''}>{reais(cliente.devendo)}</span></div><div><span>Fica devendo</span><b className={cliente.devendo + v > cliente.limite ? 'ruim' : ''}>{reais(cliente.devendo + v)}</b></div></div>}
             <div className="form"><Campo rotulo="Parcelas" classe="c4"><Lista valor={parcelas} aoMudar={(x) => setParcelas(Number(x))} opcoes={Array.from({ length: 24 }, (_, i) => [i + 1, `${i + 1}x`])} /></Campo><Campo rotulo="Primeiro vencimento" classe="c8"><Texto type="date" min={hojeIso()} valor={venc} aoMudar={(x) => x && setVenc(x)} /></Campo></div>
             <div className="linha"><button type="button" className="bt p" onClick={() => setVenc(somaDias(hojeIso(), 30))}>30 dias</button><button type="button" className="bt p" onClick={() => setVenc(somaDias(hojeIso(), 60))}>60 dias</button><button type="button" className="bt p" onClick={() => setVenc(somaMeses(hojeIso(), 6))}>Safra (6 meses)</button></div>
             {parcelas > 1 && <p className="fraco mini num">{datas.map((d) => `${dataBr(d.data)}: ${reais(d.valor)}`).join('  ·  ')}</p>}

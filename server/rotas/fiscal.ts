@@ -4,6 +4,7 @@ import { OPERACOES_NOTA, type OperacaoNota } from '../../shared/regras.ts';
 import type { Rotas } from '../app.ts';
 import { filtroBusca } from '../banco.ts';
 import { Erro, naoAchou } from '../nucleo.ts';
+import { exigirVer } from '../servicos/vendas.ts';
 import { curto, int, opc, periodo, pos } from './comum.ts';
 
 const COLUNAS = 'n.id, n.modelo, n.finalidade, n.venda_id, n.provedor, n.ambiente, n.status, n.numero, n.serie, n.chave, n.protocolo, n.mensagem, n.url_danfe, n.url_xml, n.url_qrcode, n.url_consulta, n.url_cce, n.valor, n.tentativas, n.destinatario, n.criada_em, n.autorizada_em, n.cancelada_em, n.xml IS NOT NULL AS tem_xml';
@@ -18,6 +19,11 @@ export function rotasFiscal({ bd, rota, fiscal }: Rotas) {
     if (!c.pode('fiscal.emitir')) c.exigir('vendas.criar');
     const n = bd.um(`SELECT ${COLUNAS} FROM notas n WHERE n.id = ?`, id);
     if (!n) throw naoAchou('Nota');
+    if (!c.pode('fiscal.emitir')) {
+      const v = n.venda_id && bd.um('SELECT * FROM vendas WHERE id = ?', n.venda_id);
+      if (v) exigirVer(c, v);
+      else c.exigir('fiscal.emitir');
+    }
     return n;
   });
   const resumo = (n: any) => ({ id: n.id, status: n.status, mensagem: n.mensagem, url_danfe: n.url_danfe });
@@ -66,7 +72,10 @@ export function rotasFiscal({ bd, rota, fiscal }: Rotas) {
     nome: curto.min(2), cfop: cod.regex(/^5\d{3}$/, 'CFOP dentro do estado começa com 5'), cfop_fora: cod.regex(/^6\d{3}$/, 'CFOP fora do estado começa com 6'), icms_cst: cod.regex(/^\d{2,3}$/), icms_aliquota: pos.max(10_000), icms_reducao: pos.max(10_000), codigo_beneficio: opc,
     pis_cst: cod.regex(/^\d{2}$/), pis_aliquota: pos.max(10_000), cofins_cst: cod.regex(/^\d{2}$/), cofins_aliquota: pos.max(10_000), ibscbs_cst: opc, ibscbs_classificacao: opc, ibs_uf_aliquota: pos.max(10_000), ibs_mun_aliquota: pos.max(10_000), cbs_aliquota: pos.max(10_000),
   });
-  rota('GET', '/perfis-fiscais', null, () => bd.todos('SELECT f.*, (SELECT COUNT(*) FROM produtos p WHERE p.perfil_fiscal_id = f.id) AS produtos FROM perfis_fiscais f ORDER BY f.id'));
+  rota('GET', '/perfis-fiscais', null, ({ c }) => {
+    if (!c.pode('config.gerir') && !c.pode('compras.gerir')) c.exigir('produtos.editar');
+    return bd.todos('SELECT f.*, (SELECT COUNT(*) FROM produtos p WHERE p.perfil_fiscal_id = f.id) AS produtos FROM perfis_fiscais f ORDER BY f.id');
+  });
   rota('POST', '/perfis-fiscais', 'config.gerir', ({ corpo }) => ({ id: bd.inserir('perfis_fiscais', corpo) }), perfil);
   rota('PUT', '/perfis-fiscais/:id', 'config.gerir', ({ c, id, corpo }) => {
     bd.atualizar('perfis_fiscais', id, corpo);

@@ -18,7 +18,7 @@ npm run build
 npm run demo
 ```
 
-Abra http://localhost:3333 e entre com `admin`, senha `demonstracao`, PIN `2580`. É uma loja fictícia, com vendas de três anos para os comparativos. Para experimentar a venda com PIN, use Ana (`1111`) ou Bruno (`2222`). Cada `npm run demo` recomeça do zero e não mexe nos dados reais.
+Abra http://localhost:3333 e entre com o código `101`, senha `demonstracao`. É uma loja fictícia, com vendas de três anos para os comparativos. Para ver o que cada função enxerga, entre com `102` (Ana, caixa), `103` (Bruno, vendas) ou `104` (Carla, estoque), com a mesma senha. Cada `npm run demo` recomeça do zero e não mexe nos dados reais.
 
 ## Usar na loja (Windows)
 
@@ -38,16 +38,16 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 | Área | Funções |
 |---|---|
 | Caixa | Leitor de código de barras, atalhos de teclado, `3*enxada`, granel por peso ou por valor, etiqueta de balança, várias formas de pagamento, Pix com QR Code e valor, venda em espera, orçamento, repetir compra, troco |
-| Venda por PIN | O computador pode estar aberto no acesso de qualquer pessoa: em **Vender**, quem atende aperta F10, digita o próprio PIN e vende com o seu nome, limite de desconto e comissão. Ao terminar, a tela volta para quem estava logado |
+| Cada um vende no seu nome | O computador pode estar aberto no acesso de qualquer pessoa: em **Vender**, quem atende aperta F10, digita o próprio código e senha e vende com o seu nome, limite de desconto e comissão. Ao terminar, a tela volta para quem estava logado |
 | Agropecuária | Saco que abre sozinho quando o granel acaba, lote e validade (sai primeiro o que vence primeiro, e o vencido é barrado), receita obrigatória por produto, livro de controlados, carência na tela, rastreio de quem comprou um lote, pós-venda (repor ração, repetir dose) |
 | Fiado | Limite por cliente, prazo de safra, juros e multa, bloqueio por atraso, pagamento parcial, extrato e cobrança pelo WhatsApp, quem retirou |
 | Boletos | Emissão pelo Asaas a partir da venda, da ficha do cliente ou em lote, envio pelo WhatsApp, baixa automática quando o cliente paga, cancelamento automático se ele pagar na loja |
-| Estoque | Validade, estoque baixo, lista de **produtos a pedir** que o estoquista sinaliza e quem compra envia ao fornecedor (sai sozinha quando a nota entra), custo médio, sugestão de compra com pedido pelo WhatsApp, perdas, inventário por categoria no celular |
+| Estoque | Validade, estoque baixo, lista de **produtos a pedir** que o estoquista sinaliza e quem compra envia ao fornecedor (sai sozinha quando a nota entra), custo médio, sugestão de compra com pedido pelo WhatsApp, perdas, **conferência diária às cegas** dos produtos com mais risco de desvio, inventário por categoria no celular |
 | Notas de entrada | Mercadoria pelo XML da nota ou digitada, e notas de despesa que vão direto para contas a pagar. Do XML saem produtos, lote, custo com IPI, ST e frete, conversão de fardo em unidade e parcelas |
 | Financeiro | Contas a pagar e receber, leitura do código de barras dos boletos de fornecedores, contas mensais, entradas e saídas, previsão de caixa, resultado do mês, sangria, suprimento e fechamento cego |
 | Fiscal | NFC-e e NF-e de venda, NF-e sem venda (devolução ao fornecedor, brinde, conserto, demonstração), devolução, cancelamento, carta de correção, inutilização, XML do mês para o contador |
 | Gestão | Painel, comparativo de vendas mês a mês e ano a ano em tabela e gráfico, comissões por pessoa e por venda, relatórios com exportação para Excel, curva ABC, entregas, promoções, atacado |
-| Segurança | Seis perfis editáveis com 33 permissões, liberação por PIN do gerente, auditoria, backup diário |
+| Segurança | Entrada por código e senha, seis perfis editáveis com 36 permissões e ajuste individual por pessoa, liberação na hora por quem tem a permissão, auditoria, backup diário |
 
 ## Trazer os dados do MaxData (ou de outro sistema)
 
@@ -58,11 +58,26 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 
 Use os dois sistemas em paralelo por alguns dias antes de desligar o antigo.
 
-## Vender com PIN
+## Código, senha e permissões
 
-Cada pessoa cria o próprio PIN clicando no seu nome, no alto da tela, ou o administrador define em **Usuários**. A venda, a comissão e a auditoria ficam no nome de quem digitou o PIN. O dinheiro entra no caixa de quem está logado; se essa pessoa não opera caixa, entra no de quem vendeu.
+Em **Usuários**, cada pessoa recebe um código (101, 102...) e uma senha provisória, que ela troca no primeiro acesso. Quem já entrava com nome de usuário continua podendo usá-lo.
+
+O perfil preenche as permissões, e você marca ou desmarca o que quiser só para aquela pessoa. Vale na hora. O que não foi liberado não aparece no menu e também é recusado pelo servidor. Quem cuida dos usuários não consegue dar a ninguém mais do que tem.
+
+Para vender no computador que está no acesso de outra pessoa, digite seu código e senha em **Vender** (F10). A venda, a comissão e a auditoria ficam no seu nome. O dinheiro entra no caixa de quem está logado; se essa pessoa não opera caixa, entra no de quem vendeu. O PIN é opcional: um atalho mais curto que a senha, que serve só para vender e liberar, não para entrar.
 
 A comissão de cada pessoa é definida em **Usuários**. Mudar o percentual vale só para as próximas vendas.
+
+## Conferência de estoque
+
+Em **Estoque > Conferência**, o sistema monta todo dia uma lista curta (10 produtos, ajustável em **Configurações > Balança e estoque**):
+
+- **Entram primeiro:** diferença grande ou repetida nas últimas contagens, saldo negativo, muitos ajustes manuais, nunca contados e tempo vencido (30, 60 ou 120 dias, conforme o valor que o produto movimenta). Um em cada cinco é sorteado, para ninguém prever a lista.
+- **Contagem às cegas:** a tela não mostra o saldo nem diz se bateu. Diferença grande pede uma segunda contagem, por outra pessoa.
+- **Decisão separada:** nada muda no estoque até alguém com a permissão "Ver diferenças das contagens e acertar o estoque" analisar e escolher a causa. Quem contou não decide, a não ser que só exista essa pessoa com a permissão.
+- **Resultados:** quanto do estoque está certo, quanto faltou e sobrou, causas e produtos que mais erram.
+
+Quem conta ainda consegue ver o saldo na tela do produto, se tiver a permissão de consultar produtos. Para uma contagem totalmente às cegas, desmarque essa permissão.
 
 ## Boletos (Asaas)
 
@@ -94,7 +109,7 @@ Sem internet, a venda é registrada e a nota fica na fila, sendo enviada quando 
 ## Backup
 
 - Automático: uma cópia por dia em `dados/backups`, com as 30 últimas.
-- Manual: **Configurações > Backup**. Guarde fora do computador da loja, porque o automático fica no mesmo disco.
+- Manual: **Configurações > Backup**, só para quem tem essa permissão (de início, o Administrador). Guarde fora do computador da loja, porque o automático fica no mesmo disco.
 - Restaurar: feche o sistema, apague `loja.db-wal` e `loja.db-shm` se existirem, e troque `dados/loja.db` pela cópia (com esse mesmo nome).
 
 ## Senha perdida
@@ -102,7 +117,7 @@ Sem internet, a venda é registrada e a nota fica na fila, sendo enviada quando 
 No computador do sistema, dentro desta pasta:
 
 ```bash
-npm run senha -- usuario novaSenha
+npm run senha -- 101 novaSenha
 ```
 
 ## O que ainda não faz

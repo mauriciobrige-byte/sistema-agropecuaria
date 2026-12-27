@@ -11,12 +11,12 @@ async function api(bd: Banco) {
     return { status: r.statusCode, j: r.headers['content-type']?.toString().includes('json') ? r.json() : null, cookie: r.headers['set-cookie']?.toString().split(';')[0] };
   };
 }
-const entrar = async (a: Awaited<ReturnType<typeof api>>, login: string) => (await a('POST', '/entrar', { corpo: { login, senha: 'senha-forte' } })).cookie!;
+const entrar = async (a: Awaited<ReturnType<typeof api>>, login: string) => (await a('POST', '/entrar', { corpo: { codigo: login, senha: 'senha-forte' } })).cookie!;
 
 test('primeiro acesso só funciona uma vez e já entra com a demonstração', async () => {
   const a = await api(new Banco(':memory:'));
   assert.equal((await a('GET', '/inicio')).j.primeira_vez, true);
-  const corpo = { loja: 'Agro', nome: 'Dono', login: 'dono', senha: 'segredo-bom', pin: '2580', demo: true };
+  const corpo = { loja: 'Agro', nome: 'Dono', senha: 'segredo-bom', demo: true };
   assert.equal((await a('POST', '/primeiro-acesso', { corpo: { ...corpo, senha: '123' } })).status, 400);
   const r = await a('POST', '/primeiro-acesso', { corpo });
   assert.equal(r.status, 200);
@@ -56,9 +56,9 @@ test('venda com liberação por PIN do gerente', async () => {
   const r = await a('POST', '/vendas', { cookie, corpo });
   assert.deepEqual([r.status, r.j.codigo, r.j.permissao], [403, 'AUTORIZACAO', 'vendas.desconto_livre']);
   const quem = (await a('GET', '/autorizadores/vendas.desconto_livre', { cookie })).j.usuarios;
-  assert.deepEqual(quem.map((u: any) => u.nome), ['Dono']);
-  assert.equal((await a('POST', '/vendas', { cookie, corpo, cab: { 'x-autorizacao': `${quem[0].id}:0000` } })).status, 401);
-  const ok = await a('POST', '/vendas', { cookie, corpo, cab: { 'x-autorizacao': `${quem[0].id}:2580` } });
+  assert.deepEqual(quem, ['Dono']);
+  assert.equal((await a('POST', '/vendas', { cookie, corpo, cab: { 'x-autorizacao': 'dono:0000' } })).status, 401);
+  const ok = await a('POST', '/vendas', { cookie, corpo, cab: { 'x-autorizacao': 'dono:2580' } });
   assert.equal(ok.j.nota.status, 'autorizada');
   // caixa às cegas: o operador não vê quanto deveria ter
   assert.equal((await a('GET', '/caixa', { cookie })).j.aberto.esperado, null);
@@ -69,7 +69,7 @@ test('não dá para ficar sem administrador nem ver o token fiscal', async () =>
   const a = await api(l.bd);
   const cookie = await entrar(a, 'dono');
   const eu = (await a('GET', '/usuarios', { cookie })).j.usuarios[0];
-  assert.match((await a('PUT', `/usuarios/${eu.id}`, { cookie, corpo: { nome: 'Dono', login: 'dono', perfil_id: 3 } })).j.erro, /administrador ativo/);
+  assert.match((await a('PUT', `/usuarios/${eu.id}`, { cookie, corpo: { nome: 'Dono', perfil_id: 3 } })).j.erro, /administrador ativo/);
   const f = { provedor: 'focus', ambiente: 'homologacao', token: 'SEGREDO', emitir_nfce_auto: false, serie_nfce: '1', serie_nfe: '1', enviar_ibscbs: false, informacoes: '' };
   assert.equal((await a('PUT', '/config/fiscal', { cookie, corpo: f })).status, 200);
   for (const u of ['/config', '/eu', '/auditoria']) assert.doesNotMatch(JSON.stringify((await a('GET', u, { cookie })).j), /SEGREDO/);
@@ -80,6 +80,6 @@ test('senha errada seis vezes bloqueia', async () => {
   const l = loja();
   usuario(l.bd, 'Alvo', 'Caixa');
   const a = await api(l.bd);
-  for (let i = 0; i < 6; i++) assert.equal((await a('POST', '/entrar', { corpo: { login: 'alvo', senha: 'x' } })).status, 401);
-  assert.equal((await a('POST', '/entrar', { corpo: { login: 'alvo', senha: 'senha-forte' } })).status, 429);
+  for (let i = 0; i < 6; i++) assert.equal((await a('POST', '/entrar', { corpo: { codigo: 'alvo', senha: 'x' } })).status, 401);
+  assert.equal((await a('POST', '/entrar', { corpo: { codigo: 'alvo', senha: 'senha-forte' } })).status, 429);
 });

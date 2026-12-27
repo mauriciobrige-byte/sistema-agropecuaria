@@ -43,33 +43,33 @@ export function Venda() {
   const orc = v.status === 'orcamento' || v.status === 'convertido';
   return (
     <Pagina titulo={<>{orc ? 'Orçamento' : 'Venda'} {v.id} <Selo s={v.status} /></>} sub={`${dataHoraBr(v.concluida_em ?? v.criado_em)}, atendido por ${v.vendedor}`} acoes={<>
-      <button className="bt" onClick={() => imprimir(orc ? `orcamento/${v.id}` : `venda/${v.id}`)}><Printer size={16} />Imprimir</button>
+      <button className="bt" onClick={() => imprimir(orc ? `orcamento/${v.id}` : v.so_entrega ? `entrega/${v.id}` : `venda/${v.id}`)}><Printer size={16} />Imprimir</button>
       {v.status === 'orcamento' && <Link className="bt pri" to={`/vender?orcamento=${v.id}`}>Transformar em venda</Link>}
-      {!orc && <button className="bt" onClick={() => nav(`/vender?repetir=${v.id}`)}><RotateCcw size={16} />Repetir compra</button>}
-      {v.status === 'concluida' && <>
+      {!orc && !v.so_entrega && <button className="bt" onClick={() => nav(`/vender?repetir=${v.id}`)}><RotateCcw size={16} />Repetir compra</button>}
+      {v.status === 'concluida' && !v.so_entrega && <>
         {pode('clientes.receber') && v.titulos.some((t: any) => t.status === 'aberto') && <button className="bt" onClick={() => setTela('boleto')}><ScanBarcode size={16} />Gerar boleto</button>}
         {pode('vendas.devolver') && v.itens.some((i: any) => i.devolvido < i.quantidade) && <button className="bt" onClick={() => setTela('devolver')}><Undo2 size={16} />Troca ou devolução</button>}
         <button className="bt perigo" onClick={() => setTela('cancelar')}><XCircle size={16} />Cancelar</button></>}
     </>}>
       {v.cancelamento && <Faixa tipo="ruim">Cancelada em {dataHoraBr(v.cancelada_em)}: {v.cancelamento}</Faixa>}
       <div className="grade dois">
-        <section className="cartao rolagem" style={{ gridColumn: '1 / -1' }}><table><thead><tr><th>Produto</th><th className="dir">Quantidade</th><th className="dir">Preço</th><th className="dir">Total</th></tr></thead><tbody>
-          {v.itens.map((i: any) => <tr key={i.id}><td><Link to={`/produtos/${i.produto_id}`}>{i.nome}</Link><div className="mini fraco">Cód. {i.codigo}{i.lotes && ` · Lote ${i.lotes}`}{i.devolvido > 0 && <span className="ruim"> · Devolvido {qtd(i.devolvido)}</span>}</div></td><td className="dir num">{qtd(i.quantidade)} {i.unidade}</td><td className="dir num">{reais(i.preco)}{i.preco < i.preco_tabela && <div className="mini fraco"><s>{reais(i.preco_tabela)}</s></div>}</td><td className="dir num forte">{reais(i.bruto)}</td></tr>)}
+        <section className="cartao rolagem" style={{ gridColumn: '1 / -1' }}><table><thead><tr><th>Produto</th><th className="dir">Quantidade</th>{!v.so_entrega && <><th className="dir">Preço</th><th className="dir">Total</th></>}</tr></thead><tbody>
+          {v.itens.map((i: any) => <tr key={i.id}><td><Link to={`/produtos/${i.produto_id}`}>{i.nome}</Link><div className="mini fraco">Cód. {i.codigo}{i.lotes && ` · Lote ${i.lotes}`}{i.devolvido > 0 && <span className="ruim"> · Devolvido {qtd(i.devolvido)}</span>}</div></td><td className="dir num">{qtd(i.quantidade)} {i.unidade}</td>{!v.so_entrega && <><td className="dir num">{reais(i.preco)}{i.preco < i.preco_tabela && <div className="mini fraco"><s>{reais(i.preco_tabela)}</s></div>}</td><td className="dir num forte">{reais(i.bruto)}</td></>}</tr>)}
         </tbody></table></section>
-        <Cartao titulo="Valores"><div className="lista-def num">
+        {!v.so_entrega && <Cartao titulo="Valores"><div className="lista-def num">
           <div><span>Subtotal</span><span>{reais(v.subtotal)}</span></div>{v.desconto > 0 && <div><span>Desconto</span><span>−{reais(v.desconto)}</span></div>}{v.frete > 0 && <div><span>Frete</span><span>{reais(v.frete)}</span></div>}
           <div className="total"><span>Total</span><span>{reais(v.total)}</span></div>
           {v.pagamentos.map((p: any) => <div key={p.id} className="sub"><span>{nomeForma(p.forma)}{p.parcelas > 1 && ` em ${p.parcelas}x`}{p.troco > 0 && ` (troco ${reais(p.troco)})`}</span><span>{reais(p.valor)}</span></div>)}
           {v.devolvido > 0 && <div><span>Devolvido</span><span className="ruim">−{reais(v.devolvido)}</span></div>}
           {v.custo !== undefined && !orc && <div><span className="fraco">Lucro bruto</span><span className="fraco">{reais(v.total - v.devolvido - v.custo)}</span></div>}
-        </div></Cartao>
+        </div></Cartao>}
         <Cartao titulo="Cliente e entrega">
           <div className="lista-def"><div><span>Cliente</span><span>{v.cliente ? <Link to={`/clientes/${v.cliente_id}`}>{v.cliente}</Link> : 'Não identificado'}</span></div>{v.cliente_doc && <div><span>CPF/CNPJ</span><span>{formataDoc(v.cliente_doc)}</span></div>}{v.retirado_por && <div><span>Retirado por</span><span>{v.retirado_por}</span></div>}{v.entrega_status && <div><span>Entrega em {dataBr(v.entrega_data)}</span><span>{v.entrega_endereco} <Selo s={v.entrega_status} /></span></div>}{v.obs && <div><span>Observação</span><span>{v.obs}</span></div>}{v.valido_ate && <div><span>Válido até</span><span>{dataBr(v.valido_ate)}</span></div>}
             {v.titulos.map((t: any) => <div key={t.id}><span>Parcela {t.parcela}, vence {dataBr(t.vencimento)}</span><span className="num">{reais(t.valor)} <Selo s={t.status} /></span></div>)}
             {v.receitas.map((r: any) => <div key={r.id}><span>{RECEITAS[r.tipo as 'agronomica']}</span><span>N. {r.numero}, {r.profissional} ({r.registro})</span></div>)}</div>
           {v.status === 'orcamento' && v.cliente_fone && <a className="bt" style={{ marginTop: 12 }} target="_blank" rel="noreferrer" href={linkWhats(v.cliente_fone, `Olá, ${v.cliente.split(' ')[0]}! Segue o orçamento ${v.id} da ${eu.config.empresa.nome}:\n\n${v.itens.map((i: any) => `${qtd(i.quantidade)} ${i.unidade} ${i.nome}: ${reais(i.bruto)}`).join('\n')}\n${v.desconto ? `Desconto: ${reais(v.desconto)}\n` : ''}\nTotal: ${reais(v.total)}\nVálido até ${dataBr(v.valido_ate)}`)}><MessageCircle size={17} />Enviar no WhatsApp</a>}
         </Cartao>
-        {!orc && <Cartao titulo="Nota fiscal">
+        {!orc && !v.so_entrega && <Cartao titulo="Nota fiscal">
           <div className="pilha">
             {v.notas.filter((n: any) => n.status !== 'descartada').map((n: any) => <div key={n.id} className="pilha p"><div className="linha"><b>{n.modelo === '65' ? 'NFC-e' : 'NF-e'} {n.numero}</b>{n.finalidade === 'devolucao' && <span className="selo">Devolução</span>}<Selo s={n.status} />{n.ambiente !== 'producao' && <span className="selo alerta">Sem valor fiscal</span>}</div>{n.mensagem && <span className="mini fraco">{n.mensagem}</span>}<div className="linha">{n.url_danfe && <a className="bt p" href={n.url_danfe} target="_blank" rel="noreferrer">Abrir DANFE</a>}{['pendente', 'rejeitada', 'processando'].includes(n.status) && pode('fiscal.emitir') && <button className="bt p" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', `/notas/${n.id}/reenviar`])}>Tentar de novo</button>}</div></div>)}
             {!nota && v.status === 'concluida' && (pode('fiscal.emitir') ? <div className="linha"><button className="bt" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', '/notas', { venda_id: v.id, modelo: '65' }])}><FileText size={16} />Emitir NFC-e</button><button className="bt" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', '/notas', { venda_id: v.id, modelo: '55' }])}><FileText size={16} />Emitir NF-e</button></div> : <span className="fraco">Sem nota emitida.</span>)}
@@ -133,7 +133,7 @@ export function Entregas() {
         <div className="linha entre"><b>{v.cliente ?? 'Cliente não identificado'}</b><Selo s={v.entrega_status} /></div>
         <div>{v.entrega_endereco}{v.propriedade && v.propriedade !== v.entrega_endereco && `, ${v.propriedade}`}</div><div className="fraco mini pre">{v.itens}</div>{v.obs && <Faixa>{v.obs}</Faixa>}
         <div className="fraco mini">{v.entregue_em ? `Entregue em ${dataHoraBr(v.entregue_em)}` : `Marcada para ${dataBr(v.entrega_data)}`}{v.entregador && `, com ${v.entregador}`}</div>
-        <div className="linha"><Link className="bt p" to={`/vendas/${v.id}`}>Venda {v.id}</Link><button className="bt p" onClick={() => imprimir(`entrega/${v.id}`)}><Printer size={15} />Romaneio</button>{v.telefone && <a className="bt p" target="_blank" rel="noreferrer" href={linkWhats(v.telefone, 'Olá! Sua entrega está a caminho.')}><MessageCircle size={15} />Avisar</a>}
+        <div className="linha">{pode('vendas.criar') ? <Link className="bt p" to={`/vendas/${v.id}`}>Venda {v.id}</Link> : <span className="fraco mini">Venda {v.id}</span>}<button className="bt p" onClick={() => imprimir(`entrega/${v.id}`)}><Printer size={15} />Romaneio</button>{v.telefone && <a className="bt p" target="_blank" rel="noreferrer" href={linkWhats(v.telefone, 'Olá! Sua entrega está a caminho.')}><MessageCircle size={15} />Avisar</a>}
           {pode('entregas.gerir') && v.entrega_status === 'pendente' && <button className="bt p" onClick={() => { setSai(v); setQuem(v.entregador ?? ''); }}>Saiu para entrega</button>}{pode('entregas.gerir') && v.entrega_status !== 'entregue' && <button className="bt p pri" onClick={() => g.mutate(['PUT', `/entregas/${v.id}`, { status: 'entregue' }])}>Entregue</button>}</div>
       </section>)}</div> : <section className="cartao"><Vazio>Nenhuma entrega aqui. Para criar uma, marque “Entregar esta venda” na tela de venda.</Vazio></section>}</Estado>
       {sai && <JanelaForm titulo="Quem vai levar?" botao="Saiu para entrega" aoFechar={() => setSai(null)} gravando={g.isPending} aoGravar={() => g.mutate(['PUT', `/entregas/${sai.id}`, { status: 'em_rota', entregador: quem }], { onSuccess: () => setSai(null) })}><Campo rotulo="Entregador"><Texto valor={quem} aoMudar={setQuem} /></Campo></JanelaForm>}

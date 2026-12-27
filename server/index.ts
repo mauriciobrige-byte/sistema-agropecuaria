@@ -2,6 +2,7 @@ import { networkInterfaces } from 'node:os';
 import { criarApp } from './app.ts';
 import { Banco } from './banco.ts';
 import { hoje } from './nucleo.ts';
+import { rotinaDiaria } from './servicos/conferencia.ts';
 
 const bd = new Banco(process.env.BANCO || 'dados/loja.db');
 const { app, fiscal, boletos } = await criarApp(bd, { log: true });
@@ -13,6 +14,7 @@ for (const i of Object.values(networkInterfaces()).flat()) if (i?.family === 'IP
 console.log('\n  Deixe esta janela aberta enquanto a loja estiver funcionando.\n');
 
 let ultimoBackup = '';
+let ultimaLista = '';
 let ocupado = false;
 async function rotina() {
   if (ocupado) return;
@@ -21,6 +23,10 @@ async function rotina() {
     if (ultimoBackup !== hoje()) {
       bd.backup(hoje());
       ultimoBackup = hoje();
+    }
+    if (ultimaLista !== hoje()) {
+      rotinaDiaria(bd);
+      ultimaLista = hoje();
     }
     // Uma fila com defeito não pode parar a outra.
     for (const fila of [() => fiscal.processarFila(), () => boletos.rotina()]) await fila().catch((e) => console.error('Rotina automática:', e));

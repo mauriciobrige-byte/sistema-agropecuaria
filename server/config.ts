@@ -11,7 +11,7 @@ export const CONFIG_PADRAO = {
   },
   balanca: { digitos_codigo: 5, conteudo: 'preco' as 'preco' | 'peso' },
   financeiro: { multa: 200, juros_mes: 100, carencia_dias: 3, taxa_debito: 150, taxa_credito: 350, imposto_venda: 0 },
-  estoque: { alerta_validade_dias: 60, atualizar_preco_na_compra: false },
+  estoque: { alerta_validade_dias: 60, atualizar_preco_na_compra: false, conferencia_por_dia: 10, conferencia_a: 30, conferencia_b: 60, conferencia_c: 120, conferencia_valor: 5000, conferencia_pct: 500 },
   fiscal: {
     provedor: 'simulado' as 'simulado' | 'focus', ambiente: 'homologacao' as 'homologacao' | 'producao', token: '',
     emitir_nfce_auto: false, serie_nfce: '1', serie_nfe: '1', enviar_ibscbs: false, informacoes: '',

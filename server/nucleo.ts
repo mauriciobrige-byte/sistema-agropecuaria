@@ -15,7 +15,9 @@ export class Erro extends Error {
 }
 export const naoAchou = (o: string) => new Erro(`${o} não encontrado(a).`, 404, 'NAO_ENCONTRADO');
 
-export type Usuario = { id: number; nome: string; login: string; perfil: string; permissoes: Set<string>; desconto_max: number; trocar_senha: boolean };
+export type Usuario = { id: number; nome: string; codigo: number; login: string; perfil: string; /** Administrador: tudo liberado, sem ajuste individual. */ admin: boolean; permissoes: Set<string>; desconto_max: number; trocar_senha: boolean };
+/** Autor das ações automáticas. */
+export const SISTEMA: Usuario = { id: null as unknown as number, nome: 'Sistema', codigo: 0, login: '', perfil: '', admin: false, permissoes: new Set(), desconto_max: 0, trocar_senha: false };
 
 // Usa o fuso do computador da loja (MT, MS, AM e outros não seguem Brasília). Servidor em UTC cai em Brasília.
 const DO_SISTEMA = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -25,14 +27,14 @@ const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short',
 export const agora = (minutos = 0) => fmt.format(new Date(Date.now() + minutos * 60_000)).replace(',', '');
 export const hoje = () => agora().slice(0, 10);
 
-/** Quem está fazendo a operação. Um gerente pode liberar uma ação pontual com o PIN dele. */
+/** Quem está fazendo a operação. Um gerente pode liberar uma ação pontual com o código e a senha dele. */
 export class Contexto {
   bd: Banco;
   usuario: Usuario;
   autorizador: Usuario | null;
-  /** De quem é a gaveta. Muda quando alguém vende com o próprio PIN no computador de outra pessoa. */
+  /** De quem é a gaveta. Muda quando alguém vende com o próprio código no computador de outra pessoa. */
   dono_caixa: number;
-  /** Quem está logado no computador. Só difere de `usuario` na venda por PIN. */
+  /** Quem está logado no computador. Só difere de `usuario` na venda com identificação. */
   logado: Usuario;
   constructor(bd: Banco, usuario: Usuario, autorizador: Usuario | null = null) {
     this.bd = bd;

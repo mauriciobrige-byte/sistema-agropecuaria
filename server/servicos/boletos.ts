@@ -5,7 +5,7 @@ import { encargos } from '../../shared/regras.ts';
 import { linhaDoBoleto, montarBarras } from '../../shared/boleto.ts';
 import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
-import { agora, Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
+import { agora, Contexto, Erro, hoje, naoAchou, SISTEMA } from '../nucleo.ts';
 import { baixar } from './fiado.ts';
 import { SemConexao } from './fiscal.ts';
 
@@ -173,7 +173,7 @@ export class Boletos {
   private pagar(b: Linha, valor: number, data: string, r: Partial<RetornoBoleto> = {}) {
     this.bd.transacao(() => {
       if (this.um(b.id).status === 'pago') return;
-      const c = new Contexto(this.bd, { id: null as unknown as number, nome: 'Sistema', login: '', perfil: '', permissoes: new Set(), desconto_max: 0, trocar_senha: false });
+      const c = new Contexto(this.bd, SISTEMA);
       const t = this.bd.um('SELECT * FROM titulos WHERE id = ?', b.titulo_id)!;
       const encargo = Math.max(0, valor - b.principal);
       const principal = t.status === 'aberto' ? Math.min(t.valor - t.pago, valor - encargo) : 0;

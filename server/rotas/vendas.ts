@@ -49,7 +49,10 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
       (SELECT GROUP_CONCAT(DISTINCT p.forma) FROM venda_pagamentos p WHERE p.venda_id = v.id) AS formas, (SELECT n.status || ':' || n.modelo FROM notas n WHERE n.venda_id = v.id AND n.finalidade='venda' AND n.status <> 'descartada' ORDER BY n.id DESC LIMIT 1) AS nota
       FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id WHERE ${onde.join(' AND ')} ORDER BY v.id DESC LIMIT 500`, ...args);
   });
-  rota('GET', '/vendas/:id', 'vendas.criar', ({ c, id }) => vendas.detalhe(c, id));
+  rota('GET', '/vendas/:id', null, ({ c, id }) => {
+    if (!c.pode('entregas.gerir')) c.exigir('vendas.criar');
+    return vendas.detalhe(c, id);
+  });
   rota('POST', '/vendas/:id/cancelar', 'vendas.cancelar', async ({ c, id, corpo }) => {
     const nota = bd.um(`SELECT id FROM notas WHERE venda_id = ? AND finalidade='venda' AND status = 'autorizada'`, id);
     if (nota) await fiscal.cancelar(c, nota.id, corpo.motivo);
@@ -75,9 +78,9 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   /* Entregas */
   rota('GET', '/entregas', null, ({ c, q }) => {
     if (!c.pode('entregas.gerir')) c.exigir('vendas.criar');
-    return bd.todos(`SELECT v.id, v.total, v.frete, v.entrega_status, v.entrega_data, v.entrega_endereco, v.entregador, v.entregue_em, v.obs, c.nome AS cliente, c.telefone, c.propriedade,
+    return bd.todos(`SELECT v.id, v.total, v.frete, v.vendedor_id, v.entrega_status, v.entrega_data, v.entrega_endereco, v.entregador, v.entregue_em, v.obs, c.nome AS cliente, c.telefone, c.propriedade,
       (SELECT GROUP_CONCAT(printf('%g', i.quantidade/1000.0) || ' ' || i.unidade || ' ' || i.nome, char(10)) FROM venda_itens i WHERE i.venda_id = v.id) AS itens
-      FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id WHERE v.status='concluida' AND ${q.feitas === '1' ? `v.entrega_status = 'entregue'` : `v.entrega_status IN ('pendente','em_rota')`} ORDER BY ${q.feitas === '1' ? 'v.entregue_em DESC' : 'v.entrega_data, v.id'} LIMIT 200`);
+      FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id WHERE v.status='concluida' ${c.pode('entregas.gerir') ? '' : `AND ${c.usuario.id} IN (v.vendedor_id, v.usuario_id)`} AND ${q.feitas === '1' ? `v.entrega_status = 'entregue'` : `v.entrega_status IN ('pendente','em_rota')`} ORDER BY ${q.feitas === '1' ? 'v.entregue_em DESC' : 'v.entrega_data, v.id'} LIMIT 200`).map((v) => { if (!c.pode('vendas.ver_todas') && v.vendedor_id !== c.usuario.id) delete v.total; return v; });
   });
   rota('PUT', '/entregas/:id', 'entregas.gerir', ({ c, id, corpo }) => {
     if (!bd.um('SELECT 1 FROM vendas WHERE id = ? AND entrega_status IS NOT NULL', id)) throw naoAchou('Entrega');
@@ -99,7 +102,7 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   const cego = (c: Contexto, r: any) => (c.pode('caixa.ver_todos') ? r : { ...r, esperado: null, diferenca: null, tipos: [], vendas: { n: r.vendas.n, total: null }, movimentos: r.movimentos.filter((m: any) => ['sangria', 'suprimento'].includes(m.tipo)) });
   rota('GET', '/caixa', null, ({ c }) => {
     const cx = caixa.caixaAberto(c);
-    // Quem vende com o próprio PIN usa a gaveta de quem está logado, sem ver os valores dela.
+    // Quem vende com o próprio código usa a gaveta de quem está logado, sem ver os valores dela.
     if (cx && cx.usuario_id !== c.usuario.id) return { aberto: { id: cx.id } };
     return { aberto: cx ? cego(c, caixa.resumo(c, cx.id)) : null };
   });
@@ -113,9 +116,10 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   rota('GET', '/caixas/:id', null, ({ c, id }) => cego(c, caixa.resumo(c, id)));
 
   /* Fiado */
-  rota('GET', '/clientes/:id/situacao', 'clientes.ver', ({ id }) => fiado.situacao(bd, id));
+  rota('GET', '/clientes/:id/situacao', 'clientes.ver_fiado', ({ id }) => fiado.situacao(bd, id));
   rota('POST', '/clientes/:id/receber', 'clientes.receber', ({ c, id, corpo }) => fiado.receber(c, { ...corpo, cliente_id: id }), z.object({ valor: int.min(1), forma, dispensar_juros: z.boolean().optional(), titulos: z.array(int).optional() }));
-  rota('GET', '/recebimentos/:id', 'clientes.ver', ({ id }) => {
+  rota('GET', '/recebimentos/:id', 'clientes.ver', ({ c, id }) => {
+    if (!fiado.veFiado(c)) c.exigir('clientes.ver_fiado');
     const r = bd.um('SELECT r.*, c.nome AS cliente, c.doc, c.telefone, u.nome AS usuario FROM recebimentos r JOIN clientes c ON c.id = r.cliente_id LEFT JOIN usuarios u ON u.id = r.usuario_id WHERE r.id = ?', id);
     if (!r) throw naoAchou('Recebimento');
     return { ...r, baixas: bd.todos('SELECT b.*, t.descricao, t.parcela, t.vencimento, t.valor - t.pago AS falta FROM baixas b JOIN titulos t ON t.id = b.titulo_id WHERE b.recebimento_id = ? ORDER BY b.id', id), emitido: hoje() };

@@ -11,7 +11,10 @@ import { comissoes, comissoesDe, compararVendas, fluxo, gerar, livroCaixa, paine
 import { curto, data, int, periodo, pos, texto } from './comum.ts';
 
 export function rotasFinanceiro({ bd, rota }: Rotas) {
-  rota('GET', '/categorias-financeiras', null, () => bd.todos('SELECT * FROM categorias_fin ORDER BY tipo, nome'));
+  rota('GET', '/categorias-financeiras', null, ({ c }) => {
+    if (!c.pode('compras.gerir')) c.exigir('financeiro.ver');
+    return bd.todos('SELECT * FROM categorias_fin ORDER BY tipo, nome');
+  });
   rota('POST', '/categorias-financeiras', 'financeiro.editar', ({ corpo }) => {
     if (bd.um('SELECT 1 FROM categorias_fin WHERE nome = ?', corpo.nome)) throw new Erro('Esta categoria já existe.');
     return { id: bd.inserir('categorias_fin', { ...corpo, tipo: corpo.grupo === 'receita' ? 'receber' : 'pagar' }) };
@@ -96,7 +99,7 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
   rota('GET', '/financeiro/resultado', 'financeiro.ver', ({ c, q }) => { const p = periodo(q); return resultado(c, p.de, p.ate); });
   rota('GET', '/financeiro/movimento', 'financeiro.ver', ({ c, q }) => { const p = periodo(q); return livroCaixa(c, p.de, p.ate); });
   rota('GET', '/painel', null, ({ c }) => painel(c));
-  rota('GET', '/relatorios', null, ({ c }) => Object.entries(RELATORIOS).filter(([, r]) => c.pode(r.permissao ?? 'relatorios.ver')).map(([id, r]) => ({ id, nome: r.nome, descricao: r.descricao, grupo: r.grupo, periodo: r.periodo })));
+  rota('GET', '/relatorios', null, ({ c }) => Object.entries(RELATORIOS).filter(([, r]) => c.pode(r.permissao ?? 'relatorios.ver') && (!r.tambem || c.pode(r.tambem))).map(([id, r]) => ({ id, nome: r.nome, descricao: r.descricao, grupo: r.grupo, periodo: r.periodo })));
   rota('GET', '/relatorios/comparar', 'relatorios.ver', ({ c, q }) => compararVendas(c, { vendedor_id: Number(q.vendedor) || null, categoria_id: Number(q.categoria) || null }));
   /** Quem não vê relatórios da loja enxerga só a própria comissão. */
   rota('GET', '/comissoes', 'vendas.criar', ({ c, q }) => { const p = periodo(q); return comissoes(c, p.de, p.ate); });

@@ -8,12 +8,13 @@ import { agora, Erro, hoje } from '../nucleo.ts';
 import { curto, periodo, pos } from './comum.ts';
 
 const pct = pos.max(10_000);
+const dias = pos.min(1).max(730);
 const SECOES = {
   empresa: z.object({ nome: curto.min(2), razao: curto, cnpj: curto, ie: curto, regime: z.enum(['1', '2', '3', '4']), telefone: curto, email: curto, cep: curto, logradouro: curto, numero: curto, bairro: curto, municipio: curto, uf: z.union([z.enum(UFS), z.literal('')]) }),
   vendas: z.object({ exigir_cliente_acima: pos, orcamento_dias: pos.max(365), pix_chave: curto, mensagem_cupom: curto, dias_atraso_bloqueio: pos.max(3650), validade_notificacao_dias: pos.min(1).max(365), validade_agronomica_dias: pos.max(365) }),
   balanca: z.object({ digitos_codigo: z.number().int().min(4).max(6), conteudo: z.enum(['preco', 'peso']) }),
   financeiro: z.object({ multa: pct, juros_mes: pct, carencia_dias: pos.max(365), taxa_debito: pct, taxa_credito: pct, imposto_venda: pct }),
-  estoque: z.object({ alerta_validade_dias: pos.min(1).max(730), atualizar_preco_na_compra: z.boolean() }),
+  estoque: z.object({ alerta_validade_dias: pos.min(1).max(730), atualizar_preco_na_compra: z.boolean(), conferencia_por_dia: pos.max(200), conferencia_a: dias, conferencia_b: dias, conferencia_c: dias, conferencia_valor: pos.min(1), conferencia_pct: pct.min(1) }),
   fiscal: z.object({ provedor: z.enum(['simulado', 'focus']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(200), emitir_nfce_auto: z.boolean(), serie_nfce: curto, serie_nfe: curto, enviar_ibscbs: z.boolean(), informacoes: z.string().max(1000) }),
   boletos: z.object({ provedor: z.enum(['simulado', 'asaas']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(400), avisar_cliente: z.boolean() }),
 } as const;
@@ -54,11 +55,11 @@ export function rotasGestao({ bd, rota }: Rotas) {
     const { de, ate } = periodo(q);
     return bd.todos(`SELECT a.*, u.nome AS usuario, x.nome AS autorizador FROM auditoria a LEFT JOIN usuarios u ON u.id = a.usuario_id LEFT JOIN usuarios x ON x.id = a.autorizador_id WHERE a.quando BETWEEN ? AND ? ${q.acao ? 'AND a.acao LIKE ?' : ''} ORDER BY a.id DESC LIMIT 500`, de, `${ate} 23:59:59`, ...(q.acao ? [`${q.acao}%`] : []));
   });
-  rota('POST', '/backup', 'config.gerir', ({ c }) => {
+  rota('POST', '/backup', 'config.backup', ({ c }) => {
     c.auditar('backup.baixar');
     if (!bd.backup(hoje())) throw new Erro('Backup indisponível neste ambiente.');
   });
-  rota('GET', '/backup', 'config.gerir', ({ res }) => {
+  rota('GET', '/backup', 'config.backup', ({ res }) => {
     const arq = bd.backup(hoje());
     if (!arq) throw new Erro('Backup indisponível neste ambiente.');
     res.header('content-type', 'application/octet-stream').header('content-disposition', `attachment; filename="backup-loja-${hoje()}.db"`);

@@ -66,7 +66,7 @@ function cabecalho(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar>) {
   // Orçamento fechado no caixa continua sendo venda de quem atendeu.
   const doOrcamento = d.orcamento_id ? c.bd.um('SELECT vendedor_id FROM vendas WHERE id = ?', d.orcamento_id)?.vendedor_id : null;
   const pedido = d.vendedor_id ?? doOrcamento ?? c.usuario.id;
-  if (pedido !== c.usuario.id && pedido !== doOrcamento) c.exigir('vendas.ver_todas', 'Para vender no nome de outra pessoa, ela precisa se identificar com o PIN dela.');
+  if (pedido !== c.usuario.id && pedido !== doOrcamento) c.exigir('vendas.ver_todas', 'Para vender no nome de outra pessoa, ela precisa se identificar com o código e a senha dela.');
   const u = c.bd.um('SELECT id, comissao FROM usuarios WHERE id = ? AND ativo = 1', pedido) ?? c.bd.um('SELECT id, comissao FROM usuarios WHERE id = ?', c.usuario.id)!;
   return {
     cliente_id: d.cliente_id, vendedor_id: u.id as number, comissao_pct: u.comissao as number, usuario_id: c.usuario.id, subtotal: m.subtotal, desconto: m.desconto, frete: m.frete, total: m.total,
@@ -299,15 +299,28 @@ export function devolverVenda(c: Contexto, d: Devolucao) {
   });
 }
 
+/** A própria venda, a de todos com permissão, a que vai entregar e o orçamento que vai receber no caixa. */
+export function exigirVer(c: Contexto, v: Linha): 'tudo' | 'entrega' {
+  if (v.vendedor_id === c.usuario.id || v.usuario_id === c.usuario.id || c.pode('vendas.ver_todas')) return 'tudo';
+  if (v.status === 'orcamento' && c.pode('caixa.operar')) return 'tudo';
+  // Quem entrega vê os produtos e o endereço, não o dinheiro.
+  if (v.entrega_status && c.pode('entregas.gerir')) return 'entrega';
+  c.exigir('vendas.ver_todas');
+  return 'tudo';
+}
 export function detalhe(c: Contexto, id: number) {
   const v = c.bd.um(`SELECT v.*, c.nome AS cliente, c.doc AS cliente_doc, c.telefone AS cliente_fone, u.nome AS vendedor, o.nome AS operador
     FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id JOIN usuarios o ON o.id = v.usuario_id WHERE v.id = ?`, id);
   if (!v) throw naoAchou('Venda');
-  if (v.vendedor_id !== c.usuario.id && v.usuario_id !== c.usuario.id && !c.pode('vendas.ver_todas') && !c.pode('entregas.gerir') && v.status !== 'orcamento') c.exigir('vendas.ver_todas');
+  const ve = exigirVer(c, v);
   if (!c.pode('produtos.ver_custo')) delete v.custo;
   const itens = c.bd.todos(`SELECT i.*, p.codigo, p.exige_receita, p.fracionado, (SELECT GROUP_CONCAT(l.lote || COALESCE(' (val. ' || strftime('%m/%Y', l.validade) || ')', ''), ', ') FROM venda_item_lotes x JOIN lotes l ON l.id = x.lote_id WHERE x.item_id = i.id) AS lotes
     FROM venda_itens i JOIN produtos p ON p.id = i.produto_id WHERE i.venda_id = ? ORDER BY i.id`, id);
   if (!c.pode('produtos.ver_custo')) for (const i of itens) delete i.custo4;
+  if (ve === 'entrega') {
+    for (const k of ['subtotal', 'desconto', 'total', 'devolvido', 'comissao_pct']) delete v[k];
+    return { ...v, itens: itens.map(({ preco: _p, preco_tabela: _t, bruto: _b, desconto: _d, total: _x, ...i }) => i), pagamentos: [], titulos: [], receitas: [], devolucoes: [], notas: [], so_entrega: true };
+  }
   return {
     ...v, itens, pagamentos: c.bd.todos('SELECT * FROM venda_pagamentos WHERE venda_id = ?', id), titulos: c.bd.todos('SELECT * FROM titulos WHERE venda_id = ? ORDER BY vencimento', id),
     receitas: c.bd.todos('SELECT * FROM receitas WHERE venda_id = ?', id), devolucoes: c.bd.todos('SELECT * FROM devolucoes WHERE venda_id = ?', id),

@@ -1,7 +1,8 @@
 import { dvEan } from '../shared/documentos.ts';
 import { somaDias } from '../shared/numeros.ts';
 import type { Forma } from '../shared/regras.ts';
-import { cifrar, montarUsuario } from './autenticacao.ts';
+import { cifrar, montarUsuario, proximoCodigo, SQL_USUARIO } from './autenticacao.ts';
+import { contar, gerar } from './servicos/conferencia.ts';
 import { type Banco, type Linha, normaliza } from './banco.ts';
 import { gravarConfig, lerConfig } from './config.ts';
 import { agora, Contexto, hoje } from './nucleo.ts';
@@ -99,7 +100,7 @@ function historico(bd: Banco, r: () => number, vendedores: number[], livres: Lin
 
 export function popularDemo(bd: Banco, usuario_id: number) {
   const r = sorteador(7);
-  const u = montarUsuario(bd.um('SELECT u.*, p.nome AS perfil, p.permissoes, p.desconto_max AS perfil_desconto FROM usuarios u JOIN perfis p ON p.id=u.perfil_id WHERE u.id=?', usuario_id)!);
+  const u = montarUsuario(bd.um(`${SQL_USUARIO} WHERE u.id = ?`, usuario_id)!);
   const c = new Contexto(bd, u);
   const cat = (n: string) => bd.valor('SELECT id FROM categorias WHERE nome = ?', n);
   const pf = bd.valor('SELECT MIN(id) FROM perfis_fiscais');
@@ -125,7 +126,7 @@ export function popularDemo(bd: Banco, usuario_id: number) {
   /* Vendas dos últimos 45 dias */
   if (!bd.valor(`SELECT COUNT(*) FROM usuarios WHERE login='ana.demo'`)) {
     for (const [nome, login, perfil, comissao, pin] of [['Ana (exemplo)', 'ana.demo', 'Caixa', 100, '1111'], ['Bruno (exemplo)', 'bruno.demo', 'Vendedor', 200, '2222'], ['Carla (exemplo)', 'carla.demo', 'Estoquista', 0, null]] as const) {
-      bd.inserir('usuarios', { nome, login, senha: cifrar(crypto.randomUUID()), pin: pin && cifrar(pin), perfil_id: bd.valor('SELECT id FROM perfis WHERE nome = ?', perfil), comissao, ativo: 1, criado_em: agora() });
+      bd.inserir('usuarios', { nome, codigo: proximoCodigo(bd), login, senha: cifrar(crypto.randomUUID()), pin: pin && cifrar(pin), perfil_id: bd.valor('SELECT id FROM perfis WHERE nome = ?', perfil), comissao, ativo: 1, criado_em: agora() });
     }
   }
   const vendedores = bd.todos(`SELECT id FROM usuarios WHERE login <> 'carla.demo'`).map((x) => x.id as number);
@@ -173,8 +174,14 @@ export function popularDemo(bd: Banco, usuario_id: number) {
   const contas = bd.todos(`SELECT id, vencimento FROM titulos WHERE tipo = 'receber' AND status = 'aberto' ORDER BY id DESC LIMIT 5`);
   if (contas.length) new Boletos(bd).criar(c, contas.map((t) => t.id), somaDias(hoje(), 5)); // O sistema registra sozinho ao abrir.
   const baixos = (estoqueBaixo(c) as Linha[]).filter((x) => x.sugerido > 0).slice(0, 3);
-  const carla = new Contexto(bd, montarUsuario(bd.um(`SELECT u.*, p.nome AS perfil, p.permissoes, p.desconto_max AS perfil_desconto FROM usuarios u JOIN perfis p ON p.id=u.perfil_id WHERE u.login='carla.demo'`)!));
+  const carla = new Contexto(bd, montarUsuario(bd.um(`${SQL_USUARIO} WHERE u.login = 'carla.demo'`)!));
   baixos.forEach((x, i) => sinalizar(carla, { produto_id: x.id, quantidade: x.sugerido, urgente: i === 0 }));
+  /* Uma lista de conferência já contada em parte, com diferenças para analisar. A Ana ganha só a permissão de contar, além das do perfil dela. */
+  bd.exec(`UPDATE usuarios SET ajustes = ? WHERE login = 'ana.demo'`, JSON.stringify({ mais: ['estoque.inventario'], menos: [] }));
+  const ana = new Contexto(bd, montarUsuario(bd.um(`${SQL_USUARIO} WHERE u.login = 'ana.demo'`)!));
+  gerar(carla, 10);
+  bd.todos(`SELECT x.id, p.estoque FROM conferencias x JOIN produtos p ON p.id = x.produto_id WHERE p.estoque >= 5000 ORDER BY x.id LIMIT 4`)
+    .forEach((x, i) => { contar(carla, x.id, x.estoque - [0, 3000, 1000, 0][i]!); if (i === 1) contar(ana, x.id, x.estoque - 3000); });
   const v = lerConfig(bd).vendas;
   if (!v.pix_chave) gravarConfig(bd, 'vendas', { ...v, pix_chave: 'exemplo@loja.com.br' });
 }

@@ -63,3 +63,6 @@ export const OPERACOES_NOTA = {
   outra: { nome: 'Outra saída', natureza: 'Outra saida de mercadoria', cfop: '5949', cfop_st: '5949', finalidade: 1, sai_estoque: true, dica: 'Confirme o CFOP com o contador.' },
 } as const;
 export type OperacaoNota = keyof typeof OPERACOES_NOTA;
+
+/** Por que a contagem não bateu com o sistema. */
+export const CAUSAS = { perda: 'Quebra, vazamento ou perda', venda: 'Saiu sem registrar a venda', entrada: 'Erro na entrada da nota', cadastro: 'Erro de unidade ou cadastro', lugar: 'Estava em outro lugar', desvio: 'Suspeita de desvio', desconhecida: 'Não descobrimos' } as const;

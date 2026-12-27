@@ -31,8 +31,8 @@ export type Rotas = {
 };
 
 export const COOKIE = 'sessao';
-/** Onde vale o passe de quem vende com o próprio PIN no computador de outra pessoa. */
-const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /pix', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id']);
+/** Onde vale o passe de quem vende com o próprio código no computador de outra pessoa. */
+const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /vendedores', 'GET /pix', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id']);
 
 export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Boletos; log?: boolean } = {}) {
   const app = Fastify({ logger: op.log ? { level: 'warn' } : false, bodyLimit: 15 * 1024 * 1024, trustProxy: process.env.PROXY === '1' });
@@ -66,7 +66,8 @@ export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Bolet
       method, url: `/api${url}`,
       handler: async (req, res) => {
         const u = usuarioDaSessao(bd, req.cookies[COOKIE]);
-        if (!u) throw new Erro('Entre com seu usuário e senha.', 401, 'SESSAO');
+        if (!u) throw new Erro('Entre com seu código e sua senha.', 401, 'SESSAO');
+        if (u.trocar_senha && !url.startsWith('/eu')) throw new Erro('Crie a sua senha para começar a usar o sistema.', 403, 'PROVISORIA');
         const passe = DE_VENDA.has(`${method} ${url}`) && (req.headers['x-vendedor'] as string | undefined);
         const c = new Contexto(bd, passe ? usuarioDoPasse(bd, req.cookies[COOKIE]!, passe) : u, autorizador(bd, req.headers['x-autorizacao'] as string | undefined));
         c.logado = u;

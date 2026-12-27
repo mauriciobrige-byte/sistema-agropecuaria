@@ -17,7 +17,7 @@ function Topo() {
   const e = useSessao().eu.config.empresa;
   return <div className="c"><h1>{e.nome}</h1>{e.razao && <div>{e.razao}</div>}{e.cnpj && <div>CNPJ {formataDoc(e.cnpj)}{e.ie && ` IE ${e.ie}`}</div>}{e.logradouro && <div>{e.logradouro}, {e.numero}, {e.bairro}, {e.municipio}/{e.uf}</div>}{e.telefone && <div>{formataFone(e.telefone)}</div>}</div>;
 }
-const Itens = ({ v }: { v: any }) => <table><tbody>{v.itens.map((i: any) => <tr key={i.id}><td style={{ width: '100%' }}>{i.codigo} {i.nome}<div className="num">{qtd(i.quantidade)} {i.unidade} x {numero2(i.preco)}</div>{i.lotes && <div>Lote {i.lotes}</div>}</td><td className="dir num" style={{ verticalAlign: 'bottom' }}>{numero2(i.bruto)}</td></tr>)}</tbody></table>;
+const Itens = ({ v }: { v: any }) => <table><tbody>{v.itens.map((i: any) => <tr key={i.id}><td style={{ width: '100%' }}>{i.codigo} {i.nome}<div className="num">{qtd(i.quantidade)} {i.unidade}{!v.so_entrega && ` x ${numero2(i.preco)}`}</div>{i.lotes && <div>Lote {i.lotes}</div>}</td><td className="dir num" style={{ verticalAlign: 'bottom' }}>{!v.so_entrega && numero2(i.bruto)}</td></tr>)}</tbody></table>;
 const Par = ({ a, b, c = '' }: { a: ReactNode; b: ReactNode; c?: string }) => <div className={`linha fixa entre num ${c}`} style={{ gap: 6 }}><span>{a}</span><span>{b}</span></div>;
 
 function Cupom({ entrega }: { entrega?: boolean }) {
@@ -34,7 +34,7 @@ function Cupom({ entrega }: { entrega?: boolean }) {
     <Par a={`Venda ${v.id}`} b={dataHoraBr(v.concluida_em)} /><div>Vendedor: {v.vendedor}</div>
     {v.cliente && <div>Cliente: {v.cliente}{v.cliente_doc && `, ${formataDoc(v.cliente_doc)}`}</div>}{entrega && <><div className="forte">{v.entrega_endereco}</div>{v.cliente_fone && <div>{formataFone(v.cliente_fone)}</div>}<div>Data: {dataBr(v.entrega_data)}</div></>}<hr />
     <Itens v={v} /><hr />
-    <Par a="Subtotal" b={numero2(v.subtotal)} />{v.desconto > 0 && <Par a="Desconto" b={`-${numero2(v.desconto)}`} />}{v.frete > 0 && <Par a="Frete" b={numero2(v.frete)} />}<Par c="tot" a="TOTAL R$" b={numero2(v.total)} />
+    {!v.so_entrega && <><Par a="Subtotal" b={numero2(v.subtotal)} />{v.desconto > 0 && <Par a="Desconto" b={`-${numero2(v.desconto)}`} />}{v.frete > 0 && <Par a="Frete" b={numero2(v.frete)} />}<Par c="tot" a="TOTAL R$" b={numero2(v.total)} /></>}
     {v.pagamentos.map((p: any) => <Par key={p.id} a={nomeForma(p.forma)} b={numero2(p.valor + p.troco)} />)}{v.pagamentos.some((p: any) => p.troco > 0) && <Par a="Troco" b={numero2(v.pagamentos.reduce((s: number, p: any) => s + p.troco, 0))} />}
     {v.titulos.length > 0 && <><hr /><div className="forte">Compra a prazo</div>{v.titulos.map((t: any) => <Par key={t.id} a={`Vence ${dataBr(t.vencimento)}`} b={numero2(t.valor)} />)}<div style={{ marginTop: 34, borderTop: '1px solid #000', textAlign: 'center' }}>{v.retirado_por || v.cliente}<br />Reconheço e pagarei esta dívida</div></>}
     {v.obs && <><hr /><div>{v.obs}</div></>}
@@ -81,6 +81,10 @@ function CaixaImp() {
   return <Folha pronto={!!c} tipo="cupom">{c && <><Topo /><hr /><div className="c forte">CAIXA {c.id}, {c.operador}</div><div>Abertura {dataHoraBr(c.aberto_em)}</div>{c.fechado_em && <div>Fechamento {dataHoraBr(c.fechado_em)}</div>}<hr /><Par a="Fundo de troco" b={numero2(c.abertura)} />{c.tipos.map((t: any) => <Par key={t.tipo + t.forma} a={`${MOV[t.tipo] ?? t.tipo} (${nomeForma(t.forma).toLowerCase()})`} b={numero2(t.valor)} />)}{c.contagem && <><hr /><div className="forte">Contagem</div>{Object.entries(c.contagem).map(([f, v]) => <Par key={f} a={nomeForma(f)} b={numero2(v as number)} />)}{c.diferenca !== null && <Par c="tot" a="Diferença" b={numero2(c.diferenca)} />}</>}{c.obs && <div>{c.obs}</div>}<div className="c" style={{ marginTop: 34, borderTop: '1px solid #000' }}>{c.operador}</div></>}</Folha>;
 }
 
+function ConferenciaImp() {
+  const l = useDados<any[]>('/conferencias').data;
+  return <Folha pronto={!!l} tipo="a4">{l && <div className="pilha"><Topo /><div className="linha entre"><h2>Conferência de estoque</h2><span>{dataHoraBr(new Date().toLocaleString('sv-SE'))}</span></div><table><thead><tr><th>Local</th><th>Código</th><th>Produto</th><th>Un.</th><th style={{ width: 110 }}>Contado</th></tr></thead><tbody>{l.filter((x) => !x.de_outra).map((x) => <tr key={x.id} style={{ height: 30 }}><td>{x.local}</td><td className="num">{x.codigo}</td><td>{x.nome}</td><td>{x.unidade}</td><td style={{ borderBottom: '1px solid #000' }} /></tr>)}</tbody></table><div style={{ marginTop: 30 }}>Contado por: ______________________________</div></div>}</Folha>;
+}
 function ContagemImp() {
   const { id } = useParams();
   const i = useDados<any>(`/inventarios/${id}`).data;
@@ -113,5 +117,5 @@ function Etiqueta({ id, w, h }: { id: string; w: number; h: number }) {
 }
 
 export function Imprimir() {
-  return <Routes><Route path="venda/:id" element={<Cupom />} /><Route path="entrega/:id" element={<Cupom entrega />} /><Route path="orcamento/:id" element={<Orcamento />} /><Route path="recibo/:id" element={<Recibo />} /><Route path="boleto/:id" element={<BoletoTeste />} /><Route path="extrato/:id" element={<Extrato />} /><Route path="caixa/:id" element={<CaixaImp />} /><Route path="contagem/:id" element={<ContagemImp />} /><Route path="etiquetas" element={<Etiquetas />} /></Routes>;
+  return <Routes><Route path="venda/:id" element={<Cupom />} /><Route path="entrega/:id" element={<Cupom entrega />} /><Route path="orcamento/:id" element={<Orcamento />} /><Route path="recibo/:id" element={<Recibo />} /><Route path="boleto/:id" element={<BoletoTeste />} /><Route path="extrato/:id" element={<Extrato />} /><Route path="caixa/:id" element={<CaixaImp />} /><Route path="contagem/:id" element={<ContagemImp />} /><Route path="conferencia" element={<ConferenciaImp />} /><Route path="etiquetas" element={<Etiquetas />} /></Routes>;
 }

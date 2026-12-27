@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, CalendarClock, ChevronRight, FileWarning, Flag, ScanBarcode, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
+import { AlertTriangle, Bell, CalendarClock, ChevronRight, ClipboardCheck, FileWarning, Flag, ScanBarcode, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { pct, reais } from '../../../shared/numeros.ts';
@@ -25,14 +25,14 @@ export function Painel() {
   const h = new Date().getHours();
   const s = (n: number, um: string, mais: string) => <><b className="num">{n}</b> {n === 1 ? um : mais}</>;
   return (
-    <Pagina titulo={`${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}, ${eu.nome.split(' ')[0]}`} sub={d?.geral === false ? 'Aqui estão as suas vendas.' : 'Como está a loja agora.'}>
+    <Pagina titulo={`${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}, ${eu.nome.split(' ')[0]}`} sub={!d ? '' : d.geral ? 'Como está a loja agora.' : d.hoje ? 'Aqui estão as suas vendas.' : 'O que precisa de você hoje.'}>
       <Estado q={q}>{d && <>
-        <div className="grade">
+        {d.hoje && <div className="grade">
           <div className="cartao dado"><span className="fraco">Vendas de hoje</span><b className="num">{reais(d.hoje.total)}</b><Compara agora={d.hoje.total} antes={d.semana_passada.total} com="que há uma semana" /></div>
           <div className="cartao dado"><span className="fraco">Atendimentos hoje</span><b className="num">{d.hoje.n}</b><span className="mini fraco">Ticket médio {reais(d.hoje.n ? d.hoje.total / d.hoje.n : 0)}</span></div>
           <div className="cartao dado"><span className="fraco">Vendas do mês</span><b className="num">{reais(d.mes.total)}</b><Compara agora={d.mes.total} antes={d.mes_anterior.total} com="que no mesmo período do mês passado" /></div>
           {d.mes.custo !== undefined && <div className="cartao dado"><span className="fraco">Lucro bruto do mês</span><b className="num">{reais(d.mes.total - d.mes.custo)}</b><span className="mini fraco">Margem de {pct(d.mes.total ? Math.round(((d.mes.total - d.mes.custo) / d.mes.total) * 1000) * 10 : 0)}</span></div>}
-        </div>
+        </div>}
         <div className="grade dois">
           <Cartao titulo="Precisa da sua atenção" dentro={false}>
             {d.notas_problema > 0 && <Alerta para="/notas?situacao=problema" icone={<FileWarning size={19} className="ruim" />}>{s(d.notas_problema, 'nota fiscal com problema', 'notas fiscais com problema')}</Alerta>}
@@ -43,11 +43,13 @@ export function Painel() {
             {d.vencendo > 0 && <Alerta para="/estoque?aba=validade" icone={<CalendarClock size={19} className="alerta" />}>{s(d.vencendo, 'lote perto de vencer', 'lotes perto de vencer')}</Alerta>}
             {d.acabando > 0 && <Alerta para="/estoque?aba=baixo" icone={<ShoppingCart size={19} className="alerta" />}>{s(d.acabando, 'produto com estoque baixo', 'produtos com estoque baixo')}</Alerta>}
             {d.a_pedir > 0 && <Alerta para="/estoque?aba=pedidos" icone={<Flag size={19} className="alerta" />}>{s(d.a_pedir, 'produto sinalizado para pedir', 'produtos sinalizados para pedir')}</Alerta>}
+            {d.diferencas > 0 && <Alerta para="/estoque?aba=conferencia&ver=diferencas" icone={<ClipboardCheck size={19} className="ruim" />}>{s(d.diferencas, 'diferença de estoque para analisar', 'diferenças de estoque para analisar')}</Alerta>}
+            {d.a_conferir > 0 && <Alerta para="/estoque?aba=conferencia" icone={<ClipboardCheck size={19} className="alerta" />}>{s(d.a_conferir, 'produto para conferir', 'produtos para conferir')}</Alerta>}
             {d.entregas > 0 && pode('entregas.gerir') && <Alerta para="/entregas" icone={<Truck size={19} />}>{s(d.entregas, 'entrega pendente', 'entregas pendentes')}</Alerta>}
             {d.lembretes > 0 && pode('clientes.ver') && <Alerta para="/lembretes" icone={<Bell size={19} />}>{s(d.lembretes, 'cliente para chamar', 'clientes para chamar')}: hora de repor ou repetir a dose</Alerta>}
-            {![d.notas_problema, d.vencidos, d.pagar_hoje?.n, d.receber_vencido?.n, d.vencendo, d.acabando, d.a_pedir, d.boletos_problema, d.entregas, d.lembretes].some((x) => x > 0) && <div className="vazio">Tudo em dia.</div>}
+            {![d.notas_problema, d.vencidos, d.pagar_hoje?.n, d.receber_vencido?.n, d.vencendo, d.acabando, d.a_pedir, d.diferencas, d.a_conferir, d.boletos_problema, d.entregas, d.lembretes].some((x) => x > 0) && <div className="vazio">Tudo em dia.</div>}
           </Cartao>
-          <Cartao titulo="Vendas nos últimos 30 dias" acoes={pode('relatorios.ver') && <Link className="bt p" to="/comparar">Comparar meses e anos</Link>}><BarrasPorDia dados={d.dias} de={per.de} ate={per.ate} /></Cartao>
+          {d.dias && <Cartao titulo="Vendas nos últimos 30 dias" acoes={pode('relatorios.ver') && <Link className="bt p" to="/comparar">Comparar meses e anos</Link>}><BarrasPorDia dados={d.dias} de={per.de} ate={per.ate} /></Cartao>}
           {d.top && <Cartao titulo="Mais vendidos do mês" acoes={<Link className="bt p" to="/relatorios/vendas_produto">Curva ABC</Link>}>{d.top.length ? <BarrasLista dados={d.top.map((x: any) => ({ chave: x.id, nome: x.nome, valor: x.total, texto: reais(x.total) }))} /> : <p className="fraco">Ainda sem vendas neste mês.</p>}</Cartao>}
           {d.formas && <Cartao titulo="Como os clientes pagaram no mês">{d.formas.length ? <BarrasLista dados={d.formas.map((x: any) => ({ chave: x.forma, nome: nomeForma(x.forma), valor: x.total, texto: reais(x.total) }))} /> : <p className="fraco">Ainda sem vendas neste mês.</p>}</Cartao>}
         </div>

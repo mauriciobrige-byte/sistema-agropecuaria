@@ -253,11 +253,11 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
     const r = await app.inject({ method: metodo as 'POST', url: `/api${url}`, headers: { 'x-app': '1', ...cab }, payload: corpo as any });
     return { status: r.statusCode, j: r.json(), cookie: r.headers['set-cookie']?.toString().split(';')[0] ?? '' };
   };
-  const cookie = (await chamar('POST', '/entrar', { login: 'caixa', senha: 'senha-forte' })).cookie;
+  const cookie = (await chamar('POST', '/entrar', { codigo: 'caixa', senha: 'senha-forte' })).cookie;
   await chamar('POST', '/caixa/abrir', { valor: 0 }, { cookie });
   const venda = { itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'pix', valor: 10_000 }] };
-  assert.equal((await chamar('POST', '/vendedor', { id: ana.id, pin: '9999' }, { cookie })).status, 401);
-  const passe = (await chamar('POST', '/vendedor', { id: ana.id, pin: '2580' }, { cookie })).j.passe;
+  assert.equal((await chamar('POST', '/vendedor', { codigo: 'ana', senha: '9999' }, { cookie })).status, 401);
+  const passe = (await chamar('POST', '/vendedor', { codigo: 'ana', senha: '2580' }, { cookie })).j.passe;
   const r = await chamar('POST', '/vendas', venda, { cookie, 'x-vendedor': passe });
   const v = l.bd.um('SELECT v.*, x.usuario_id AS gaveta FROM vendas v JOIN caixas x ON x.id = v.caixa_id WHERE v.id = ?', r.j.id)!;
   assert.deepEqual([v.vendedor_id, v.usuario_id, v.gaveta, v.comissao_pct], [ana.id, ana.id, cxa.id, 300]);
@@ -274,19 +274,19 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
   const f = await chamar('POST', '/vendas', { ...venda, orcamento_id: o.j.id }, { cookie });
   assert.equal(l.bd.valor('SELECT vendedor_id FROM vendas WHERE id = ?', f.j.id), ana.id);
   // A própria Ana, no acesso dela, abre a gaveta dela e vende.
-  const dela = (await chamar('POST', '/entrar', { login: 'ana', senha: 'senha-forte' })).cookie;
+  const dela = (await chamar('POST', '/entrar', { codigo: 'ana', senha: 'senha-forte' })).cookie;
   assert.equal((await chamar('POST', '/caixa/abrir', { valor: 0 }, { cookie: dela })).status, 200);
   assert.equal((await chamar('POST', '/vendas', venda, { cookie: dela })).status, 200);
   // O passe só vale no computador em que o PIN foi digitado, e só para vender.
   assert.equal((await chamar('POST', '/vendas', venda, { cookie: dela, 'x-vendedor': passe })).j.codigo, 'VENDEDOR');
   // Computador aberto no acesso do estoquista, que não vende: a venda e a gaveta são da Ana.
   usuario(l.bd, 'Zeca', 'Estoquista', { pin: null });
-  const est = (await chamar('POST', '/entrar', { login: 'zeca', senha: 'senha-forte' })).cookie;
+  const est = (await chamar('POST', '/entrar', { codigo: 'zeca', senha: 'senha-forte' })).cookie;
   assert.equal((await chamar('POST', '/vendas', venda, { cookie: est })).status, 403);
-  const p2 = (await chamar('POST', '/vendedor', { id: ana.id, pin: '2580' }, { cookie: est })).j.passe;
+  const p2 = (await chamar('POST', '/vendedor', { codigo: 'ana', senha: '2580' }, { cookie: est })).j.passe;
   const naoVende = l.bd.valor(`SELECT id FROM usuarios WHERE login = 'zeca'`);
   l.bd.exec('UPDATE usuarios SET pin = (SELECT pin FROM usuarios WHERE id = ?) WHERE id = ?', ana.id, naoVende);
-  assert.match((await chamar('POST', '/vendedor', { id: naoVende, pin: '2580' }, { cookie: est })).j.erro, /não permite vender/);
+  assert.match((await chamar('POST', '/vendedor', { codigo: 'zeca', senha: '2580' }, { cookie: est })).j.erro, /não tem permissão para vender/);
   const pelaAna = await chamar('POST', '/vendas', { ...venda, itens: [{ produto_id: p, quantidade: 1000 }] }, { cookie: est, 'x-vendedor': p2 });
   assert.equal(l.bd.valor('SELECT x.usuario_id FROM vendas v JOIN caixas x ON x.id = v.caixa_id WHERE v.id = ?', pelaAna.j.id), ana.id);
   // E vê só a própria comissão.
@@ -370,7 +370,7 @@ test('ligar o Asaas tira os boletos de teste do caminho; PIN pode ser criado sem
     const r = await app.inject({ method: metodo as 'POST', url: `/api${url}`, headers: { 'x-app': '1', cookie }, payload: corpo as any });
     return { status: r.statusCode, j: r.json(), cookie: r.headers['set-cookie']?.toString().split(';')[0] ?? '' };
   };
-  const { cookie } = await chamar('POST', '/entrar', { login: 'chefe', senha: 'senha-forte' });
+  const { cookie } = await chamar('POST', '/entrar', { codigo: 'chefe', senha: 'senha-forte' });
   assert.equal((await chamar('POST', '/boletos', { titulos: [t] }, cookie)).status, 200);
   const asaas = { provedor: 'asaas', ambiente: 'homologacao', avisar_cliente: false };
   assert.equal((await chamar('PUT', '/config/boletos', { ...asaas, token: '' }, cookie)).status, 400);
@@ -382,5 +382,5 @@ test('ligar o Asaas tira os boletos de teste do caminho; PIN pode ser criado sem
   assert.equal((await chamar('POST', '/eu/senha', { atual: 'errada', nova: '', pin: '4321' }, cookie)).status >= 400, true);
   assert.equal((await chamar('POST', '/eu/senha', { atual: 'senha-forte', nova: '', pin: '' }, cookie)).status >= 400, true);
   assert.equal((await chamar('POST', '/eu/senha', { atual: 'senha-forte', nova: '', pin: '4321' }, cookie)).status, 200);
-  assert.equal((await chamar('POST', '/entrar', { login: 'chefe', senha: 'senha-forte' })).status, 200);
+  assert.equal((await chamar('POST', '/entrar', { codigo: 'chefe', senha: 'senha-forte' })).status, 200);
 });

@@ -7,13 +7,18 @@ import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { importarProdutos, proximoCodigo, salvarProduto } from '../servicos/compras.ts';
 import { entrar } from '../servicos/estoque.ts';
-import { situacao } from '../servicos/fiado.ts';
+import { situacao, veFiado } from '../servicos/fiado.ts';
 import { promocaoVigente } from '../servicos/vendas.ts';
 import { bool, curto, data, int, opc, pagina, pos, texto, explicar } from './comum.ts';
 
 export function rotasCadastros({ bd, rota }: Rotas) {
   const semCusto = <T extends Linha>(c: Contexto, l: T) => {
     if (!c.pode('produtos.ver_custo')) for (const k of ['custo4', 'ultimo_custo4', 'margem']) delete (l as Linha)[k];
+    return l;
+  };
+  /** Sem essa permissão, a pessoa atende o cliente sem saber quanto ele deve. O limite continua sendo conferido na venda. */
+  const semDivida = (c: Contexto, l: Linha) => {
+    if (!veFiado(c)) for (const k of ['devendo', 'vencido', ...(c.pode('clientes.limite') ? [] : ['limite', 'prazo_dias'])]) delete l[k];
     return l;
   };
   const paraVenda = (c: Contexto, p: Linha) => {
@@ -119,7 +124,10 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     return { ...r, erros: [...erros, ...r.erros.map((e) => ({ ...e, linha: posicao[e.linha - 2]! }))].sort((a, b) => a.linha - b.linha) };
   }, z.object({ simular: z.boolean(), linhas: z.array(z.record(z.string(), z.any())).min(1).max(20_000) }));
 
-  rota('GET', '/categorias', null, () => bd.todos('SELECT c.*, (SELECT COUNT(*) FROM produtos p WHERE p.categoria_id = c.id AND p.ativo = 1) AS produtos FROM categorias c ORDER BY nome'));
+  rota('GET', '/categorias', null, ({ c }) => {
+    if (!c.pode('relatorios.ver')) c.exigir('produtos.ver');
+    return bd.todos('SELECT c.*, (SELECT COUNT(*) FROM produtos p WHERE p.categoria_id = c.id AND p.ativo = 1) AS produtos FROM categorias c ORDER BY nome').map((x) => semCusto(c, x));
+  });
   const categoria = z.object({ nome: curto.min(2), margem: pos.max(9900).nullish() });
   rota('POST', '/categorias', 'produtos.editar', ({ corpo }) => {
     if (bd.um('SELECT 1 FROM categorias WHERE nome = ?', corpo.nome)) throw new Erro('Esta categoria já existe.');
@@ -145,23 +153,25 @@ export function rotasCadastros({ bd, rota }: Rotas) {
   });
 
   /* Clientes */
-  rota('GET', '/clientes', 'clientes.ver', ({ q }) => {
+  rota('GET', '/clientes', 'clientes.ver', ({ c, q }) => {
     const f = filtroBusca('c.busca', q.q ?? '');
     const { limite, pular } = pagina(q, Number(q.tam) || 60);
-    const so = q.filtro === 'devendo' ? 'AND devendo > 0' : q.filtro === 'vencido' ? 'AND vencido > 0' : '';
+    const ve = veFiado(c);
+    const so = !ve ? '' : q.filtro === 'devendo' ? 'AND devendo > 0' : q.filtro === 'vencido' ? 'AND vencido > 0' : '';
     const base = `SELECT * FROM (SELECT c.id, c.nome, c.apelido, c.doc, c.telefone, c.municipio, c.uf, c.propriedade, c.atividade, c.limite, c.prazo_dias, c.bloqueado, c.credito, c.autorizados,
       COALESCE((SELECT SUM(valor-pago) FROM titulos t WHERE t.cliente_id=c.id AND t.tipo='receber' AND t.status='aberto'),0) AS devendo,
       COALESCE((SELECT SUM(valor-pago) FROM titulos t WHERE t.cliente_id=c.id AND t.tipo='receber' AND t.status='aberto' AND t.vencimento < ?),0) AS vencido
       FROM clientes c WHERE c.ativo = 1 AND ${f.sql}) WHERE 1=1 ${so}`;
-    return { total: bd.valor(`SELECT COUNT(*) FROM (${base})`, hoje(), ...f.args), itens: bd.todos(`${base} ORDER BY ${q.filtro ? 'vencido DESC, devendo DESC' : 'nome COLLATE NOCASE'} LIMIT ? OFFSET ?`, hoje(), ...f.args, Math.min(limite, 1000), pular) };
+    return { total: bd.valor(`SELECT COUNT(*) FROM (${base})`, hoje(), ...f.args), itens: bd.todos(`${base} ORDER BY ${ve && q.filtro ? 'vencido DESC, devendo DESC' : 'nome COLLATE NOCASE'} LIMIT ? OFFSET ?`, hoje(), ...f.args, Math.min(limite, 1000), pular).map((l) => semDivida(c, l)) };
   });
-  rota('GET', '/clientes/:id', 'clientes.ver', ({ id }) => {
-    const c = bd.um('SELECT * FROM clientes WHERE id = ?', id);
-    if (!c) throw naoAchou('Cliente');
+  rota('GET', '/clientes/:id', 'clientes.ver', ({ c, id }) => {
+    const cli = bd.um('SELECT * FROM clientes WHERE id = ?', id);
+    if (!cli) throw naoAchou('Cliente');
+    const ve = veFiado(c);
     return {
-      ...c, situacao: situacao(bd, id),
-      vendas: bd.todos(`SELECT id, concluida_em, total, devolvido, status, retirado_por FROM vendas WHERE cliente_id = ? AND status IN ('concluida','cancelada') ORDER BY id DESC LIMIT 50`, id),
-      recebimentos: bd.todos('SELECT * FROM recebimentos WHERE cliente_id = ? ORDER BY id DESC LIMIT 50', id),
+      ...semDivida(c, cli), situacao: ve ? situacao(bd, id) : null,
+      vendas: bd.todos(`SELECT id, concluida_em, total, devolvido, status, retirado_por FROM vendas WHERE cliente_id = ? AND status IN ('concluida','cancelada') ${c.pode('vendas.ver_todas') ? '' : `AND ${c.usuario.id} IN (vendedor_id, usuario_id)`} ORDER BY id DESC LIMIT 50`, id),
+      recebimentos: ve ? bd.todos('SELECT * FROM recebimentos WHERE cliente_id = ? ORDER BY id DESC LIMIT 50', id) : [],
       mais_comprados: bd.todos(`SELECT i.produto_id, i.nome, i.unidade, SUM(i.quantidade - i.devolvido) AS quantidade, MAX(v.concluida_em) AS ultima, COUNT(*) AS vezes FROM venda_itens i JOIN vendas v ON v.id = i.venda_id WHERE v.cliente_id = ? AND v.status = 'concluida' GROUP BY i.produto_id ORDER BY vezes DESC, ultima DESC LIMIT 12`, id),
       lembretes: bd.todos(`SELECT * FROM lembretes WHERE cliente_id = ? AND status = 'pendente' ORDER BY data`, id),
     };

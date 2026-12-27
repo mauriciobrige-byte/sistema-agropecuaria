@@ -15,6 +15,9 @@ export function titulosAbertos(bd: Banco, cliente_id: number) {
     });
 }
 
+/** Quem recebe a conta precisa saber o valor dela. */
+export const veFiado = (c: Contexto) => c.pode('clientes.ver_fiado') || c.pode('clientes.receber');
+
 export function situacao(bd: Banco, cliente_id: number) {
   const cli = bd.um('SELECT * FROM clientes WHERE id = ?', cliente_id);
   if (!cli) throw naoAchou('Cliente');
@@ -30,11 +33,12 @@ export function verificarCredito(c: Contexto, cliente_id: number, valor: number)
   const s = situacao(c.bd, cliente_id);
   const limiteDias = lerConfig(c.bd).vendas.dias_atraso_bloqueio;
   if (s.bloqueado) c.exigir('vendas.acima_limite', 'Este cliente está bloqueado para compras a prazo.');
+  const ve = veFiado(c);
   if (s.devendo + valor > s.limite) {
-    c.exigir('vendas.acima_limite', `A compra passa do limite do cliente. Limite ${reais(s.limite)}, já deve ${reais(s.devendo)}.`);
+    c.exigir('vendas.acima_limite', !ve ? 'A compra passa do limite do cliente.' : `A compra passa do limite do cliente. Limite ${reais(s.limite)}, já deve ${reais(s.devendo)}.`);
   }
   if (limiteDias > 0 && s.maior_atraso > limiteDias) {
-    c.exigir('vendas.acima_limite', `O cliente tem conta vencida há ${s.maior_atraso} dias (${reais(s.vencido)}).`);
+    c.exigir('vendas.acima_limite', !ve ? 'O cliente tem conta vencida.' : `O cliente tem conta vencida há ${s.maior_atraso} dias (${reais(s.vencido)}).`);
   }
 }
 

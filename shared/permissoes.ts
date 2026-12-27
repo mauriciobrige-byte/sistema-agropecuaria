@@ -19,11 +19,13 @@ export const GRUPOS_PERMISSAO = [
     ['produtos.editar', 'Cadastrar e alterar produtos, preços e promoções'],
     ['produtos.ver_custo', 'Ver custo e margem de lucro'],
     ['estoque.ajustar', 'Ajustar estoque, perdas e abrir sacos'],
-    ['estoque.inventario', 'Fazer inventário'],
+    ['estoque.inventario', 'Contar estoque (conferência e inventário)'],
+    ['estoque.divergencias', 'Ver diferenças das contagens e acertar o estoque'],
     ['compras.gerir', 'Lançar compras e importar XML'],
   ] },
   { grupo: 'Clientes', itens: [
     ['clientes.ver', 'Consultar clientes'],
+    ['clientes.ver_fiado', 'Ver quanto cada cliente deve, limite e pagamentos'],
     ['clientes.editar', 'Cadastrar e alterar clientes'],
     ['clientes.limite', 'Definir limite de crédito e bloqueio'],
     ['clientes.receber', 'Receber contas de clientes (fiado)'],
@@ -39,7 +41,8 @@ export const GRUPOS_PERMISSAO = [
     ['financeiro.editar', 'Lançar e baixar contas'],
     ['relatorios.ver', 'Ver relatórios e indicadores da loja'],
     ['usuarios.gerir', 'Gerenciar usuários e permissões'],
-    ['config.gerir', 'Alterar configurações e backup'],
+    ['config.gerir', 'Alterar configurações da loja'],
+    ['config.backup', 'Baixar a cópia de segurança (contém todos os dados)'],
     ['auditoria.ver', 'Ver o registro de ações (auditoria)'],
   ] },
 ] as const;
@@ -49,16 +52,21 @@ export const TODAS_PERMISSOES = GRUPOS_PERMISSAO.flatMap((g) => g.itens.map((i) 
 export const nomePermissao = (p: string) =>
   GRUPOS_PERMISSAO.flatMap((g) => g.itens as readonly (readonly [string, string])[]).find((i) => i[0] === p)?.[1] ?? p;
 
+/** O que a pessoa pode de fato: o perfil dela, mais o que ganhou, menos o que perdeu. */
+export type Ajustes = { mais: string[]; menos: string[] };
+export const permissoesDe = (perfil: readonly string[], a?: Ajustes | null): string[] =>
+  a ? [...new Set([...perfil, ...a.mais])].filter((p) => !a.menos.includes(p)) : [...perfil];
+
 export const PERFIS_PADRAO: { nome: string; descricao: string; permissoes: Permissao[]; desconto_max: number }[] = [
   { nome: 'Administrador', descricao: 'Dono da loja: acesso total', permissoes: TODAS_PERMISSOES, desconto_max: 10_000 },
   { nome: 'Gerente', descricao: 'Toca a loja, menos usuários e configurações', desconto_max: 2_000,
-    permissoes: TODAS_PERMISSOES.filter((p) => !['usuarios.gerir', 'config.gerir'].includes(p)) },
+    permissoes: TODAS_PERMISSOES.filter((p) => !['usuarios.gerir', 'config.gerir', 'config.backup'].includes(p)) },
   { nome: 'Caixa', descricao: 'Vende, recebe e emite nota', desconto_max: 300,
-    permissoes: ['vendas.criar', 'vendas.prazo', 'caixa.operar', 'produtos.ver', 'clientes.ver', 'clientes.editar', 'clientes.receber', 'fiscal.emitir'] },
+    permissoes: ['vendas.criar', 'vendas.prazo', 'caixa.operar', 'produtos.ver', 'clientes.ver', 'clientes.ver_fiado', 'clientes.editar', 'clientes.receber', 'fiscal.emitir'] },
   { nome: 'Vendedor', descricao: 'Vende e faz orçamentos', desconto_max: 500,
     permissoes: ['vendas.criar', 'caixa.operar', 'produtos.ver', 'clientes.ver', 'clientes.editar', 'entregas.gerir'] },
   { nome: 'Estoquista', descricao: 'Recebe mercadoria e cuida do estoque', desconto_max: 0,
     permissoes: ['produtos.ver', 'produtos.editar', 'produtos.ver_custo', 'estoque.ajustar', 'estoque.inventario', 'compras.gerir', 'entregas.gerir'] },
   { nome: 'Financeiro', descricao: 'Contas, notas e relatórios', desconto_max: 0,
-    permissoes: ['produtos.ver', 'produtos.ver_custo', 'vendas.ver_todas', 'caixa.ver_todos', 'clientes.ver', 'clientes.editar', 'clientes.limite', 'clientes.receber', 'clientes.perdoar_juros', 'financeiro.ver', 'financeiro.editar', 'fiscal.gerir', 'fiscal.emitir', 'receitas.ver', 'relatorios.ver', 'compras.gerir'] },
+    permissoes: ['produtos.ver', 'produtos.ver_custo', 'vendas.ver_todas', 'caixa.ver_todos', 'clientes.ver', 'clientes.ver_fiado', 'clientes.editar', 'clientes.limite', 'clientes.receber', 'clientes.perdoar_juros', 'financeiro.ver', 'financeiro.editar', 'fiscal.gerir', 'fiscal.emitir', 'receitas.ver', 'relatorios.ver', 'compras.gerir'] },
 ];

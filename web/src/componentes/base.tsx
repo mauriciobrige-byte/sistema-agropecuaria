@@ -148,7 +148,10 @@ export function Segmento<T extends string>({ valor, aoMudar, opcoes }: { valor: 
   return <div className="seg" role="group">{opcoes.map(([v, n]) => <button key={v} type="button" className={v === valor ? 'on' : ''} aria-pressed={v === valor} onClick={() => aoMudar(v)}>{n}</button>)}</div>;
 }
 export function Abas<T extends string>({ valor, aoMudar, opcoes }: { valor: T; aoMudar: (v: T) => void; opcoes: readonly (readonly [T, ReactNode])[] }) {
-  return <div className="abas" role="tablist">{opcoes.map(([v, n]) => <button key={v} role="tab" type="button" aria-selected={v === valor} className={v === valor ? 'on' : ''} onClick={() => aoMudar(v)}>{n}</button>)}</div>;
+  const ref = useRef<HTMLDivElement>(null);
+  // No celular a aba aberta pode estar fora da tela.
+  useEffect(() => { const c = ref.current; const b = c?.querySelector<HTMLElement>('.on'); if (c && b) c.scrollLeft += b.getBoundingClientRect().left - c.getBoundingClientRect().left - 40; }, [valor]);
+  return <div className="abas" role="tablist" ref={ref}>{opcoes.map(([v, n]) => <button key={v} role="tab" type="button" aria-selected={v === valor} className={v === valor ? 'on' : ''} onClick={() => aoMudar(v)}>{n}</button>)}</div>;
 }
 export function CampoBusca({ valor, aoMudar, placeholder, autoFocus }: { valor: string; aoMudar: (v: string) => void; placeholder: string; autoFocus?: boolean }) {
   return <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 460 }}><Search size={17} style={{ position: 'absolute', left: 12, top: 12, color: 'var(--tinta3)' }} /><input className="ent" style={{ paddingLeft: 36 }} value={valor} autoFocus={autoFocus} placeholder={placeholder} aria-label={placeholder} onChange={(e) => aoMudar(e.target.value)} /></div>;

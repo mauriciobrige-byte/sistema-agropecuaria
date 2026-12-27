@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { Permissao } from '../../../shared/permissoes.ts';
 import type { Config } from '../../../server/config.ts';
 
-export type Eu = { id: number; nome: string; login: string; perfil: string; permissoes: Permissao[]; desconto_max: number; trocar_senha: boolean; config: Omit<Config, 'fiscal' | 'boletos'> & { boletos: Omit<Config['boletos'], 'token'>; fiscal: Omit<Config['fiscal'], 'token'> & { configurado: boolean } } };
+export type Eu = { id: number; nome: string; codigo: number; perfil: string; permissoes: Permissao[]; desconto_max: number; trocar_senha: boolean; config: { empresa: Config['empresa']; vendas: Pick<Config['vendas'], 'pix_chave' | 'mensagem_cupom'>; boletos: Pick<Config['boletos'], 'provedor' | 'ambiente'>; fiscal: Pick<Config['fiscal'], 'provedor' | 'ambiente' | 'emitir_nfce_auto' | 'serie_nfce' | 'serie_nfe'> & { configurado: boolean } } };
 export const SessaoCtx = createContext<{ eu: Eu; recarregar: () => void; sair: () => void } | null>(null);
 export const useSessao = () => useContext(SessaoCtx)!;
 export const usePode = () => {

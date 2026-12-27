@@ -6,18 +6,19 @@ import { custoTotal, dataBr, dataHoraBr, qtd, reais, totalItem } from '../../../
 import { Abas, avisar, avisarErro, Campo, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, JanelaForm, Lista, Marcar, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { baixarArquivo, consulta, imprimir, paraCsv } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
+import { Conferencia } from './Conferencia.tsx';
 
-type Aba = 'baixo' | 'pedidos' | 'validade' | 'comprar' | 'movimento' | 'inventario';
+type Aba = 'conferencia' | 'baixo' | 'pedidos' | 'validade' | 'comprar' | 'movimento' | 'inventario';
 export function Estoque() {
   const pode = usePode();
   const [ps, setPs] = useSearchParams();
-  const abas = ([['baixo', 'Estoque baixo', 'produtos.ver'], ['pedidos', 'Produtos a pedir', 'produtos.ver'], ['comprar', 'Sugestão de compra', 'compras.gerir'], ['validade', 'Validade', 'produtos.ver'], ['inventario', 'Inventário', 'estoque.inventario'], ['movimento', 'Movimentação', 'produtos.ver']] as const).filter((a) => pode(a[2]));
+  const abas = ([['baixo', 'Estoque baixo', 'produtos.ver'], ['pedidos', 'Produtos a pedir', 'produtos.ver'], ['comprar', 'Sugestão de compra', 'compras.gerir'], ['validade', 'Validade', 'produtos.ver'], ['conferencia', 'Conferência', pode('estoque.inventario') ? 'estoque.inventario' : 'estoque.divergencias'], ['inventario', 'Inventário', 'estoque.inventario'], ['movimento', 'Movimentação', 'produtos.ver']] as const).filter((a) => pode(a[2]));
   const aba = (abas.some((a) => a[0] === ps.get('aba')) ? ps.get('aba') : abas[0]![0]) as Aba;
   const [ajuste, setAjuste] = useState(false);
   return (
     <Pagina titulo="Estoque" acoes={pode('estoque.ajustar') && <button className="bt" onClick={() => setAjuste(true)}>Ajustar ou lançar perda</button>}>
       <Abas valor={aba} aoMudar={(a) => setPs({ aba: a })} opcoes={abas.map((a) => [a[0], a[1]] as const)} />
-      {aba === 'baixo' ? <Baixo /> : aba === 'pedidos' ? <Pedidos /> : aba === 'comprar' ? <Comprar /> : aba === 'validade' ? <Validade /> : aba === 'inventario' ? <Inventarios /> : <Movimento />}
+      {aba === 'baixo' ? <Baixo /> : aba === 'pedidos' ? <Pedidos /> : aba === 'comprar' ? <Comprar /> : aba === 'validade' ? <Validade /> : aba === 'conferencia' ? <Conferencia /> : aba === 'inventario' ? <Inventarios /> : <Movimento />}
       {ajuste && <AjusteEstoque aoFechar={() => setAjuste(false)} />}
     </Pagina>
   );
@@ -157,6 +158,7 @@ function Inventarios() {
     {novo && <JanelaForm titulo="Nova contagem" botao="Começar" aoFechar={() => setNovo(null)} gravando={g.isPending} aoGravar={() => g.mutate(['POST', '/inventarios', { nome: novo.nome, categoria_id: novo.categoria_id ? Number(novo.categoria_id) : null }])}><div className="pilha"><Campo rotulo="Nome"><Texto valor={novo.nome} aoMudar={(nome) => setNovo({ ...novo, nome })} /></Campo><Campo rotulo="O que contar"><Lista vazio="Toda a loja" valor={novo.categoria_id} aoMudar={(categoria_id) => setNovo({ ...novo, categoria_id })} opcoes={(cats.data ?? []).map((c) => [c.id, c.nome])} /></Campo></div></JanelaForm>}</>;
 }
 function Contagem({ id, voltar }: { id: number; voltar: () => void }) {
+  const ve = usePode()('estoque.divergencias');
   const q = useDados<any>(`/inventarios/${id}`);
   const [p, setP] = useState<any>(null);
   const [n, setN] = useState<number | null>(null);
@@ -168,10 +170,10 @@ function Contagem({ id, voltar }: { id: number; voltar: () => void }) {
   const dif = i.itens.filter((x: any) => x.contado !== x.sistema);
   return (
     <>
-      <div className="linha entre"><div><h2>{i.nome} <Selo s={i.status} /></h2><span className="fraco">{i.categoria ?? 'Toda a loja'}: {i.itens.length} {i.itens.length === 1 ? 'contado' : 'contados'}{ab && `, faltam ${i.faltam.length}`}</span></div><div className="linha"><button className="bt" onClick={voltar}>Voltar</button>{ab && <button className="bt" onClick={() => imprimir(`contagem/${id}`)}><Printer size={16} />Folha para contar</button>}{ab && <button className="bt pri" disabled={!i.itens.length || fim.isPending} onClick={() => confirm(`Concluir? ${dif.length} produtos com diferença serão ajustados. Os não contados ficam como estão.`) && fim.mutate(['POST', `/inventarios/${id}/concluir`])}>Concluir e ajustar</button>}</div></div>
+      <div className="linha entre"><div><h2>{i.nome} <Selo s={i.status} /></h2><span className="fraco">{i.categoria ?? 'Toda a loja'}: {i.itens.length} {i.itens.length === 1 ? 'contado' : 'contados'}{ab && `, faltam ${i.faltam.length}`}</span></div><div className="linha"><button className="bt" onClick={voltar}>Voltar</button>{ab && <button className="bt" onClick={() => imprimir(`contagem/${id}`)}><Printer size={16} />Folha para contar</button>}{ab && <button className="bt pri" disabled={!i.itens.length || fim.isPending} onClick={() => confirm(ve ? `Concluir? ${dif.length} produtos com diferença serão ajustados. Os não contados ficam como estão.` : 'Concluir? O estoque será ajustado ao que foi contado, e quem confere as diferenças precisa liberar.') && fim.mutate(['POST', `/inventarios/${id}/concluir`])}>Concluir e ajustar</button>}</div></div>
       {ab && <Cartao><form className="form" onSubmit={(e) => { e.preventDefault(); if (p && n !== null) g.mutate(['POST', `/inventarios/${id}/contagem`, { produto_id: p.id, contado: n }]); }}><Campo rotulo="Produto (leia o código de barras)" classe="c6"><Escolher key={i.itens.length} url="/produtos" autoFocus placeholder="Código ou nome" valor={p?.nome} aoEscolher={setP} /></Campo><Campo rotulo="Quantidade contada" classe="c4"><Numero key={p?.id ?? 0} casas={3} valor={n} aoMudar={setN} autoFocus={!!p} /></Campo><div className="c2" style={{ alignSelf: 'end' }}><button className="bt pri larga" disabled={!p || n === null || g.isPending}>Anotar</button></div></form></Cartao>}
       <div className="grade dois">
-        <Cartao titulo="Contados" dentro={false}>{i.itens.length ? <div className="rolagem"><table><thead><tr><th>Produto</th><th className="dir">Contado</th><th className="dir">Sistema</th><th className="dir">Diferença</th></tr></thead><tbody>{i.itens.map((x: any) => <tr key={x.produto_id}><td>{x.nome}</td><td className="dir num forte">{qtd(x.contado)}</td><td className="dir num">{qtd(x.sistema)}</td><td className={`dir num ${x.contado < x.sistema ? 'ruim forte' : x.contado > x.sistema ? 'alerta forte' : 'fraco'}`}>{x.contado === x.sistema ? 'Certo' : <>{x.contado > x.sistema && '+'}{qtd(x.contado - x.sistema)}</>}</td></tr>)}</tbody></table></div> : <Vazio>Nada contado ainda.</Vazio>}</Cartao>
+        <Cartao titulo="Contados" dentro={false}>{i.itens.length ? <div className="rolagem"><table><thead><tr><th>Produto</th><th className="dir">Contado</th>{ve && <><th className="dir">Sistema</th><th className="dir">Diferença</th></>}</tr></thead><tbody>{i.itens.map((x: any) => <tr key={x.produto_id}><td>{x.nome}</td><td className="dir num forte">{qtd(x.contado)}</td>{ve && <><td className="dir num">{qtd(x.sistema)}</td><td className={`dir num ${x.contado < x.sistema ? 'ruim forte' : x.contado > x.sistema ? 'alerta forte' : 'fraco'}`}>{x.contado === x.sistema ? 'Certo' : <>{x.contado > x.sistema && '+'}{qtd(x.contado - x.sistema)}</>}</td></>}</tr>)}</tbody></table></div> : <Vazio>Nada contado ainda.</Vazio>}</Cartao>
         {ab && <Cartao titulo="Faltam contar" dentro={false}>{i.faltam.length ? <div className="rolagem" style={{ maxHeight: 460, overflowY: 'auto' }}><table><tbody>{i.faltam.map((x: any) => <tr key={x.id} className="toca" onClick={() => setP(x)}><td>{x.nome}<div className="mini fraco">Cód. {x.codigo}</div></td><td>{x.local}</td></tr>)}</tbody></table></div> : <Vazio>Tudo contado.</Vazio>}</Cartao>}
       </div>
       {!ab && <Faixa>Concluído em {dataHoraBr(i.concluido_em)}.</Faixa>}

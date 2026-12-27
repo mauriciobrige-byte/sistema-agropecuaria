@@ -151,8 +151,19 @@ export function contarInventario(c: Contexto, inventario_id: number, produto_id:
     inventario_id, produto_id, contado, p.estoque, agora(), c.usuario.id);
 }
 
+/** Leva o saldo para o que foi contado, sem mexer no que aconteceu depois da contagem. */
+export function acertarContagem(c: Contexto, p: Linha, dif: number, ref: Ref) {
+  if (dif > 0) {
+    const l = p.controla_lote ? c.bd.um('SELECT lote FROM lotes WHERE produto_id = ? ORDER BY quantidade > 0 DESC, validade DESC LIMIT 1', p.id) : null;
+    entrar(c, p.id, 'inventario', { quantidade: dif, lote: l?.lote ?? 'INVENTARIO' }, ref);
+  } else if (p.controla_lote) {
+    const q = Math.min(-dif, p.estoque);
+    if (q > 0) sair(c, p.id, 'inventario', q, ref, { aceitaVencido: true });
+  } else mover(c, p, 'inventario', dif, null, p.custo4, ref);
+}
+
 export function concluirInventario(c: Contexto, id: number) {
-  c.exigir('estoque.inventario');
+  c.exigir('estoque.divergencias', 'O inventário vai mudar o estoque. Quem confere as diferenças precisa liberar.');
   return c.bd.transacao(() => {
     const inv = c.bd.um('SELECT * FROM inventarios WHERE id = ?', id);
     if (!inv) throw naoAchou('Inventário');
@@ -163,14 +174,7 @@ export function concluirInventario(c: Contexto, id: number) {
       if (!dif) continue;
       ajustes++;
       const p = produto(c, i.produto_id);
-      const ref = { tipo: 'inventario', id, obs: inv.nome };
-      if (dif > 0) {
-        const l = p.controla_lote ? c.bd.um('SELECT lote FROM lotes WHERE produto_id = ? ORDER BY quantidade > 0 DESC, validade DESC LIMIT 1', p.id) : null;
-        entrar(c, p.id, 'inventario', { quantidade: dif, lote: l?.lote ?? 'INVENTARIO' }, ref);
-      } else if (p.controla_lote) {
-        const q = Math.min(-dif, p.estoque);
-        if (q > 0) sair(c, p.id, 'inventario', q, ref, { aceitaVencido: true });
-      } else mover(c, p, 'inventario', dif, null, p.custo4, ref);
+      acertarContagem(c, p, dif, { tipo: 'inventario', id, obs: inv.nome });
     }
     c.bd.atualizar('inventarios', id, { status: 'concluido', concluido_em: agora() });
     c.auditar('estoque.inventario', 'inventario', id, { ajustes });

@@ -12,12 +12,14 @@ let pedirAutorizacao: ((p: Pedido) => void) | null = null;
 let aoPerderSessao = () => {};
 export const ligarAutorizacao = (f: typeof pedirAutorizacao) => { pedirAutorizacao = f; };
 export const ligarSessao = (f: () => void) => { aoPerderSessao = f; };
-/** Passe de quem vende com o próprio PIN neste computador. Fica só na memória da tela de venda. */
+/** Passe de quem vende com o próprio código neste computador. Fica só na memória da tela de venda. */
 let passe: string | null = null;
+/** Cabeçalho só aceita texto simples: a senha vai codificada. */
+export const credencial = (codigo: string, senha: string) => `${encodeURIComponent(codigo.trim())}:${encodeURIComponent(senha)}`;
 let aoPerderPasse = () => {};
 export const usarPasse = (p: string | null, aoPerder: () => void = () => {}) => { passe = p; aoPerderPasse = aoPerder; };
 
-/** Chama o servidor. Se faltar permissão, abre a janela "peça a liberação" e tenta de novo com o PIN do gerente. */
+/** Chama o servidor. Se faltar permissão, abre a janela "peça a liberação" e tenta de novo com o código e a senha de quem libera. */
 export async function api<T = any>(metodo: string, url: string, corpo?: unknown, autorizacao?: string): Promise<T> {
   let r: Response;
   try {
@@ -33,7 +35,7 @@ export async function api<T = any>(metodo: string, url: string, corpo?: unknown,
   const e = new ErroApi(r.status, j);
   if (e.dados.codigo === 'SESSAO') aoPerderSessao();
   if (e.dados.codigo === 'VENDEDOR') aoPerderPasse();
-  // PIN errado volta para a mesma janela, com o aviso.
+  // Senha errada volta para a mesma janela, com o aviso.
   if (pedirAutorizacao && metodo !== 'GET' && (e.dados.codigo === 'AUTORIZACAO' || (autorizacao && e.dados.codigo === 'CREDENCIAL'))) {
     const permissao = e.dados.permissao ?? ultimaPermissao;
     ultimaPermissao = permissao;
