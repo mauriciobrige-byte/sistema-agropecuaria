@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { Route, Routes, useParams, useSearchParams } from 'react-router';
+import { barrasItf, formataLinha, lerBoleto } from '../../../shared/boleto.ts';
 import { eanValido, formataDoc, formataFone } from '../../../shared/documentos.ts';
 import { dataBr, dataHoraBr, numero2, qtd, reais } from '../../../shared/numeros.ts';
 import { nomeForma } from '../../../shared/regras.ts';
@@ -54,6 +55,19 @@ function Recibo() {
   return <Folha pronto={!!r} tipo="cupom">{r && <><Topo /><hr /><div className="c forte">RECIBO DE PAGAMENTO {r.id}</div><div>{dataHoraBr(r.quando)}</div><div>Recebemos de {r.cliente}{r.doc && `, ${formataDoc(r.doc)}`}</div><Par c="tot" a="VALOR R$" b={numero2(r.valor)} /><div>Em {nomeForma(r.forma).toLowerCase()}</div><hr />{r.baixas.map((b: any) => <div key={b.id}><Par a={`${b.descricao} ${b.parcela ?? ''} (venc. ${dataBr(b.vencimento)})`} b={numero2(b.principal)} />{b.juros > 0 && <Par a="Juros e multa" b={numero2(b.juros)} />}</div>)}<hr /><Par c="forte" a="Ainda deve" b={reais(r.saldo_depois)} /><div className="c" style={{ marginTop: 34, borderTop: '1px solid #000' }}>{r.usuario}</div></>}</Folha>;
 }
 
+/** Só para treinar. O boleto de verdade é o PDF do Asaas. */
+function BoletoTeste() {
+  const { id } = useParams();
+  const { eu } = useSessao();
+  const b = useDados<any>(`/boletos/${id}`).data;
+  const lido = b?.linha ? lerBoleto(b.linha, b.vencimento) : null;
+  const barras = lido && !('erro' in lido) ? barrasItf(lido.barras) : [];
+  const largura = barras.length ? barras.at(-1)!.x + barras.at(-1)!.w : 1;
+  return <Folha pronto={!!b} tipo="a4">{b && <div className="pilha"><Topo /><h2 style={{ textAlign: 'center' }}>BOLETO DE TESTE, SEM VALOR. NÃO PAGUE.</h2><div className="linha entre" style={{ borderBottom: '2px solid #000', paddingBottom: 6 }}><b>000-0 Banco de teste</b><b className="num">{formataLinha(b.linha)}</b></div>
+    <div className="lista-def"><Par a="Beneficiário" b={eu.config.empresa.nome} /><Par a="Pagador" b={`${b.cliente}, ${formataDoc(b.doc)}`} /><Par a="Referente a" b={`${b.descricao} ${b.parcela ?? ''}`} /><Par a="Nosso número" b={b.nosso_numero} /><Par a="Vencimento" b={dataBr(b.vencimento)} /><Par a="Valor" b={reais(b.valor)} /></div>
+    <svg viewBox={`0 0 ${largura} 50`} preserveAspectRatio="none" style={{ width: '103mm', height: '13mm' }} shapeRendering="crispEdges" aria-label="Código de barras">{barras.map((x) => <rect key={x.x} x={x.x} width={x.w} height="50" />)}</svg></div>}</Folha>;
+}
+
 function Extrato() {
   const { id } = useParams();
   const c = useDados<any>(`/clientes/${id}`).data;
@@ -99,5 +113,5 @@ function Etiqueta({ id, w, h }: { id: string; w: number; h: number }) {
 }
 
 export function Imprimir() {
-  return <Routes><Route path="venda/:id" element={<Cupom />} /><Route path="entrega/:id" element={<Cupom entrega />} /><Route path="orcamento/:id" element={<Orcamento />} /><Route path="recibo/:id" element={<Recibo />} /><Route path="extrato/:id" element={<Extrato />} /><Route path="caixa/:id" element={<CaixaImp />} /><Route path="contagem/:id" element={<ContagemImp />} /><Route path="etiquetas" element={<Etiquetas />} /></Routes>;
+  return <Routes><Route path="venda/:id" element={<Cupom />} /><Route path="entrega/:id" element={<Cupom entrega />} /><Route path="orcamento/:id" element={<Orcamento />} /><Route path="recibo/:id" element={<Recibo />} /><Route path="boleto/:id" element={<BoletoTeste />} /><Route path="extrato/:id" element={<Extrato />} /><Route path="caixa/:id" element={<CaixaImp />} /><Route path="contagem/:id" element={<ContagemImp />} /><Route path="etiquetas" element={<Etiquetas />} /></Routes>;
 }

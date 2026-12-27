@@ -12,13 +12,17 @@ let pedirAutorizacao: ((p: Pedido) => void) | null = null;
 let aoPerderSessao = () => {};
 export const ligarAutorizacao = (f: typeof pedirAutorizacao) => { pedirAutorizacao = f; };
 export const ligarSessao = (f: () => void) => { aoPerderSessao = f; };
+/** Passe de quem vende com o próprio PIN neste computador. Fica só na memória da tela de venda. */
+let passe: string | null = null;
+let aoPerderPasse = () => {};
+export const usarPasse = (p: string | null, aoPerder: () => void = () => {}) => { passe = p; aoPerderPasse = aoPerder; };
 
 /** Chama o servidor. Se faltar permissão, abre a janela "peça a liberação" e tenta de novo com o PIN do gerente. */
 export async function api<T = any>(metodo: string, url: string, corpo?: unknown, autorizacao?: string): Promise<T> {
   let r: Response;
   try {
     r = await fetch(`/api${url}`, {
-      method: metodo, headers: { 'x-app': '1', ...(corpo !== undefined ? { 'content-type': 'application/json' } : {}), ...(autorizacao ? { 'x-autorizacao': autorizacao } : {}) },
+      method: metodo, headers: { 'x-app': '1', ...(corpo !== undefined ? { 'content-type': 'application/json' } : {}), ...(autorizacao ? { 'x-autorizacao': autorizacao } : {}), ...(passe ? { 'x-vendedor': passe } : {}) },
       body: corpo !== undefined ? JSON.stringify(corpo) : undefined,
     });
   } catch {
@@ -28,6 +32,7 @@ export async function api<T = any>(metodo: string, url: string, corpo?: unknown,
   if (r.ok) return j as T;
   const e = new ErroApi(r.status, j);
   if (e.dados.codigo === 'SESSAO') aoPerderSessao();
+  if (e.dados.codigo === 'VENDEDOR') aoPerderPasse();
   // PIN errado volta para a mesma janela, com o aviso.
   if (pedirAutorizacao && metodo !== 'GET' && (e.dados.codigo === 'AUTORIZACAO' || (autorizacao && e.dados.codigo === 'CREDENCIAL'))) {
     const permissao = e.dados.permissao ?? ultimaPermissao;

@@ -179,7 +179,7 @@ export function concluirInventario(c: Contexto, id: number) {
 }
 
 /** Sugestão de compra: consumo médio diário x (prazo do fornecedor + dias de cobertura) - saldo. */
-export function sugestaoCompra(c: Contexto, dias: number, cobertura: number) {
+function analisar(c: Contexto, dias: number, cobertura: number): (Linha & { sugerido: number; acaba_em: number | null; prazo: number })[] {
   const desde = c.bd.valor<string>(`SELECT date(?, ?)`, hoje(), `-${dias} days`);
   const linhas = c.bd.todos(`
     SELECT p.id, p.codigo, p.nome, p.unidade, p.estoque, p.estoque_min, p.estoque_max, p.ultimo_custo4, p.granel_origem_id,
@@ -194,6 +194,52 @@ export function sugestaoCompra(c: Contexto, dias: number, cobertura: number) {
     if (l.estoque_max) sugerido = Math.min(sugerido, Math.ceil((l.estoque_max - l.estoque) / 1000));
     const acaba = diario > 0 ? Math.max(0, Math.floor(l.estoque / diario)) : null;
     return { ...(l as Linha), estoque: l.estoque as number, estoque_min: l.estoque_min as number, prazo: l.prazo as number, media_dia: Math.round(diario), acaba_em: acaba, sugerido: Math.max(0, sugerido) * 1000 };
-  }).filter((l) => l.sugerido > 0 && (l.estoque <= l.estoque_min || (l.acaba_em !== null && l.acaba_em <= l.prazo + 7)))
-    .sort((a, b) => (a.acaba_em ?? 999) - (b.acaba_em ?? 999));
+  });
 }
+const porUrgencia = (a: { acaba_em: number | null }, b: { acaba_em: number | null }) => (a.acaba_em ?? 999) - (b.acaba_em ?? 999);
+/** O que já foi pedido ao fornecedor não é sugerido de novo. */
+export const sugestaoCompra = (c: Contexto, dias: number, cobertura: number) =>
+  analisar(c, dias, cobertura).filter((l) => l.sugerido > 0 && !c.bd.um(`SELECT 1 FROM pedidos_estoque WHERE produto_id = ? AND status = 'pedido'`, l.id) && (l.estoque <= l.estoque_min || (l.acaba_em !== null && l.acaba_em <= l.prazo + 7))).sort(porUrgencia);
+
+/** Tudo que acabou, está abaixo do mínimo ou acaba logo pelo ritmo de venda, com o que já foi sinalizado. */
+export function estoqueBaixo(c: Contexto) {
+  const vivos = new Map(c.bd.todos(`SELECT * FROM pedidos_estoque WHERE status IN ('sinalizado','pedido')`).map((p) => [p.produto_id as number, p]));
+  return analisar(c, 60, 15).flatMap((l: Linha) => {
+    const nivel = l.estoque <= 0 && (l.estoque_min > 0 || l.saida > 0) ? 'acabou' : l.estoque_min > 0 && l.estoque <= l.estoque_min ? 'baixo' : l.acaba_em !== null && l.acaba_em <= l.prazo + 7 ? 'acabando' : null;
+    if (!nivel) return [];
+    const p = vivos.get(l.id);
+    if (!c.pode('produtos.ver_custo')) delete l.ultimo_custo4;
+    return { ...l, nivel, pedido: p ? { id: p.id, status: p.status, quantidade: p.quantidade } : null };
+  }).sort((a: any, b: any) => ['acabou', 'baixo', 'acabando'].indexOf(a.nivel) - ['acabou', 'baixo', 'acabando'].indexOf(b.nivel) || porUrgencia(a, b));
+}
+
+/** Quem cuida do estoque avisa o que precisa pedir. Sinalizar de novo só atualiza a quantidade. */
+export function sinalizar(c: Contexto, d: { produto_id: number; quantidade: number; urgente?: boolean; obs?: string | null }) {
+  if (!c.pode('compras.gerir')) c.exigir('estoque.ajustar', 'Só quem cuida do estoque pode sinalizar o que pedir.');
+  const p = produto(c, d.produto_id);
+  if (!p.ativo) throw new Erro('Este produto está inativo.');
+  const ja = c.bd.um(`SELECT * FROM pedidos_estoque WHERE produto_id = ? AND status IN ('sinalizado','pedido')`, p.id);
+  if (ja?.status === 'pedido') throw new Erro(`"${p.nome}" já foi pedido em ${ja.pedido_em.slice(0, 10).split('-').reverse().join('/')} e ainda não chegou.`);
+  const dados = { quantidade: d.quantidade, urgente: d.urgente ? 1 : 0, obs: d.obs || null };
+  if (ja) { c.bd.atualizar('pedidos_estoque', ja.id, dados); return ja.id as number; }
+  return c.bd.inserir('pedidos_estoque', { ...dados, produto_id: p.id, criado_em: agora(), usuario_id: c.usuario.id });
+}
+export function listaPedidos(c: Contexto, fechados = false) {
+  return c.bd.todos(`SELECT x.*, p.codigo, p.nome, p.unidade, p.estoque, p.estoque_min, ${c.pode('produtos.ver_custo') ? 'p.ultimo_custo4' : 'NULL AS ultimo_custo4'}, u.nome AS usuario, q.nome AS comprador, f.id AS fornecedor_id, f.nome AS fornecedor, f.telefone
+    FROM pedidos_estoque x JOIN produtos p ON p.id = x.produto_id LEFT JOIN usuarios u ON u.id = x.usuario_id LEFT JOIN usuarios q ON q.id = x.pedido_por
+    LEFT JOIN fornecedores f ON f.id = (SELECT fp.fornecedor_id FROM fornecedor_produtos fp WHERE fp.produto_id = p.id ORDER BY fp.ultima_compra DESC LIMIT 1)
+    WHERE x.status ${fechados ? `IN ('recebido','cancelado') ORDER BY x.fechado_em DESC LIMIT 200` : `IN ('sinalizado','pedido') ORDER BY x.urgente DESC, x.id`}`);
+}
+export function mudarPedido(c: Contexto, ids: number[], status: 'sinalizado' | 'pedido' | 'cancelado') {
+  if (status === 'cancelado' && !c.pode('compras.gerir')) c.exigir('estoque.ajustar');
+  if (status !== 'cancelado') c.exigir('compras.gerir');
+  c.bd.transacao(() => ids.forEach((id) => {
+    const x = c.bd.um('SELECT * FROM pedidos_estoque WHERE id = ?', id);
+    if (!x) throw naoAchou('Item da lista');
+    if (!['sinalizado', 'pedido'].includes(x.status)) throw new Erro('Este item já saiu da lista.');
+    c.bd.atualizar('pedidos_estoque', id, { status, pedido_em: status === 'pedido' ? agora() : status === 'sinalizado' ? null : undefined, pedido_por: status === 'pedido' ? c.usuario.id : status === 'sinalizado' ? null : undefined, ...(status === 'cancelado' ? { fechado_em: agora() } : {}) });
+  }));
+}
+/** A mercadoria chegou: o item sai da lista sozinho. */
+export const pedidoRecebido = (c: Contexto, produto_id: number) =>
+  c.bd.exec(`UPDATE pedidos_estoque SET status = 'recebido', fechado_em = ? WHERE produto_id = ? AND status IN ('sinalizado','pedido')`, agora(), produto_id);

@@ -10,6 +10,54 @@ const V = `v.status = 'concluida' AND v.concluida_em BETWEEN ? AND ?`;
 const LIQ = `ROUND(i.total * (i.quantidade - i.devolvido) * 1.0 / i.quantidade)`;
 const CUS = `ROUND(i.custo4 * (i.quantidade - i.devolvido) / 100000.0)`;
 
+/** O percentual fica gravado em cada venda: mudar a comissão de alguém não altera os meses passados. */
+const BASE = '(v.total - v.frete - v.devolvido)';
+const COM = `ROUND(${BASE} * COALESCE(v.comissao_pct, 0) / 10000.0)`;
+const FIADO = `(SELECT COALESCE(SUM(t.valor - t.pago), 0) FROM titulos t WHERE t.venda_id = v.id AND t.status = 'aberto')`;
+const porVendedor = (bd: Banco, de: string, ate: string, id: number | null = null) =>
+  bd.todos(`SELECT u.id, u.nome, COUNT(*) AS n, SUM(v.desconto) AS desconto, SUM(v.devolvido) AS devolvido, SUM(${BASE}) AS total, SUM(${FIADO}) AS em_aberto, SUM(${COM}) AS comissao FROM vendas v JOIN usuarios u ON u.id=v.vendedor_id WHERE ${V} ${id ? 'AND u.id = ?' : ''} GROUP BY u.id ORDER BY total DESC`, de, fim(ate), ...(id ? [id] : []))
+    .map((x): Linha => ({ ...x, pct: x.total ? Math.round((x.comissao / x.total) * 10_000) : 0 }));
+
+export const comissoes = (c: Contexto, de: string, ate: string) => ({ todos: c.pode('relatorios.ver'), linhas: porVendedor(c.bd, de, ate, c.pode('relatorios.ver') ? null : c.usuario.id) });
+export function comissoesDe(c: Contexto, id: number, de: string, ate: string) {
+  if (id !== c.usuario.id) c.exigir('relatorios.ver');
+  const u = c.bd.um('SELECT id, nome, comissao FROM usuarios WHERE id = ?', id);
+  if (!u) throw new Erro('Vendedor não encontrado.', 404);
+  return { ...u, resumo: porVendedor(c.bd, de, ate, id)[0] ?? null, vendas: c.bd.todos(`SELECT v.id, v.concluida_em, c.nome AS cliente, v.total, v.frete, v.devolvido, ${BASE} AS base, v.comissao_pct AS pct, ${FIADO} AS em_aberto, ${COM} AS comissao FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id WHERE ${V} AND v.vendedor_id = ? ORDER BY v.id`, de, fim(ate), id) };
+}
+
+/** Vendas mês a mês, de todos os anos. O mês corrente ainda não fechou: vai junto o mesmo trecho dos períodos anteriores. */
+export function compararVendas(c: Contexto, f: { vendedor_id: number | null; categoria_id: number | null }) {
+  const filtro = `${f.vendedor_id ? 'AND v.vendedor_id = ?' : ''} ${f.categoria_id ? 'AND p.categoria_id = ?' : ''}`;
+  const args = [f.vendedor_id, f.categoria_id].filter((x): x is number => !!x);
+  const custo = c.pode('produtos.ver_custo');
+  const buscar = (grupo: string, de: string, ate: string) => (f.categoria_id
+    ? c.bd.todos(`SELECT ${grupo} AS mes, COUNT(DISTINCT v.id) AS n, SUM(${LIQ}) AS total, SUM(${CUS}) AS custo FROM venda_itens i JOIN vendas v ON v.id=i.venda_id JOIN produtos p ON p.id=i.produto_id WHERE ${V} ${filtro} GROUP BY mes ORDER BY mes`, de, fim(ate), ...args)
+    : c.bd.todos(`SELECT ${grupo} AS mes, COUNT(*) AS n, SUM(v.total-v.devolvido) AS total, SUM(v.custo) AS custo FROM vendas v WHERE ${V} ${filtro} GROUP BY mes ORDER BY mes`, de, fim(ate), ...args)
+  ).map(({ custo: k, ...x }): Linha => ({ ...x, lucro: custo ? x.total - k : null }));
+  const h = hoje();
+  const trecho = (ate: string) => buscar(`'x'`, `${ate.slice(0, 7)}-01`, ate)[0] ?? { n: 0, total: 0, lucro: custo ? 0 : null };
+  const ano = h.slice(0, 4);
+  const anoAte = (a: string, ate: string) => buscar(`'x'`, `${a}-01-01`, ate)[0] ?? { n: 0, total: 0, lucro: custo ? 0 : null };
+  return {
+    hoje: h, com_lucro: custo, meses: buscar('substr(v.concluida_em,1,7)', '0000-01-01', h),
+    ate_hoje: { mes: trecho(h), mes_anterior: trecho(somaMeses(h, -1)), ano_passado: trecho(somaMeses(h, -12)), ano: anoAte(ano, h), ano_anterior: anoAte(String(Number(ano) - 1), somaMeses(h, -12)) },
+  };
+}
+
+/** Livro-caixa: tudo que entrou e saiu de verdade, no caixa ou no banco. Fiado só aparece quando é pago. */
+export function livroCaixa(c: Contexto, de: string, ate: string) {
+  const l = c.bd.todos(`
+    SELECT substr(m.quando,1,10) AS dia, m.tipo, m.forma, COUNT(*) AS n, SUM(m.valor) AS valor, NULL AS descricao, NULL AS pessoa FROM caixa_movimentos m
+      WHERE m.quando BETWEEN ? AND ? AND m.forma NOT IN ('prazo','vale') AND m.tipo IN ('venda','cancelamento','devolucao','recebimento') GROUP BY 1, 2, 3
+    UNION ALL SELECT substr(m.quando,1,10), 'pagamento', m.forma, 1, m.valor, m.obs, f.nome FROM caixa_movimentos m LEFT JOIN titulos t ON m.ref_tipo = 'titulo' AND t.id = m.ref_id LEFT JOIN fornecedores f ON f.id = t.fornecedor_id WHERE m.quando BETWEEN ? AND ? AND m.tipo = 'pagamento'
+    UNION ALL SELECT b.data, CASE t.tipo WHEN 'pagar' THEN 'pagamento' ELSE 'recebimento' END, b.forma, 1, (b.principal + b.juros) * CASE t.tipo WHEN 'pagar' THEN -1 ELSE 1 END, t.descricao || COALESCE(' ' || t.parcela, ''), COALESCE(c.nome, f.nome)
+      FROM baixas b JOIN titulos t ON t.id = b.titulo_id LEFT JOIN clientes c ON c.id = t.cliente_id LEFT JOIN fornecedores f ON f.id = t.fornecedor_id WHERE b.caixa_id IS NULL AND b.estornada = 0 AND b.forma NOT IN ('devolucao','vale') AND b.principal + b.juros > 0 AND b.data BETWEEN ? AND ?
+    UNION ALL SELECT o.pago_em, 'recebimento', 'boleto', 1, o.excedente, 'Boleto pago em duplicidade (virou crédito)', c.nome FROM boletos o JOIN clientes c ON c.id = o.cliente_id WHERE o.excedente > 0 AND o.pago_em BETWEEN ? AND ?
+    ORDER BY 1 DESC, 2, 3`, de, fim(ate), de, fim(ate), de, ate, de, ate);
+  return { linhas: l, entrou: l.reduce((s, x) => s + Math.max(0, x.valor), 0), saiu: -l.reduce((s, x) => s + Math.min(0, x.valor), 0) };
+}
+
 export type Coluna = { chave: string; titulo: string; tipo: 'texto' | 'dinheiro' | 'qtd' | 'numero' | 'data' | 'pct' | 'custo'; soma?: boolean; custo?: boolean };
 type Relatorio = { nome: string; descricao: string; grupo: string; periodo: boolean; permissao?: 'receitas.ver'; colunas: Coluna[]; dados: (bd: Banco, de: string, ate: string) => Linha[] };
 const col = (chave: string, titulo: string, tipo: Coluna['tipo'] = 'texto', o: Partial<Coluna> = {}): Coluna => ({ chave, titulo, tipo, soma: tipo === 'dinheiro', ...o });
@@ -32,8 +80,8 @@ export const RELATORIOS: Record<string, Relatorio> = {
     colunas: [col('nome', 'Categoria'), col('total', 'Total', 'dinheiro'), ...lucro],
     dados: (bd, de, ate) => comMargem(bd.todos(`SELECT COALESCE(c.nome,'Sem categoria') AS nome, SUM(${LIQ}) AS total, SUM(${CUS}) AS custo FROM venda_itens i JOIN vendas v ON v.id=i.venda_id JOIN produtos p ON p.id=i.produto_id LEFT JOIN categorias c ON c.id=p.categoria_id WHERE ${V} GROUP BY c.id ORDER BY total DESC`, de, fim(ate))) },
   comissoes: { nome: 'Vendedores e comissões', descricao: 'Vendas e comissão a pagar por vendedor', grupo: 'Vendas', periodo: true,
-    colunas: [col('nome', 'Vendedor'), col('n', 'Vendas', 'numero', { soma: true }), col('desconto', 'Descontos dados', 'dinheiro'), col('total', 'Total vendido', 'dinheiro'), col('pct', 'Comissão', 'pct'), col('comissao', 'A pagar', 'dinheiro')],
-    dados: (bd, de, ate) => bd.todos(`SELECT u.nome, u.comissao AS pct, COUNT(*) AS n, SUM(v.desconto) AS desconto, SUM(v.total-v.frete-v.devolvido) AS total FROM vendas v JOIN usuarios u ON u.id=v.vendedor_id WHERE ${V} GROUP BY u.id ORDER BY total DESC`, de, fim(ate)).map((x) => ({ ...x, comissao: aplicaPct(x.total, x.pct) })) },
+    colunas: [col('nome', 'Vendedor'), col('n', 'Vendas', 'numero', { soma: true }), col('desconto', 'Descontos dados', 'dinheiro'), col('total', 'Total vendido', 'dinheiro'), col('pct', 'Comissão', 'pct'), col('comissao', 'Comissão a pagar', 'dinheiro')],
+    dados: (bd, de, ate) => porVendedor(bd, de, ate) },
   formas: { nome: 'Formas de pagamento', descricao: 'Quanto entrou em dinheiro, Pix, cartão e fiado', grupo: 'Vendas', periodo: true,
     colunas: [col('forma', 'Forma'), col('n', 'Pagamentos', 'numero', { soma: true }), col('total', 'Total', 'dinheiro')],
     dados: (bd, de, ate) => bd.todos(`SELECT p.forma, COUNT(*) AS n, SUM(p.valor) AS total FROM venda_pagamentos p JOIN vendas v ON v.id=p.venda_id WHERE ${V} GROUP BY p.forma ORDER BY total DESC`, de, fim(ate)) },
@@ -54,7 +102,7 @@ export const RELATORIOS: Record<string, Relatorio> = {
     dados: (bd, de, ate) => bd.todos(`SELECT m.quando, p.nome, m.tipo, m.quantidade, ROUND(m.quantidade*m.custo4/100000.0) AS valor, u.nome AS usuario, m.obs FROM movimentos m JOIN produtos p ON p.id=m.produto_id LEFT JOIN usuarios u ON u.id=m.usuario_id WHERE m.tipo IN ('ajuste','perda','vencido','uso','inventario','bonificacao') AND m.quando BETWEEN ? AND ? ORDER BY m.id DESC`, de, fim(ate)) },
   controlados: { nome: 'Livro de controlados e receituários', descricao: 'Entradas e saídas de produtos que exigem receita, com lote e documento', grupo: 'Fiscal e receituário', periodo: true, permissao: 'receitas.ver',
     colunas: [col('quando', 'Data', 'data'), col('produto', 'Produto'), col('registro_mapa', 'Reg. MAPA'), col('principio_ativo', 'Princípio ativo'), col('lote', 'Lote'), col('operacao', 'Operação'), col('entrada', 'Entrada', 'qtd'), col('saida', 'Saída', 'qtd'), col('saldo', 'Saldo', 'qtd'), col('documento', 'Receita / NF'), col('profissional', 'Profissional'), col('pessoa', 'Cliente / fornecedor'), col('doc', 'CPF/CNPJ')],
-    dados: (bd, de, ate) => bd.todos(`SELECT m.quando, p.nome AS produto, p.registro_mapa, p.principio_ativo, l.lote, CASE m.tipo WHEN 'venda' THEN 'Venda' WHEN 'compra' THEN 'Compra' WHEN 'implantacao' THEN 'Estoque inicial' WHEN 'cancelamento' THEN 'Venda cancelada' WHEN 'cancelamento_compra' THEN 'Compra cancelada' WHEN 'devolucao' THEN 'Devolução' WHEN 'ajuste' THEN 'Correção' WHEN 'perda' THEN 'Perda' WHEN 'vencido' THEN 'Descarte por validade' WHEN 'uso' THEN 'Uso interno' WHEN 'inventario' THEN 'Inventário' WHEN 'bonificacao' THEN 'Bonificação' WHEN 'abertura' THEN 'Abertura de embalagem' ELSE m.tipo END AS operacao, MAX(m.quantidade,0) AS entrada, MAX(-m.quantidade,0) AS saida, m.saldo,
+    dados: (bd, de, ate) => bd.todos(`SELECT m.quando, p.nome AS produto, p.registro_mapa, p.principio_ativo, l.lote, CASE m.tipo WHEN 'venda' THEN 'Venda' WHEN 'compra' THEN 'Compra' WHEN 'implantacao' THEN 'Estoque inicial' WHEN 'cancelamento' THEN 'Venda cancelada' WHEN 'cancelamento_compra' THEN 'Compra cancelada' WHEN 'devolucao' THEN 'Devolução' WHEN 'ajuste' THEN 'Correção' WHEN 'perda' THEN 'Perda' WHEN 'vencido' THEN 'Descarte por validade' WHEN 'uso' THEN 'Uso interno' WHEN 'inventario' THEN 'Inventário' WHEN 'nota_saida' THEN 'Saída com nota' WHEN 'nota_cancelada' THEN 'Nota cancelada' WHEN 'bonificacao' THEN 'Bonificação' WHEN 'abertura' THEN 'Abertura de embalagem' ELSE m.tipo END AS operacao, MAX(m.quantidade,0) AS entrada, MAX(-m.quantidade,0) AS saida, m.saldo,
         COALESCE(r.numero, 'NF ' || k.numero) AS documento, r.profissional || ' (' || r.registro || COALESCE('/'||r.uf,'') || ')' AS profissional, COALESCE(c.nome, f.nome) AS pessoa, COALESCE(c.doc, f.doc) AS doc
       FROM movimentos m JOIN produtos p ON p.id=m.produto_id LEFT JOIN lotes l ON l.id=m.lote_id
       LEFT JOIN vendas v ON m.ref_tipo='venda' AND v.id=m.ref_id LEFT JOIN clientes c ON c.id=v.cliente_id
@@ -140,6 +188,8 @@ export function painel(c: Contexto) {
     r.pagar_hoje = soma('pagar', 'vencimento <= ?', h);
     r.pagar_semana = soma('pagar', 'vencimento > ? AND vencimento <= ?', h, somaDias(h, 7));
   }
+  if (c.pode('compras.gerir')) r.a_pedir = bd.valor(`SELECT COUNT(*) FROM pedidos_estoque WHERE status = 'sinalizado'`);
+  if (c.pode('clientes.receber')) r.boletos_problema = bd.valor(`SELECT COUNT(*) FROM boletos WHERE status = 'recusado'`);
   if (c.pode('fiscal.emitir')) r.notas_problema = bd.valor(`SELECT COUNT(*) FROM notas WHERE status IN ('rejeitada','pendente')`);
   return r;
 }

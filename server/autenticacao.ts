@@ -79,6 +79,27 @@ export function autorizador(bd: Banco, cabecalho: string | undefined): Usuario |
   }, 'PIN incorreto.');
   return montarUsuario(l);
 }
+/**
+ * Venda no computador de um colega: a pessoa digita o PIN e recebe um passe curto, que só vale neste computador,
+ * só para as telas de venda, e cai depois de 15 minutos parado.
+ */
+const passes = new Map<string, { usuario_id: number; sessao: string; ate: number }>();
+const VALE = 15 * 60_000;
+export function criarPasse(bd: Banco, sessao: string, id: number, pin: string) {
+  const usuario = autorizador(bd, `${id}:${pin}`)!;
+  if (!usuario.permissoes.has('vendas.criar')) throw new Erro(`O perfil de ${usuario.nome} não permite vender.`, 403);
+  for (const [k, p] of passes) if (p.ate < Date.now()) passes.delete(k);
+  const passe = randomBytes(24).toString('base64url');
+  passes.set(hash(passe), { usuario_id: id, sessao: hash(sessao), ate: Date.now() + VALE });
+  return { passe, usuario };
+}
+export function usuarioDoPasse(bd: Banco, sessao: string, passe: string): Usuario {
+  const p = passes.get(hash(passe));
+  const l = p && p.ate > Date.now() && p.sessao === hash(sessao) && bd.um(`${SQL_USUARIO} WHERE u.id = ? AND u.ativo = 1`, p.usuario_id);
+  if (!l) throw new Erro('A identificação de quem está vendendo expirou. Digite o PIN de novo.', 401, 'VENDEDOR');
+  p.ate = Date.now() + VALE;
+  return montarUsuario(l);
+}
 export const quemPodeAutorizar = (bd: Banco, permissao: string) =>
   bd.todos(`${SQL_USUARIO} WHERE u.ativo = 1 AND u.pin IS NOT NULL ORDER BY u.nome`)
     .map(montarUsuario).filter((u) => u.permissoes.has(permissao)).map((u) => ({ id: u.id, nome: u.nome, perfil: u.perfil }));

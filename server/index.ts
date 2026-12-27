@@ -4,7 +4,7 @@ import { Banco } from './banco.ts';
 import { hoje } from './nucleo.ts';
 
 const bd = new Banco(process.env.BANCO || 'dados/loja.db');
-const { app, fiscal } = await criarApp(bd, { log: true });
+const { app, fiscal, boletos } = await criarApp(bd, { log: true });
 const porta = Number(process.env.PORTA || 3333);
 await app.listen({ port: porta, host: process.env.HOST || '0.0.0.0' });
 
@@ -22,7 +22,8 @@ async function rotina() {
       bd.backup(hoje());
       ultimoBackup = hoje();
     }
-    await fiscal.processarFila();
+    // Uma fila com defeito não pode parar a outra.
+    for (const fila of [() => fiscal.processarFila(), () => boletos.rotina()]) await fila().catch((e) => console.error('Rotina automática:', e));
   } catch (e) {
     console.error('Rotina automática:', e);
   } finally {

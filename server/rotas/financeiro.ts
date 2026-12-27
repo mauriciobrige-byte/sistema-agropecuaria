@@ -6,7 +6,8 @@ import { filtroBusca } from '../banco.ts';
 import { agora, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { caixaAberto, exigirDinheiro, lancar } from '../servicos/caixa.ts';
 import { baixar } from '../servicos/fiado.ts';
-import { fluxo, gerar, painel, RELATORIOS, resultado } from '../servicos/relatorios.ts';
+import { conferirCodigo } from '../servicos/compras.ts';
+import { comissoes, comissoesDe, compararVendas, fluxo, gerar, livroCaixa, painel, RELATORIOS, resultado } from '../servicos/relatorios.ts';
 import { curto, data, int, periodo, pos, texto } from './comum.ts';
 
 export function rotasFinanceiro({ bd, rota }: Rotas) {
@@ -25,15 +26,18 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
     else if (q.situacao === 'pagas') { onde.push(`t.status='pago' AND t.vencimento BETWEEN ? AND ?`); const p = periodo(q); args.push(p.de, p.ate); }
     else if (q.situacao === 'periodo') { onde.push(`t.status<>'cancelado' AND t.vencimento BETWEEN ? AND ?`); const p = periodo(q); args.push(p.de, p.ate); }
     else onde.push(`t.status='aberto'`);
+    if (q.boletos === '1') onde.push('t.codigo_barras IS NOT NULL');
     if (q.q) {
       const f = filtroBusca(`LOWER(t.descricao || ' ' || COALESCE(c.busca,'') || ' ' || COALESCE(f.busca,''))`, q.q);
       onde.push(f.sql); args.push(...f.args);
     }
-    return bd.todos(`SELECT t.*, t.valor - t.pago AS saldo, COALESCE(c.nome, f.nome) AS pessoa, COALESCE(c.telefone, f.telefone) AS telefone, k.nome AS categoria FROM titulos t LEFT JOIN clientes c ON c.id=t.cliente_id LEFT JOIN fornecedores f ON f.id=t.fornecedor_id LEFT JOIN categorias_fin k ON k.id=t.categoria_id WHERE ${onde.join(' AND ')} ORDER BY t.vencimento, t.id LIMIT 1000`, ...args);
+    return bd.todos(`SELECT t.*, t.valor - t.pago AS saldo, COALESCE(c.nome, f.nome) AS pessoa, COALESCE(c.telefone, f.telefone) AS telefone, k.nome AS categoria, (SELECT b.status FROM boletos b WHERE b.titulo_id = t.id AND b.status IN ('pendente','registrado','recusado','cancelando')) AS boleto FROM titulos t LEFT JOIN clientes c ON c.id=t.cliente_id LEFT JOIN fornecedores f ON f.id=t.fornecedor_id LEFT JOIN categorias_fin k ON k.id=t.categoria_id WHERE ${onde.join(' AND ')} ORDER BY t.vencimento, t.id LIMIT 1000`, ...args);
   });
-  const conta = z.object({ tipo: z.enum(['receber', 'pagar']), descricao: curto.min(2, 'descreva a conta'), categoria_id: int, fornecedor_id: int.nullish(), cliente_id: int.nullish(), vencimento: data, valor: int.min(1, 'informe o valor'), parcelas: int.min(1).max(120).default(1), recorrente: z.boolean().default(false), documento: curto.optional(), obs: texto.optional() });
+  const conta = z.object({ tipo: z.enum(['receber', 'pagar']), descricao: curto.min(2, 'descreva a conta'), categoria_id: int, fornecedor_id: int.nullish(), cliente_id: int.nullish(), vencimento: data, valor: int.min(1, 'informe o valor'), parcelas: int.min(1).max(120).default(1), recorrente: z.boolean().default(false), documento: curto.optional(), obs: texto.optional(), codigo_barras: curto.nullish() });
   rota('POST', '/titulos', 'financeiro.editar', ({ c, corpo }) => bd.transacao(() => {
     const { parcelas, recorrente, ...t } = corpo;
+    if (t.codigo_barras && parcelas > 1) throw new Erro('Cada boleto tem o seu código. Lance uma conta por boleto.');
+    t.codigo_barras = conferirCodigo(c, t.codigo_barras);
     for (let i = 0; i < parcelas; i++) bd.inserir('titulos', { ...t, recorrente: recorrente ? 1 : 0, parcela: parcelas > 1 ? `${i + 1}/${parcelas}` : null, vencimento: somaMeses(t.vencimento, i), emissao: hoje(), criado_em: agora() });
     c.auditar('conta.criar', undefined, null, { descricao: t.descricao, valor: t.valor, parcelas });
   }), conta);
@@ -42,9 +46,10 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
     if (!t) throw naoAchou('Conta');
     if (t.status !== 'aberto') throw new Erro('Só contas em aberto podem ser alteradas.');
     if (corpo.valor !== undefined && corpo.valor !== t.valor && (t.venda_id || t.compra_id || t.pago)) throw new Erro('O valor desta conta vem de uma venda, compra ou já tem pagamento.');
+    if (corpo.codigo_barras !== undefined) corpo.codigo_barras = conferirCodigo(c, corpo.codigo_barras, id);
     bd.atualizar('titulos', id, corpo);
     c.auditar('conta.alterar', 'titulo', id, { antes: { vencimento: t.vencimento, valor: t.valor }, depois: corpo });
-  }, z.object({ descricao: curto.min(2).optional(), vencimento: data.optional(), valor: int.min(1).optional(), categoria_id: int.optional(), obs: texto.optional() }));
+  }, z.object({ descricao: curto.min(2).optional(), vencimento: data.optional(), valor: int.min(1).optional(), categoria_id: int.optional(), obs: texto.optional(), codigo_barras: curto.nullish() }));
 
   rota('POST', '/titulos/:id/baixar', 'financeiro.editar', ({ c, id, corpo }) => bd.transacao(() => {
     const t = bd.um('SELECT * FROM titulos WHERE id = ?', id);
@@ -63,7 +68,7 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
     baixar(c, id, { principal: corpo.principal, juros: corpo.juros, desconto: corpo.desconto, forma: corpo.forma, data: corpo.data, caixa_id });
     // Conta fixa: ao quitar, já cria a do mês seguinte.
     if (t.recorrente && bd.valor('SELECT status FROM titulos WHERE id = ?', id) as unknown === 'pago') {
-      const { id: _i, pago: _p, status: _s, venda_id: _v, compra_id: _k, ...n } = t;
+      const { id: _i, pago: _p, status: _s, venda_id: _v, compra_id: _k, codigo_barras: _b, ...n } = t;
       bd.inserir('titulos', { ...n, vencimento: somaMeses(t.vencimento, 1), emissao: hoje(), criado_em: agora() });
     }
     c.auditar('conta.baixa', 'titulo', id, { valor, forma: corpo.forma });
@@ -72,6 +77,7 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
     const bs = bd.todos('SELECT * FROM baixas WHERE titulo_id = ? AND estornada = 0 ORDER BY id DESC', id);
     const b = bs[0];
     if (!b) throw new Erro('Esta conta não tem pagamento para estornar.');
+    if (bd.um(`SELECT 1 FROM boletos WHERE titulo_id = ? AND status = 'pago'`, id)) throw new Erro('O banco confirmou o pagamento deste boleto. Ele não pode ser desfeito aqui.');
     if (b.recebimento_id || b.caixa_id || b.forma === 'devolucao') throw new Erro('Este pagamento passou pelo caixa ou por uma devolução e não pode ser estornado aqui.');
     bd.atualizar('baixas', b.id, { estornada: 1 });
     bd.exec(`UPDATE titulos SET pago = pago - ?, status = 'aberto' WHERE id = ?`, b.principal + b.desconto, id);
@@ -88,7 +94,12 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
 
   rota('GET', '/financeiro/fluxo', 'financeiro.ver', ({ c, q }) => fluxo(c, Math.min(Number(q.dias) || 30, 365)));
   rota('GET', '/financeiro/resultado', 'financeiro.ver', ({ c, q }) => { const p = periodo(q); return resultado(c, p.de, p.ate); });
+  rota('GET', '/financeiro/movimento', 'financeiro.ver', ({ c, q }) => { const p = periodo(q); return livroCaixa(c, p.de, p.ate); });
   rota('GET', '/painel', null, ({ c }) => painel(c));
   rota('GET', '/relatorios', null, ({ c }) => Object.entries(RELATORIOS).filter(([, r]) => c.pode(r.permissao ?? 'relatorios.ver')).map(([id, r]) => ({ id, nome: r.nome, descricao: r.descricao, grupo: r.grupo, periodo: r.periodo })));
+  rota('GET', '/relatorios/comparar', 'relatorios.ver', ({ c, q }) => compararVendas(c, { vendedor_id: Number(q.vendedor) || null, categoria_id: Number(q.categoria) || null }));
+  /** Quem não vê relatórios da loja enxerga só a própria comissão. */
+  rota('GET', '/comissoes', 'vendas.criar', ({ c, q }) => { const p = periodo(q); return comissoes(c, p.de, p.ate); });
+  rota('GET', '/comissoes/:id', 'vendas.criar', ({ c, id, q }) => { const p = periodo(q); return comissoesDe(c, id, p.de, p.ate); });
   rota('GET', '/relatorios/:nome', null, ({ c, q, p }) => { const d = periodo(q); return gerar(c, p.nome!, d.de, d.ate); });
 }

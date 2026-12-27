@@ -1,4 +1,4 @@
-import { ChevronRight, Download, Printer } from 'lucide-react';
+import { BarChart3, ChevronRight, Download, HandCoins, Printer } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { dataBr, dataHoraBr, pct, qtd, reais, reaisCusto } from '../../../shared/numeros.ts';
@@ -6,10 +6,11 @@ import { nomeForma } from '../../../shared/regras.ts';
 import { Estado, Faixa, Pagina, Periodo, periodoPadrao, useDados, Vazio } from '../componentes/base.tsx';
 import { baixarArquivo, consulta, paraCsv } from '../lib/api.ts';
 
+const Destaque = ({ para, icone, nome, dica }: { para: string; icone: React.ReactNode; nome: string; dica: string }) => <Link to={para} className="cartao dentro linha fixa" style={{ textDecoration: 'none', color: 'inherit' }}>{icone}<span className="cresce"><b>{nome}</b><div className="mini fraco">{dica}</div></span><ChevronRight size={17} color="var(--tinta3)" /></Link>;
 export function Relatorios() {
   const q = useDados<any[]>('/relatorios');
   const grupos = Object.entries(Object.groupBy(q.data ?? [], (r: any) => String(r.grupo)));
-  return <Pagina titulo="Relatórios" sub="Todos podem ser impressos ou abertos no Excel."><Estado q={q}><div className="grade dois">{grupos.map(([g, l]) => <section key={g} className="cartao"><header><h2>{g}</h2></header>{l!.map((r) => <Link key={r.id} to={`/relatorios/${r.id}`} className="linha fixa" style={{ padding: '12px 18px', borderBottom: '1px solid var(--linha)', textDecoration: 'none', color: 'inherit' }}><span className="cresce"><b>{r.nome}</b><div className="mini fraco">{r.descricao}</div></span><ChevronRight size={17} color="var(--tinta3)" /></Link>)}</section>)}</div></Estado></Pagina>;
+  return <Pagina titulo="Relatórios" sub="Todos podem ser impressos ou abertos no Excel."><div className="grade dois"><Destaque para="/comparar" icone={<BarChart3 size={22} color="var(--verde)" />} nome="Comparar vendas" dica="Mês a mês e ano a ano, em números e gráfico, por vendedor ou categoria." /><Destaque para="/comissoes" icone={<HandCoins size={22} color="var(--verde)" />} nome="Comissões" dica="Quanto cada pessoa vendeu e tem a receber, venda por venda." /></div><Estado q={q}><div className="grade dois">{grupos.map(([g, l]) => <section key={g} className="cartao"><header><h2>{g}</h2></header>{l!.map((r) => <Link key={r.id} to={`/relatorios/${r.id}`} className="linha fixa" style={{ padding: '12px 18px', borderBottom: '1px solid var(--linha)', textDecoration: 'none', color: 'inherit' }}><span className="cresce"><b>{r.nome}</b><div className="mini fraco">{r.descricao}</div></span><ChevronRight size={17} color="var(--tinta3)" /></Link>)}</section>)}</div></Estado></Pagina>;
 }
 type Col = { chave: string; titulo: string; tipo: string; soma?: boolean };
 const mostrar = (c: Col, l: any) => {

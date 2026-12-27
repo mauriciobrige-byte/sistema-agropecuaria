@@ -60,3 +60,19 @@ export function dvEan(corpo: string): number {
 export const eanValido = (e: string) => /^(\d{8}|\d{12}|\d{13}|\d{14})$/.test(e) && dvEan(e.slice(0, -1)) === Number(e.slice(-1));
 
 export const UFS = ['AC','AL','AM','AP','BA','CE','DF','ES','GO','MA','MG','MS','MT','PA','PB','PE','PI','PR','RJ','RN','RO','RR','RS','SC','SE','SP','TO'] as const;
+
+/** Dígito verificador da chave de acesso da nota (44 posições). Aceita o CNPJ alfanumérico. */
+export function chaveValida(chave: string): boolean {
+  const c = limpaDoc(chave);
+  if (!/^\d{6}[0-9A-Z]{12}\d{26}$/.test(c)) return false;
+  let s = 0;
+  for (let i = 0; i < 43; i++) s += (c.charCodeAt(42 - i) - 48) * ((i % 8) + 2);
+  const r = s % 11;
+  return Number(c[43]) === (r < 2 ? 0 : 11 - r);
+}
+/** O que dá para saber só com a chave impressa no DANFE. */
+export function lerChave(chave: string) {
+  const c = limpaDoc(chave);
+  if (!chaveValida(c)) return null;
+  return { chave: c, mes: `20${c.slice(2, 4)}-${c.slice(4, 6)}`, cnpj: c.slice(6, 20), modelo: c.slice(20, 22), serie: String(Number(c.slice(22, 25))), numero: String(Number(c.slice(25, 34))) };
+}

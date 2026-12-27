@@ -4,7 +4,7 @@ import { cnpjValido, limpaDoc, UFS } from '../../shared/documentos.ts';
 import type { Rotas } from '../app.ts';
 import { filtroBusca } from '../banco.ts';
 import { gravarConfig, lerConfig, type SecaoConfig } from '../config.ts';
-import { Erro, hoje } from '../nucleo.ts';
+import { agora, Erro, hoje } from '../nucleo.ts';
 import { curto, periodo, pos } from './comum.ts';
 
 const pct = pos.max(10_000);
@@ -15,13 +15,14 @@ const SECOES = {
   financeiro: z.object({ multa: pct, juros_mes: pct, carencia_dias: pos.max(365), taxa_debito: pct, taxa_credito: pct, imposto_venda: pct }),
   estoque: z.object({ alerta_validade_dias: pos.min(1).max(730), atualizar_preco_na_compra: z.boolean() }),
   fiscal: z.object({ provedor: z.enum(['simulado', 'focus']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(200), emitir_nfce_auto: z.boolean(), serie_nfce: curto, serie_nfe: curto, enviar_ibscbs: z.boolean(), informacoes: z.string().max(1000) }),
+  boletos: z.object({ provedor: z.enum(['simulado', 'asaas']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(400), avisar_cliente: z.boolean() }),
 } as const;
 
 export function rotasGestao({ bd, rota }: Rotas) {
   rota('GET', '/config', 'config.gerir', () => {
     const c = lerConfig(bd);
-    // O token do emissor nunca volta para a tela: só informa se existe.
-    return { ...c, fiscal: { ...c.fiscal, token: '', tem_token: !!c.fiscal.token } };
+    // Os tokens nunca voltam para a tela: só informa se existem.
+    return { ...c, fiscal: { ...c.fiscal, token: '', tem_token: !!c.fiscal.token }, boletos: { ...c.boletos, token: '', tem_token: !!c.boletos.token } };
   });
   rota('PUT', '/config/:secao', 'config.gerir', ({ c, p, corpo }) => {
     const s = p.secao as SecaoConfig;
@@ -35,8 +36,18 @@ export function rotasGestao({ bd, rota }: Rotas) {
       v.token ||= lerConfig(bd).fiscal.token;
       if (v.provedor === 'focus' && !v.token) throw new Erro('Informe o token da Focus NFe.');
     }
+    if (s === 'boletos') {
+      v.token ||= lerConfig(bd).boletos.token;
+      if (v.provedor === 'asaas' && !v.token) throw new Erro('Informe a chave de API do Asaas.');
+      // Boleto já registrado vive na conta em que nasceu: trocar de conta o deixaria sem acompanhamento.
+      const antes = lerConfig(bd).boletos;
+      const vivos = bd.valor(`SELECT COUNT(*) FROM boletos WHERE provedor = ? AND ambiente = ? AND provedor <> 'simulado' AND status IN ('pendente','registrado','cancelando')`, antes.provedor, antes.ambiente);
+      if (vivos && (v.provedor !== antes.provedor || v.ambiente !== antes.ambiente)) throw new Erro(`Há ${vivos} boleto(s) em aberto na configuração atual. Espere o pagamento ou cancele antes de trocar.`);
+      // Os de teste não valem nada: saem do caminho para a conta poder ganhar um boleto de verdade.
+      if (v.provedor === 'asaas') bd.exec(`UPDATE boletos SET status = 'cancelado', cancelado_em = ?, mensagem = 'Era um boleto de teste.' WHERE provedor = 'simulado' AND status IN ('pendente','registrado','recusado','cancelando')`, agora());
+    }
     gravarConfig(bd, s, v);
-    c.auditar('config.salvar', undefined, null, { secao: s, ...(s === 'fiscal' ? { provedor: v.provedor, ambiente: v.ambiente } : {}) });
+    c.auditar('config.salvar', undefined, null, { secao: s, ...(s === 'fiscal' || s === 'boletos' ? { provedor: v.provedor, ambiente: v.ambiente } : {}) });
   }, z.record(z.string(), z.any()));
 
   rota('GET', '/auditoria', 'auditoria.ver', ({ q }) => {

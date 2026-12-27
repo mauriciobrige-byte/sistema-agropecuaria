@@ -6,16 +6,18 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { z, ZodError, type ZodType } from 'zod';
 import { explicar } from './rotas/comum.ts';
 import type { Permissao } from '../shared/permissoes.ts';
-import { autorizador, usuarioDaSessao } from './autenticacao.ts';
+import { autorizador, usuarioDaSessao, usuarioDoPasse } from './autenticacao.ts';
 import type { Banco } from './banco.ts';
 import { Contexto, Erro } from './nucleo.ts';
 import { rotasAcesso } from './rotas/acesso.ts';
+import { rotasBoletos } from './rotas/boletos.ts';
 import { rotasCadastros } from './rotas/cadastros.ts';
 import { rotasEstoque } from './rotas/estoque.ts';
 import { rotasFinanceiro } from './rotas/financeiro.ts';
 import { rotasFiscal } from './rotas/fiscal.ts';
 import { rotasGestao } from './rotas/gestao.ts';
 import { rotasVendas } from './rotas/vendas.ts';
+import { Boletos } from './servicos/boletos.ts';
 import { Fiscal } from './servicos/fiscal.ts';
 
 export type Req<B = any> = { c: Contexto; corpo: B; q: Record<string, string>; id: number; p: Record<string, string>; req: FastifyRequest; res: FastifyReply };
@@ -23,16 +25,20 @@ export type Rotas = {
   app: FastifyInstance;
   bd: Banco;
   fiscal: Fiscal;
+  boletos: Boletos;
   /** Rota autenticada. Sem `permissao` = qualquer usuário logado (use `null` para deixar isso explícito). */
   rota: <S extends ZodType>(metodo: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, permissao: Permissao | null, fn: (r: Req<z.infer<S>>) => unknown, esquema?: S) => void;
 };
 
 export const COOKIE = 'sessao';
+/** Onde vale o passe de quem vende com o próprio PIN no computador de outra pessoa. */
+const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /pix', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id']);
 
-export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; log?: boolean } = {}) {
+export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Boletos; log?: boolean } = {}) {
   const app = Fastify({ logger: op.log ? { level: 'warn' } : false, bodyLimit: 15 * 1024 * 1024, trustProxy: process.env.PROXY === '1' });
   await app.register(cookie);
   const fiscal = op.fiscal ?? new Fiscal(bd);
+  const boletos = op.boletos ?? new Boletos(bd);
 
   app.addHook('onSend', async (_req, res) => {
     res.header('x-content-type-options', 'nosniff').header('x-frame-options', 'DENY').header('referrer-policy', 'same-origin')
@@ -61,7 +67,11 @@ export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; log?: boolean }
       handler: async (req, res) => {
         const u = usuarioDaSessao(bd, req.cookies[COOKIE]);
         if (!u) throw new Erro('Entre com seu usuário e senha.', 401, 'SESSAO');
-        const c = new Contexto(bd, u, autorizador(bd, req.headers['x-autorizacao'] as string | undefined));
+        const passe = DE_VENDA.has(`${method} ${url}`) && (req.headers['x-vendedor'] as string | undefined);
+        const c = new Contexto(bd, passe ? usuarioDoPasse(bd, req.cookies[COOKIE]!, passe) : u, autorizador(bd, req.headers['x-autorizacao'] as string | undefined));
+        c.logado = u;
+        // O dinheiro entra na gaveta deste computador; se quem está logado não opera caixa, na de quem vende.
+        if (u.permissoes.has('caixa.operar')) c.dono_caixa = u.id;
         if (permissao) c.exigir(permissao);
         const p = req.params as Record<string, string>;
         const r = await fn({ c, corpo: esquema ? esquema.parse(req.body ?? {}) : (undefined as any), q: req.query as Record<string, string>, id: Number(p.id), p, req, res });
@@ -69,8 +79,8 @@ export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; log?: boolean }
       },
     });
   };
-  const r: Rotas = { app, bd, fiscal, rota };
-  for (const registrar of [rotasAcesso, rotasCadastros, rotasEstoque, rotasVendas, rotasFinanceiro, rotasFiscal, rotasGestao]) registrar(r);
+  const r: Rotas = { app, bd, fiscal, boletos, rota };
+  for (const registrar of [rotasAcesso, rotasCadastros, rotasEstoque, rotasVendas, rotasFinanceiro, rotasBoletos, rotasFiscal, rotasGestao]) registrar(r);
 
   const dist = fileURLToPath(new URL('../dist', import.meta.url));
   if (existsSync(dist)) await app.register(estatico, { root: dist });
@@ -78,5 +88,5 @@ export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; log?: boolean }
     if (req.url.startsWith('/api/') || req.method !== 'GET' || !existsSync(dist)) return res.status(404).send({ erro: 'Não encontrado.', codigo: 'ROTA' });
     return res.sendFile('index.html');
   });
-  return { app, fiscal };
+  return { app, fiscal, boletos };
 }

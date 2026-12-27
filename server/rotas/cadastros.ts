@@ -230,7 +230,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     const f = filtroBusca('f.busca', q.q ?? '');
     return bd.todos(`SELECT f.*, (SELECT MAX(entrada_em) FROM compras k WHERE k.fornecedor_id = f.id AND k.status='concluida') AS ultima_compra, (SELECT COALESCE(SUM(valor-pago),0) FROM titulos t WHERE t.fornecedor_id = f.id AND t.status='aberto') AS a_pagar FROM fornecedores f WHERE f.ativo = 1 AND ${f.sql} ORDER BY f.nome LIMIT 300`, ...f.args);
   });
-  const fornecedor = z.object({ nome: curto.min(2), fantasia: opc, doc: opc, ie: opc, telefone: opc, email: opc, vendedor: opc, municipio: opc, uf: z.enum(UFS).nullish(), prazo_entrega: pos.max(365).default(7), obs: texto.nullish(), ativo: bool.default(true) });
+  const fornecedor = z.object({ nome: curto.min(2), fantasia: opc, doc: opc, ie: opc, telefone: opc, email: opc, vendedor: opc, cep: opc, logradouro: opc, numero: opc, bairro: opc, municipio: opc, uf: z.enum(UFS).nullish(), prazo_entrega: pos.max(365).default(7), obs: texto.nullish(), ativo: bool.default(true) });
   const salvarForn = (d: z.infer<typeof fornecedor>, id?: number) => {
     const doc = limpaDoc(d.doc) || null;
     if (doc && !docValido(doc)) throw new Erro('CPF ou CNPJ inválido.');

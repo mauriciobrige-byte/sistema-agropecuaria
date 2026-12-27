@@ -8,7 +8,7 @@ import { exigirCaixa, lancar } from './caixa.ts';
 /** Títulos em aberto do cliente, do mais antigo ao mais novo, com multa e juros de hoje. */
 export function titulosAbertos(bd: Banco, cliente_id: number) {
   const cfg = lerConfig(bd).financeiro;
-  return bd.todos(`SELECT t.*, t.valor - t.pago AS saldo FROM titulos t WHERE t.tipo='receber' AND t.status='aberto' AND t.cliente_id=? ORDER BY t.vencimento, t.id`, cliente_id)
+  return bd.todos(`SELECT t.*, t.valor - t.pago AS saldo, (SELECT b.status FROM boletos b WHERE b.titulo_id = t.id AND b.status IN ('pendente','registrado','recusado','cancelando')) AS boleto FROM titulos t WHERE t.tipo='receber' AND t.status='aberto' AND t.cliente_id=? ORDER BY t.vencimento, t.id`, cliente_id)
     .map((t) => {
       const atraso = Math.max(0, diasEntre(t.vencimento, hoje()));
       return { ...t, saldo: t.saldo as number, id: t.id as number, atraso, juros: encargos(t.saldo, atraso, cfg) };

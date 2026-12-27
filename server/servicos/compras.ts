@@ -1,5 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
-import { eanValido, limpaDoc } from '../../shared/documentos.ts';
+import { lerBoleto } from '../../shared/boleto.ts';
+import { chaveValida, eanValido, limpaDoc } from '../../shared/documentos.ts';
 import { precoPorMargem, ratear } from '../../shared/numeros.ts';
 import { type Linha, normaliza } from '../banco.ts';
 import { lerConfig } from '../config.ts';
@@ -7,6 +8,7 @@ import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import * as estoque from './estoque.ts';
 
 const lista = <T,>(x: T | T[] | undefined): T[] => (x === undefined || x === null ? [] : Array.isArray(x) ? x : [x]);
+const txt = (v: unknown) => (v === undefined || v === null || v === '' ? null : String(v));
 const cent = (v: unknown) => Math.round(Number(v ?? 0) * 100) || 0;
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', parseTagValue: false, processEntities: { enabled: true, maxTotalExpansions: 5000 } });
 
@@ -53,7 +55,7 @@ export function lerXml(c: Contexto, xml: string) {
   const dups = lista<any>(nfe.cobr?.dup).map((d) => ({ documento: String(d.nDup ?? ''), vencimento: String(d.dVenc ?? hoje()).slice(0, 10), valor: cent(d.vDup) }));
   return {
     avisos, chave, numero: String(ide.nNF ?? ''), serie: String(ide.serie ?? ''), emissao: String(ide.dhEmi ?? ide.dEmi ?? '').slice(0, 10), total, itens,
-    parcelas: dups, fornecedor: { id: forn?.id ?? null, nome: String(e.xNome ?? ''), fantasia: e.xFant ? String(e.xFant) : null, doc: docForn, ie: e.IE ? String(e.IE) : null, telefone: e.enderEmit?.fone ? String(e.enderEmit.fone) : null, municipio: e.enderEmit?.xMun ?? null, uf: e.enderEmit?.UF ?? null },
+    parcelas: dups, fornecedor: { id: forn?.id ?? null, nome: String(e.xNome ?? ''), fantasia: e.xFant ? String(e.xFant) : null, doc: docForn, ie: e.IE ? String(e.IE) : null, telefone: e.enderEmit?.fone ? String(e.enderEmit.fone) : null, cep: txt(e.enderEmit?.CEP), logradouro: txt(e.enderEmit?.xLgr), numero: txt(e.enderEmit?.nro), bairro: txt(e.enderEmit?.xBairro), municipio: txt(e.enderEmit?.xMun), uf: txt(e.enderEmit?.UF) },
   };
 }
 
@@ -63,8 +65,67 @@ export type ItemCompra = {
 };
 export type DadosCompra = {
   fornecedor_id?: number | null; fornecedor?: Linha | null; numero?: string; serie?: string; chave?: string | null; emissao?: string; frete?: number; desconto?: number;
-  itens: ItemCompra[]; parcelas?: { vencimento: string; valor: number; documento?: string; paga?: boolean }[]; xml?: string | null; obs?: string;
+  itens: ItemCompra[]; parcelas?: Parcela[]; xml?: string | null; obs?: string;
 };
+type Parcela = { vencimento: string; valor: number; documento?: string; paga?: boolean; codigo_barras?: string | null };
+type Cabecalho = Pick<DadosCompra, 'fornecedor_id' | 'fornecedor' | 'numero' | 'serie' | 'chave' | 'emissao' | 'parcelas' | 'xml'>;
+
+function acharFornecedor(c: Contexto, d: Cabecalho): number {
+  if (d.fornecedor_id) return d.fornecedor_id;
+  const f = d.fornecedor;
+  if (!f?.nome) throw new Erro('Informe o fornecedor.');
+  const doc = limpaDoc(f.doc) || null;
+  const endereco = { cep: f.cep, logradouro: f.logradouro, numero: f.numero, bairro: f.bairro };
+  const ja = doc && c.bd.um('SELECT id, logradouro FROM fornecedores WHERE doc = ?', doc);
+  if (ja) {
+    // O XML traz o endereço, que faz falta para emitir uma devolução a este fornecedor.
+    if (!ja.logradouro && f.logradouro) c.bd.atualizar('fornecedores', ja.id, { ...endereco, municipio: f.municipio, uf: f.uf });
+    return ja.id;
+  }
+  return c.bd.inserir('fornecedores', { nome: f.nome, fantasia: f.fantasia, doc, ie: f.ie, telefone: f.telefone, ...endereco, municipio: f.municipio, uf: f.uf, busca: normaliza(f.nome, f.fantasia, doc), criado_em: agora() });
+}
+/** A mesma nota não entra duas vezes; uma cancelada pode ser relançada. */
+function liberarChave(c: Contexto, chave?: string | null) {
+  const antiga = chave && c.bd.um('SELECT id, status FROM compras WHERE chave = ?', chave);
+  if (antiga && antiga.status !== 'cancelada') throw new Erro('Esta nota já foi lançada.', 409, 'DUPLICADA');
+  if (antiga) c.bd.atualizar('compras', antiga.id, { chave: null });
+}
+function gerarParcelas(c: Contexto, compra_id: number, fornecedor_id: number, categoria_id: number, descricao: string, d: Cabecalho) {
+  const parcelas = d.parcelas ?? [];
+  parcelas.forEach((p, k) => {
+    if (p.valor <= 0) throw new Erro('Há parcela com valor inválido.');
+    const t = c.bd.inserir('titulos', {
+      tipo: 'pagar', fornecedor_id, categoria_id, descricao, documento: p.documento || d.numero, parcela: parcelas.length > 1 || d.numero ? `${k + 1}/${parcelas.length}` : null, emissao: d.emissao || hoje(), vencimento: p.vencimento,
+      valor: p.valor, pago: p.paga ? p.valor : 0, status: p.paga ? 'pago' : 'aberto', compra_id, codigo_barras: conferirCodigo(c, p.codigo_barras), criado_em: agora(),
+    });
+    if (p.paga) c.bd.inserir('baixas', { titulo_id: t, quando: agora(), data: hoje(), principal: p.valor, forma: 'transferencia', usuario_id: c.usuario.id });
+  });
+}
+/** Guarda sempre a linha digitável. O mesmo boleto não entra em duas contas. */
+export function conferirCodigo(c: Contexto, texto?: string | null, titulo_id = 0): string | null {
+  if (!texto?.trim()) return null;
+  const b = lerBoleto(texto, hoje());
+  if ('erro' in b) throw new Erro(b.erro);
+  const ja = c.bd.um(`SELECT descricao FROM titulos WHERE codigo_barras = ? AND status <> 'cancelado' AND id <> ?`, b.linha, titulo_id);
+  if (ja) throw new Erro(`Este boleto já foi lançado em "${ja.descricao}".`, 409, 'DUPLICADA');
+  return b.linha;
+}
+
+export function lancarDespesa(c: Contexto, d: Cabecalho & { categoria_id: number; descricao: string; valor: number }) {
+  c.exigir('compras.gerir');
+  const cat = c.bd.um('SELECT * FROM categorias_fin WHERE id = ?', d.categoria_id);
+  if (!cat || cat.tipo !== 'pagar' || cat.grupo === 'mercadoria') throw new Erro('Escolha uma categoria de despesa.');
+  if (d.chave && !d.xml && !chaveValida(d.chave)) throw new Erro('A chave de acesso não confere. Revise os 44 números.');
+  if ((d.parcelas ?? []).reduce((s, p) => s + p.valor, 0) !== d.valor) throw new Erro('A soma das parcelas não bate com o valor da nota.');
+  return c.bd.transacao(() => {
+    const forn = acharFornecedor(c, d);
+    liberarChave(c, d.chave);
+    const id = c.bd.inserir('compras', { tipo: 'despesa', categoria_id: cat.id, fornecedor_id: forn, numero: d.numero || null, serie: d.serie || null, chave: d.chave || null, emissao: d.emissao || hoje(), entrada_em: agora(), total: d.valor, usuario_id: c.usuario.id, obs: d.descricao, xml: d.xml || null });
+    gerarParcelas(c, id, forn, cat.id, d.descricao, d);
+    c.auditar('compra.lancamento', 'compra', id, { total: d.valor, despesa: d.descricao });
+    return { id, total: d.valor };
+  });
+}
 
 export function proximoCodigo(c: Contexto): string {
   const n = c.bd.valor<number | null>(`SELECT MAX(CAST(codigo AS INTEGER)) FROM produtos WHERE codigo NOT GLOB '*[^0-9]*' AND LENGTH(codigo) <= 6`);
@@ -75,17 +136,8 @@ export function lancar(c: Contexto, d: DadosCompra) {
   c.exigir('compras.gerir');
   if (!d.itens.length) throw new Erro('A compra não tem itens.');
   return c.bd.transacao(() => {
-    let forn = d.fornecedor_id ?? null;
-    if (!forn) {
-      const f = d.fornecedor;
-      if (!f?.nome) throw new Erro('Informe o fornecedor.');
-      forn = (f.doc && c.bd.um('SELECT id FROM fornecedores WHERE doc = ?', f.doc)?.id) || c.bd.inserir('fornecedores', {
-        nome: f.nome, fantasia: f.fantasia, doc: f.doc || null, ie: f.ie, telefone: f.telefone, municipio: f.municipio, uf: f.uf, busca: normaliza(f.nome, f.fantasia, f.doc), criado_em: agora(),
-      });
-    }
-    const antiga = d.chave && c.bd.um('SELECT id, status FROM compras WHERE chave = ?', d.chave);
-    if (antiga && antiga.status !== 'cancelada') throw new Erro('Esta nota já foi lançada.', 409, 'DUPLICADA');
-    if (antiga) c.bd.atualizar('compras', antiga.id, { chave: null });
+    const forn = acharFornecedor(c, d);
+    liberarChave(c, d.chave);
     const produtos = d.itens.reduce((s, i) => s + i.valor, 0);
     const fretes = ratear(d.frete ?? 0, d.itens.map((i) => i.valor));
     const descs = ratear(d.desconto ?? 0, d.itens.map((i) => i.valor));
@@ -113,15 +165,11 @@ export function lancar(c: Contexto, d: DadosCompra) {
         c.bd.exec(`INSERT INTO fornecedor_produtos (fornecedor_id, codigo, produto_id, fator, ultimo_custo4, ultima_compra) VALUES (?,?,?,?,?,?)
           ON CONFLICT(fornecedor_id, codigo) DO UPDATE SET produto_id=excluded.produto_id, fator=excluded.fator, ultimo_custo4=excluded.ultimo_custo4, ultima_compra=excluded.ultima_compra`, forn, i.codigo_fornecedor, pid, fator, custo4, hoje());
       }
+      estoque.pedidoRecebido(c, pid!);
       if (i.preco_novo && i.preco_novo > 0) mudarPreco(c, pid!, i.preco_novo, `Compra ${d.numero ?? compra}`);
     });
-    const parcelas = d.parcelas ?? [];
     const cat = c.bd.valor(`SELECT id FROM categorias_fin WHERE nome = 'Compra de mercadorias'`);
-    parcelas.forEach((p, k) => {
-      if (p.valor <= 0) throw new Erro('Há parcela com valor inválido.');
-      const t = c.bd.inserir('titulos', { tipo: 'pagar', fornecedor_id: forn, categoria_id: cat, descricao: `Compra NF ${d.numero || compra}`, documento: p.documento || d.numero, parcela: `${k + 1}/${parcelas.length}`, emissao: d.emissao || hoje(), vencimento: p.vencimento, valor: p.valor, pago: p.paga ? p.valor : 0, status: p.paga ? 'pago' : 'aberto', compra_id: compra, criado_em: agora() });
-      if (p.paga) c.bd.inserir('baixas', { titulo_id: t, quando: agora(), data: hoje(), principal: p.valor, forma: 'transferencia', usuario_id: c.usuario.id });
-    });
+    gerarParcelas(c, compra, forn, cat, `Compra NF ${d.numero || compra}`, d);
     c.auditar('compra.lancamento', 'compra', compra, { total, itens: d.itens.length });
     return { id: compra, total };
   });
@@ -138,7 +186,7 @@ export function cancelar(c: Contexto, id: number, motivo: string) {
       estoque.sair(c, i.produto_id, 'cancelamento_compra', i.quantidade, { tipo: 'compra', id, obs: motivo }, { lote_id: i.lote_id ?? undefined, aceitaVencido: true });
     }
     c.bd.exec(`UPDATE titulos SET status = 'cancelado' WHERE compra_id = ?`, id);
-    c.bd.atualizar('compras', id, { status: 'cancelada', obs: motivo });
+    c.bd.atualizar('compras', id, { status: 'cancelada', obs: k.obs ? `${k.obs}. Cancelada: ${motivo}` : motivo });
     c.auditar('compra.cancelamento', 'compra', id, { motivo });
   });
 }

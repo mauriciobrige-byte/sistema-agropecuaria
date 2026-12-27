@@ -6,9 +6,9 @@ import { PERFIS_PADRAO } from '../shared/permissoes.ts';
 export type Linha = Record<string, any>;
 type Params = SQLInputValue | boolean | undefined;
 
-const ESQUEMA = readFileSync(new URL('./esquema.sql', import.meta.url), 'utf8');
+const ler = (arq: string) => readFileSync(new URL(arq, import.meta.url), 'utf8');
 /** Cada item leva o banco da versão N para a N+1. Nunca altere um item já publicado: acrescente outro. */
-const MIGRACOES: string[] = [ESQUEMA];
+const MIGRACOES: string[] = [ler('./esquema.sql'), ler('./esquema-2.sql')];
 
 export class Banco {
   readonly con: DatabaseSync;

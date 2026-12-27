@@ -16,6 +16,7 @@ export const CONFIG_PADRAO = {
     provedor: 'simulado' as 'simulado' | 'focus', ambiente: 'homologacao' as 'homologacao' | 'producao', token: '',
     emitir_nfce_auto: false, serie_nfce: '1', serie_nfe: '1', enviar_ibscbs: false, informacoes: '',
   },
+  boletos: { provedor: 'simulado' as 'simulado' | 'asaas', ambiente: 'homologacao' as 'homologacao' | 'producao', token: '', avisar_cliente: false },
 };
 export type Config = typeof CONFIG_PADRAO;
 export type SecaoConfig = keyof Config;

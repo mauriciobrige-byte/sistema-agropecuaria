@@ -53,3 +53,13 @@ export function encargos(saldo: number, diasAtraso: number, cfg: { multa: number
   if (diasAtraso <= cfg.carencia_dias || saldo <= 0) return 0;
   return aplicaPct(saldo, cfg.multa) + Math.round((saldo * cfg.juros_mes * diasAtraso) / (10_000 * 30));
 }
+
+/** Notas emitidas sem venda. CFOP dentro do estado; fora dele troca o primeiro número por 6. */
+export const OPERACOES_NOTA = {
+  devolucao_compra: { nome: 'Devolver ao fornecedor', natureza: 'Devolucao de compra para comercializacao', cfop: '5202', cfop_st: '5411', finalidade: 4, sai_estoque: true, dica: 'Mercadoria errada, vencida ou com defeito. Informe a chave da nota do fornecedor.' },
+  bonificacao: { nome: 'Brinde ou bonificação', natureza: 'Remessa em bonificacao, doacao ou brinde', cfop: '5910', cfop_st: '5910', finalidade: 1, sai_estoque: true, dica: 'Entrega sem cobrar.' },
+  conserto: { nome: 'Enviar para conserto', natureza: 'Remessa para conserto ou reparo', cfop: '5915', cfop_st: '5915', finalidade: 1, sai_estoque: false, dica: 'Equipamento que vai à assistência e volta.' },
+  demonstracao: { nome: 'Enviar para demonstração', natureza: 'Remessa para demonstracao', cfop: '5912', cfop_st: '5912', finalidade: 1, sai_estoque: false, dica: 'O produto continua sendo da loja.' },
+  outra: { nome: 'Outra saída', natureza: 'Outra saida de mercadoria', cfop: '5949', cfop_st: '5949', finalidade: 1, sai_estoque: true, dica: 'Confirme o CFOP com o contador.' },
+} as const;
+export type OperacaoNota = keyof typeof OPERACOES_NOTA;

@@ -1,10 +1,11 @@
 import { randomInt } from 'node:crypto';
-import { limpaDoc, soDigitos } from '../../shared/documentos.ts';
+import { chaveValida, limpaDoc, soDigitos } from '../../shared/documentos.ts';
 import { aplicaPct, ratear } from '../../shared/numeros.ts';
-import { FORMAS, type Forma, RECEITAS } from '../../shared/regras.ts';
+import { FORMAS, type Forma, OPERACOES_NOTA, type OperacaoNota, RECEITAS } from '../../shared/regras.ts';
 import { Banco, type Linha } from '../banco.ts';
 import { type Config, lerConfig } from '../config.ts';
 import { TZ, agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
+import * as estoque from './estoque.ts';
 
 /*
  * Emissão fiscal. O sistema monta a nota e entrega a um PROVEDOR:
@@ -28,26 +29,43 @@ export interface Provedor {
 }
 
 /* ---------- Montagem da nota ---------- */
+export type NotaAvulsa = {
+  operacao: OperacaoNota; natureza: string; cliente_id?: number | null; fornecedor_id?: number | null; chave_ref?: string | null; obs?: string | null; frete?: number; icms_cst?: string | null; baixar_estoque: boolean;
+  itens: { produto_id: number; quantidade: number; total: number; cfop?: string | null; partes?: { lote_id: number; quantidade: number }[] }[];
+};
+const SQL_ITEM = `p.codigo, p.ean, p.ncm, p.cest, p.origem, p.exige_receita, p.registro_mapa, f.cfop, f.cfop_fora, f.icms_cst, f.icms_aliquota, f.icms_reducao, f.codigo_beneficio,
+      f.pis_cst, f.pis_aliquota, f.cofins_cst, f.cofins_aliquota, f.ibscbs_cst, f.ibscbs_classificacao, f.ibs_uf_aliquota, f.ibs_mun_aliquota, f.cbs_aliquota, f.id AS pf`;
+const comFracao = (total: number, quantidade: number) => ((total * 10) / quantidade).toFixed(10);
+const listarLotes = (ls: Linha[]) => ls.length ? `Lote ${ls.map((l) => l.lote + (l.validade ? ` val. ${l.validade.slice(5, 7)}/${l.validade.slice(0, 4)}` : '')).join(', ')}` : '';
+
 export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
-  const v = bd.um('SELECT * FROM vendas WHERE id = ?', nota.venda_id)!;
-  const cli = v.cliente_id ? bd.um('SELECT * FROM clientes WHERE id = ?', v.cliente_id) : undefined;
+  const av: NotaAvulsa | null = nota.finalidade === 'avulsa' ? JSON.parse(nota.dados) : null;
+  const op = av && OPERACOES_NOTA[av.operacao];
+  const v: Linha = av ? { cliente_id: av.cliente_id, frete: av.frete ?? 0 } : bd.um('SELECT * FROM vendas WHERE id = ?', nota.venda_id)!;
+  const forn = av?.fornecedor_id ? bd.um('SELECT * FROM fornecedores WHERE id = ?', av.fornecedor_id) : undefined;
+  const cli = forn ? { ...forn, indicador_ie: forn.ie ? '1' : '9' } as Linha : v.cliente_id ? bd.um('SELECT * FROM clientes WHERE id = ?', v.cliente_id) : undefined;
   const e = cfg.empresa;
   const devolucao = nota.finalidade === 'devolucao' ? bd.um('SELECT * FROM devolucoes WHERE id = ?', nota.devolucao_id) : undefined;
   const fora = !!cli?.uf && !!e.uf && cli.uf !== e.uf && nota.modelo === '55';
-  let itens = bd.todos(`SELECT i.*, p.codigo, p.ean, p.ncm, p.cest, p.origem, p.exige_receita, p.registro_mapa, f.cfop, f.cfop_fora, f.icms_cst, f.icms_aliquota, f.icms_reducao, f.codigo_beneficio,
-      f.pis_cst, f.pis_aliquota, f.cofins_cst, f.cofins_aliquota, f.ibscbs_cst, f.ibscbs_classificacao, f.ibs_uf_aliquota, f.ibs_mun_aliquota, f.cbs_aliquota, f.id AS pf
-    FROM venda_itens i JOIN produtos p ON p.id = i.produto_id LEFT JOIN perfis_fiscais f ON f.id = p.perfil_fiscal_id WHERE i.venda_id = ? ORDER BY i.id`, v.id);
+  let itens: Linha[] = av ? av.itens.map((i) => {
+    const p = bd.um(`SELECT p.nome, p.unidade, ${SQL_ITEM} FROM produtos p LEFT JOIN perfis_fiscais f ON f.id = p.perfil_fiscal_id WHERE p.id = ?`, i.produto_id);
+    if (!p) throw naoAchou('Produto');
+    const st = ['404', '405'].includes(String(p.cfop ?? '').slice(1));
+    const cfop = i.cfop || (st ? op!.cfop_st : op!.cfop);
+    return { ...p, icms_cst: av.icms_cst || p.icms_cst, cfop_avulso: (fora ? '6' : '5') + cfop.slice(1), quantidade: i.quantidade, bruto: i.total, total: i.total, desconto: 0, unitario: comFracao(i.total, i.quantidade), lotes: (i.partes ?? []).map((x) => bd.um('SELECT lote, validade FROM lotes WHERE id = ?', x.lote_id)!) };
+  }) : bd.todos(`SELECT i.*, ${SQL_ITEM} FROM venda_itens i JOIN produtos p ON p.id = i.produto_id LEFT JOIN perfis_fiscais f ON f.id = p.perfil_fiscal_id WHERE i.venda_id = ? ORDER BY i.id`, v.id);
   if (devolucao) {
     itens = (JSON.parse(devolucao.itens) as Linha[]).map((d) => {
       const i = itens.find((x) => x.id === d.item_id)!;
-      return { ...i, quantidade: d.quantidade, bruto: d.valor, total: d.valor, desconto: 0, unitario: ((d.valor * 10) / d.quantidade).toFixed(10) };
+      return { ...i, quantidade: d.quantidade, bruto: d.valor, total: d.valor, desconto: 0, unitario: comFracao(d.valor, d.quantidade) };
     });
   }
   const problemas = itens.flatMap((i) => [!i.ncm && `"${i.nome}" sem NCM`, !i.pf && `"${i.nome}" sem grupo de tributação`]).filter(Boolean);
   if (!e.cnpj || !e.ie || !e.uf) problemas.unshift('Preencha CNPJ, inscrição estadual e endereço da loja em Configurações');
   if (nota.modelo === '55') {
-    if (!cli?.doc) problemas.push('NF-e exige cliente com CPF ou CNPJ');
-    else if (!cli.logradouro || !cli.numero || !cli.bairro || !cli.municipio || !cli.uf || !cli.cep) problemas.push('NF-e exige o endereço completo do cliente');
+    const quem = forn ? 'fornecedor' : 'cliente';
+    if (!cli?.doc) problemas.push(`NF-e exige ${quem} com CPF ou CNPJ`);
+    else if (!cli.logradouro || !cli.numero || !cli.bairro || !cli.municipio || !cli.uf || !cli.cep) problemas.push(`NF-e exige o endereço completo do ${quem}`);
   }
   if (problemas.length) throw new Erro(`Não dá para emitir: ${problemas.join('; ')}.`, 422, 'FISCAL', { problemas });
 
@@ -63,9 +81,9 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
     const pis = aplicaPct(liquido, i.pis_aliquota), cofins = aplicaPct(liquido, i.cofins_aliquota);
     bcTotal += bc; icmsTotal += icms; pisTotal += pis; cofinsTotal += cofins;
     const cfopVenda = fora ? i.cfop_fora : i.cfop;
-    const cfop = devolucao ? (cfopVenda.slice(1) === '405' || cfopVenda.slice(1) === '404' ? `${fora ? 2 : 1}411` : `${fora ? 2 : 1}202`) : cfopVenda;
-    const lotes = bd.todos('SELECT l.lote, l.validade, x.quantidade FROM venda_item_lotes x JOIN lotes l ON l.id = x.lote_id WHERE x.item_id = ?', i.id);
-    const info = [lotes.length && `Lote ${lotes.map((l) => l.lote + (l.validade ? ` val. ${l.validade.slice(5, 7)}/${l.validade.slice(0, 4)}` : '')).join(', ')}`, i.registro_mapa && `Reg. MAPA ${i.registro_mapa}`].filter(Boolean).join(' - ');
+    const cfop = av ? i.cfop_avulso : devolucao ? (cfopVenda.slice(1) === '405' || cfopVenda.slice(1) === '404' ? `${fora ? 2 : 1}411` : `${fora ? 2 : 1}202`) : cfopVenda;
+    const lotes = av ? i.lotes : bd.todos('SELECT l.lote, l.validade, x.quantidade FROM venda_item_lotes x JOIN lotes l ON l.id = x.lote_id WHERE x.item_id = ?', i.id);
+    const info = [listarLotes(lotes), i.registro_mapa && `Reg. MAPA ${i.registro_mapa}`].filter(Boolean).join(' - ');
     const it: Linha = {
       numero_item: k + 1, codigo_produto: i.codigo, codigo_barras_comercial: i.ean || undefined, codigo_barras_tributavel: i.ean || undefined, descricao: i.nome.slice(0, 120), cfop, codigo_ncm: i.ncm, cest: i.cest || undefined, codigo_beneficio_fiscal: i.codigo_beneficio || undefined,
       unidade_comercial: i.unidade, quantidade_comercial: q3(i.quantidade), valor_unitario_comercial: i.unitario ?? v2(i.preco), unidade_tributavel: i.unidade, quantidade_tributavel: q3(i.quantidade), valor_unitario_tributavel: i.unitario ?? v2(i.preco),
@@ -87,15 +105,15 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
   const bruto = itens.reduce((s, i) => s + i.bruto, 0);
   const desconto = itens.reduce((s, i) => s + i.desconto, 0);
   const total = bruto - desconto + frete;
-  const receitas = bd.todos('SELECT * FROM receitas WHERE venda_id = ?', v.id);
+  const receitas = av ? [] : bd.todos('SELECT * FROM receitas WHERE venda_id = ?', v.id);
   const infos = [
-    cfg.fiscal.informacoes, `Venda ${v.id}`, v.retirado_por && `Retirado por ${v.retirado_por}`,
+    cfg.fiscal.informacoes, av ? av.obs : `Venda ${v.id}`, v.retirado_por && `Retirado por ${v.retirado_por}`,
     ...receitas.map((r) => `${RECEITAS[r.tipo as keyof typeof RECEITAS]} n. ${r.numero} de ${r.emissao.split('-').reverse().join('/')}, ${r.profissional}, reg. ${r.registro}${r.uf ? `/${r.uf}` : ''}${r.art ? `, ART ${r.art}` : ''}`),
   ].filter(Boolean).join('. ');
   const doc = nota.modelo === '65' ? limpaDoc(v.doc_nota) || limpaDoc(cli?.doc) : limpaDoc(cli?.doc);
   const corpo: Linha = {
-    natureza_operacao: devolucao ? 'Devolucao de venda de mercadoria' : 'Venda de mercadoria', data_emissao: `${agora().replace(' ', 'T')}${desvioFuso()}`, tipo_documento: devolucao ? 0 : 1, finalidade_emissao: devolucao ? 4 : 1,
-    local_destino: fora ? 2 : 1, presenca_comprador: v.entrega_status && nota.modelo === '65' && cli?.logradouro ? 4 : 1, modalidade_frete: v.entrega_status || frete ? 0 : 9,
+    natureza_operacao: av ? av.natureza.slice(0, 60) : devolucao ? 'Devolucao de venda de mercadoria' : 'Venda de mercadoria', data_emissao: `${agora().replace(' ', 'T')}${desvioFuso()}`, tipo_documento: devolucao ? 0 : 1, finalidade_emissao: op ? op.finalidade : devolucao ? 4 : 1,
+    local_destino: fora ? 2 : 1, presenca_comprador: av ? 0 : v.entrega_status && nota.modelo === '65' && cli?.logradouro ? 4 : 1, modalidade_frete: v.entrega_status || frete ? 0 : 9,
     cnpj_emitente: limpaDoc(e.cnpj), nome_emitente: e.razao || e.nome, nome_fantasia_emitente: e.nome, logradouro_emitente: e.logradouro, numero_emitente: e.numero || 'SN', bairro_emitente: e.bairro, municipio_emitente: e.municipio, uf_emitente: e.uf, cep_emitente: soDigitos(e.cep), inscricao_estadual_emitente: limpaDoc(e.ie), regime_tributario_emitente: e.regime,
     consumidor_final: nota.modelo === '65' || cli?.indicador_ie !== '1' ? 1 : 0,
     valor_produtos: v2(bruto), valor_desconto: v2(desconto), valor_frete: v2(frete), valor_total: v2(total), icms_base_calculo: v2(bcTotal), icms_valor_total: v2(icmsTotal), valor_pis: v2(pisTotal), valor_cofins: v2(cofinsTotal),
@@ -114,6 +132,9 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
     const orig = bd.um(`SELECT chave FROM notas WHERE venda_id = ? AND finalidade = 'venda' AND status = 'autorizada'`, v.id);
     if (!orig?.chave) throw new Erro('A venda original não tem nota autorizada para referenciar.');
     corpo.notas_referenciadas = [{ chave_nfe: orig.chave }];
+    corpo.formas_pagamento = [{ forma_pagamento: '90', valor_pagamento: '0.00' }];
+  } else if (av) {
+    if (av.chave_ref) corpo.notas_referenciadas = [{ chave_nfe: limpaDoc(av.chave_ref) }];
     corpo.formas_pagamento = [{ forma_pagamento: '90', valor_pagamento: '0.00' }];
   } else {
     corpo.formas_pagamento = bd.todos('SELECT * FROM venda_pagamentos WHERE venda_id = ?', v.id).map((p) => ({
@@ -251,6 +272,53 @@ export class Fiscal {
     });
   }
 
+  /** NF-e que não nasce de uma venda: devolução ao fornecedor, brinde, conserto, demonstração. */
+  criarAvulsa(c: Contexto, d: Omit<NotaAvulsa, 'natureza'> & { natureza?: string }): number {
+    c.exigir('fiscal.gerir');
+    const op = OPERACOES_NOTA[d.operacao];
+    if (!d.cliente_id === !d.fornecedor_id) throw new Erro('Escolha para quem vai a nota: um cliente ou um fornecedor.');
+    if (d.chave_ref && !chaveValida(d.chave_ref)) throw new Erro('A chave da nota de origem não confere. Revise os 44 números.');
+    if (d.operacao === 'devolucao_compra' && !d.chave_ref) throw new Erro('Para devolver ao fornecedor, informe a chave da nota de compra.');
+    if (d.itens.some((i) => i.cfop && !/^[56]\d{3}$/.test(i.cfop))) throw new Erro('O CFOP de saída tem 4 números e começa com 5 ou 6.');
+    const cfg = lerConfig(this.bd);
+    return this.bd.transacao(() => {
+      const dados: NotaAvulsa = { ...d, natureza: d.natureza?.trim() || op.natureza, itens: d.itens.map((i) => ({ ...i })) };
+      const pessoa = this.bd.um(`SELECT nome FROM ${d.fornecedor_id ? 'fornecedores' : 'clientes'} WHERE id = ?`, d.fornecedor_id ?? d.cliente_id);
+      if (!pessoa) throw naoAchou(d.fornecedor_id ? 'Fornecedor' : 'Cliente');
+      const id = this.bd.inserir('notas', {
+        modelo: '55', finalidade: 'avulsa', ref: `nfe-av-${Date.now().toString(36)}-${randomInt(1e6)}`, provedor: cfg.fiscal.provedor, ambiente: cfg.fiscal.provedor === 'simulado' ? 'simulacao' : cfg.fiscal.ambiente,
+        destinatario: pessoa.nome, dados: JSON.stringify(dados), criada_em: agora(),
+      });
+      if (d.baixar_estoque) for (const i of dados.itens) i.partes = estoque.sair(c, i.produto_id, 'nota_saida', i.quantidade, { tipo: 'nota', id, obs: op.nome }, { aceitaVencido: d.operacao !== 'bonificacao' });
+      const corpo = montarNota(this.bd, cfg, { modelo: '55', finalidade: 'avulsa', dados: JSON.stringify(dados) }); // se faltar algo no cadastro, desfaz tudo
+      this.bd.atualizar('notas', id, { dados: JSON.stringify(dados), valor: Math.round(Number(corpo.valor_total) * 100) });
+      c.auditar('nota.avulsa', 'nota', id, { operacao: op.nome, para: pessoa.nome });
+      return id;
+    });
+  }
+  /** Nota sem venda que não vai mais sair (ou foi cancelada): a mercadoria volta ao estoque. */
+  private desfazerEstoque(c: Contexto, n: Linha) {
+    if (n.finalidade !== 'avulsa') return;
+    const d: NotaAvulsa = JSON.parse(n.dados);
+    if (d.baixar_estoque) for (const i of d.itens) estoque.devolver(c, i.produto_id, 'nota_cancelada', i.quantidade, i.partes ?? [], { tipo: 'nota', id: n.id });
+  }
+  async descartar(c: Contexto, id: number) {
+    c.exigir('fiscal.gerir');
+    let n = this.bd.um('SELECT * FROM notas WHERE id = ?', id);
+    if (!n) throw naoAchou('Nota');
+    // Uma tentativa que caiu no meio pode ter sido autorizada: confere antes de jogar fora.
+    if (n.status === 'pendente' && n.tentativas > 0) {
+      const r = await this.provedorDa(n).consultar(n).catch((e) => { throw e instanceof SemConexao ? new Erro('Sem conexão para confirmar se a SEFAZ já recebeu esta nota. Tente de novo em instantes.', 503) : e; });
+      if (r) { this.aplicar(id, r); n = this.bd.um('SELECT * FROM notas WHERE id = ?', id)!; }
+    }
+    if (!['pendente', 'rejeitada'].includes(n.status) || this.emEnvio.has(id)) throw new Erro('Só dá para descartar uma nota que não foi autorizada.');
+    this.bd.transacao(() => {
+      this.desfazerEstoque(c, n);
+      this.bd.atualizar('notas', id, { status: 'descartada' });
+      c.auditar('nota.descartada', 'nota', id);
+    });
+  }
+
   private aplicar(id: number, r: Retorno) {
     const { status, ...resto } = r;
     this.bd.atualizar('notas', id, { ...resto, mensagem: r.mensagem ?? null, status, ...(status === 'autorizada' ? { autorizada_em: agora() } : {}) });
@@ -309,7 +377,10 @@ export class Fiscal {
       throw e instanceof SemConexao ? new Erro(`${e.message} Tente de novo em instantes.`, 503, 'SEM_CONEXAO') : e;
     }
     if (r.status !== 'cancelada') throw new Erro(`A SEFAZ não aceitou o cancelamento: ${r.mensagem ?? 'sem detalhes'}. Se o prazo passou, faça uma devolução.`, 422, 'FISCAL');
-    this.bd.atualizar('notas', id, { status: 'cancelada', cancelada_em: agora(), mensagem: r.mensagem ?? 'Cancelada' });
+    this.bd.transacao(() => {
+      this.bd.atualizar('notas', id, { status: 'cancelada', cancelada_em: agora(), mensagem: r.mensagem ?? 'Cancelada' });
+      this.desfazerEstoque(c, n);
+    });
     c.auditar('nota.cancelamento', 'nota', id, { chave: n.chave, justificativa: j });
   }
 

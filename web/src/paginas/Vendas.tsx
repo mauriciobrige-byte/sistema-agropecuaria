@@ -1,4 +1,4 @@
-import { FileText, MessageCircle, Printer, RotateCcw, ShoppingCart, Undo2, XCircle } from 'lucide-react';
+import { FileText, MessageCircle, Printer, RotateCcw, ScanBarcode, ShoppingCart, Undo2, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { formataDoc, linkWhats } from '../../../shared/documentos.ts';
@@ -7,6 +7,7 @@ import { nomeForma, RECEITAS } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, CampoBusca, Cartao, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { consulta, imprimir } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
+import { GerarBoletos } from './Boletos.tsx';
 
 export function Vendas() {
   const [p, setP] = useState(periodoPadrao('hoje'));
@@ -33,7 +34,7 @@ export function Venda() {
   const { eu } = useSessao();
   const nav = useNavigate();
   const q = useDados<any>(`/vendas/${id}`, { manter: false });
-  const [tela, setTela] = useState<null | 'cancelar' | 'devolver'>(null);
+  const [tela, setTela] = useState<null | 'cancelar' | 'devolver' | 'boleto'>(null);
   const cancelar = useGravar('Venda cancelada. Estoque e valores foram desfeitos.', () => setTela(null));
   const emitir = useGravar<any>(null, (r) => (r.status === 'autorizada' ? avisar('Nota autorizada.') : avisarErro(`Nota ${r.status}: ${r.mensagem ?? ''}`)));
   const v = q.data;
@@ -46,6 +47,7 @@ export function Venda() {
       {v.status === 'orcamento' && <Link className="bt pri" to={`/vender?orcamento=${v.id}`}>Transformar em venda</Link>}
       {!orc && <button className="bt" onClick={() => nav(`/vender?repetir=${v.id}`)}><RotateCcw size={16} />Repetir compra</button>}
       {v.status === 'concluida' && <>
+        {pode('clientes.receber') && v.titulos.some((t: any) => t.status === 'aberto') && <button className="bt" onClick={() => setTela('boleto')}><ScanBarcode size={16} />Gerar boleto</button>}
         {pode('vendas.devolver') && v.itens.some((i: any) => i.devolvido < i.quantidade) && <button className="bt" onClick={() => setTela('devolver')}><Undo2 size={16} />Troca ou devolução</button>}
         <button className="bt perigo" onClick={() => setTela('cancelar')}><XCircle size={16} />Cancelar</button></>}
     </>}>
@@ -76,6 +78,7 @@ export function Venda() {
         {v.devolucoes.length > 0 && <Cartao titulo="Devoluções"><div className="lista-def">{v.devolucoes.map((d: any) => <div key={d.id}><span>{dataHoraBr(d.quando)}: {JSON.parse(d.itens).map((i: any) => `${qtd(i.quantidade)} ${i.nome}`).join(', ')}<div className="mini fraco">{d.motivo}</div></span><span className="num">{reais(d.total)}</span></div>)}</div></Cartao>}
       </div>
       {tela === 'cancelar' && <PedirMotivo titulo={`Cancelar ${orc ? 'orçamento' : 'venda'} ${v.id}?`} minimo={nota?.status === 'autorizada' ? 15 : 5} gravando={cancelar.isPending} botao="Cancelar venda" aoFechar={() => setTela(null)} texto={<>A mercadoria volta ao estoque, o fiado é apagado e o dinheiro sai do caixa.{nota?.status === 'autorizada' && ' A nota fiscal também será cancelada na SEFAZ, por isso o motivo precisa ter ao menos 15 letras.'}</>} aoConfirmar={(motivo) => cancelar.mutate(['POST', `/vendas/${v.id}/cancelar`, { motivo }])} />}
+      {tela === 'boleto' && <GerarBoletos filtro={`venda=${v.id}`} aoFechar={() => setTela(null)} />}
       {tela === 'devolver' && <Devolver v={v} temNota={nota?.status === 'autorizada'} aoFechar={() => setTela(null)} />}
     </Pagina>
   );

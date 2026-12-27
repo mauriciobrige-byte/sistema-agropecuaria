@@ -22,7 +22,7 @@ const DO_SISTEMA = Intl.DateTimeFormat().resolvedOptions().timeZone;
 export const TZ = process.env.FUSO || (/^America\//.test(DO_SISTEMA ?? '') ? DO_SISTEMA : 'America/Sao_Paulo');
 const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short', timeStyle: 'medium' });
 /** Data e hora no fuso da loja: "2026-12-27 14:03:09". Guardar assim simplifica "vendas de hoje". */
-export const agora = () => fmt.format(new Date()).replace(',', '');
+export const agora = (minutos = 0) => fmt.format(new Date(Date.now() + minutos * 60_000)).replace(',', '');
 export const hoje = () => agora().slice(0, 10);
 
 /** Quem está fazendo a operação. Um gerente pode liberar uma ação pontual com o PIN dele. */
@@ -30,9 +30,15 @@ export class Contexto {
   bd: Banco;
   usuario: Usuario;
   autorizador: Usuario | null;
+  /** De quem é a gaveta. Muda quando alguém vende com o próprio PIN no computador de outra pessoa. */
+  dono_caixa: number;
+  /** Quem está logado no computador. Só difere de `usuario` na venda por PIN. */
+  logado: Usuario;
   constructor(bd: Banco, usuario: Usuario, autorizador: Usuario | null = null) {
     this.bd = bd;
     this.usuario = usuario;
+    this.dono_caixa = usuario.id;
+    this.logado = usuario;
     this.autorizador = autorizador;
   }
   pode(p: Permissao) {

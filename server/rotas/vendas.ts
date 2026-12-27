@@ -5,7 +5,7 @@ import { FORMAS } from '../../shared/regras.ts';
 import type { Rotas } from '../app.ts';
 import { filtroBusca } from '../banco.ts';
 import { lerConfig } from '../config.ts';
-import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
+import { agora, Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import * as caixa from '../servicos/caixa.ts';
 import * as fiado from '../servicos/fiado.ts';
 import * as vendas from '../servicos/vendas.ts';
@@ -29,7 +29,7 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
     if (emitir) {
       // A venda já está gravada: problema na nota nunca desfaz a venda.
       try {
-        nota = await fiscal.enviar(fiscal.criar(c, id, emitir));
+        nota = await fiscal.enviar(fiscal.criar(c.pode('fiscal.emitir') ? c : new Contexto(bd, c.logado, c.autorizador), id, emitir));
       } catch (e) {
         if (!(e instanceof Erro)) throw e;
         aviso = e.message;

@@ -1,25 +1,78 @@
-import { ClipboardCheck, MessageCircle, Printer } from 'lucide-react';
+import { Check, ClipboardCheck, Flag, MessageCircle, Printer, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { formataFone, linkWhats } from '../../../shared/documentos.ts';
 import { custoTotal, dataBr, dataHoraBr, qtd, reais, totalItem } from '../../../shared/numeros.ts';
-import { Abas, avisar, avisarErro, Campo, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, JanelaForm, Lista, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { Abas, avisar, avisarErro, Campo, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, JanelaForm, Lista, Marcar, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { baixarArquivo, consulta, imprimir, paraCsv } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
 
-type Aba = 'validade' | 'comprar' | 'movimento' | 'inventario';
+type Aba = 'baixo' | 'pedidos' | 'validade' | 'comprar' | 'movimento' | 'inventario';
 export function Estoque() {
   const pode = usePode();
   const [ps, setPs] = useSearchParams();
-  const abas = ([['comprar', 'O que comprar', 'compras.gerir'], ['validade', 'Validade', 'produtos.ver'], ['inventario', 'Inventário', 'estoque.inventario'], ['movimento', 'Movimentação', 'produtos.ver']] as const).filter((a) => pode(a[2]));
+  const abas = ([['baixo', 'Estoque baixo', 'produtos.ver'], ['pedidos', 'Produtos a pedir', 'produtos.ver'], ['comprar', 'Sugestão de compra', 'compras.gerir'], ['validade', 'Validade', 'produtos.ver'], ['inventario', 'Inventário', 'estoque.inventario'], ['movimento', 'Movimentação', 'produtos.ver']] as const).filter((a) => pode(a[2]));
   const aba = (abas.some((a) => a[0] === ps.get('aba')) ? ps.get('aba') : abas[0]![0]) as Aba;
   const [ajuste, setAjuste] = useState(false);
   return (
-    <Pagina titulo="Estoque" acoes={<><Link className="bt" to="/produtos?filtro=baixo">Ver estoque baixo</Link>{pode('estoque.ajustar') && <button className="bt pri" onClick={() => setAjuste(true)}>Ajustar ou lançar perda</button>}</>}>
+    <Pagina titulo="Estoque" acoes={pode('estoque.ajustar') && <button className="bt" onClick={() => setAjuste(true)}>Ajustar ou lançar perda</button>}>
       <Abas valor={aba} aoMudar={(a) => setPs({ aba: a })} opcoes={abas.map((a) => [a[0], a[1]] as const)} />
-      {aba === 'comprar' ? <Comprar /> : aba === 'validade' ? <Validade /> : aba === 'inventario' ? <Inventarios /> : <Movimento />}
+      {aba === 'baixo' ? <Baixo /> : aba === 'pedidos' ? <Pedidos /> : aba === 'comprar' ? <Comprar /> : aba === 'validade' ? <Validade /> : aba === 'inventario' ? <Inventarios /> : <Movimento />}
       {ajuste && <AjusteEstoque aoFechar={() => setAjuste(false)} />}
     </Pagina>
+  );
+}
+
+const NIVEL: Record<string, [string, string]> = { acabou: ['Acabou', 'ruim'], baixo: ['Abaixo do mínimo', 'alerta'], acabando: ['Vai acabar', 'info'] };
+const podeSinalizar = (pode: ReturnType<typeof usePode>) => pode('estoque.ajustar') || pode('compras.gerir');
+/** Quem cuida do estoque confere a prateleira e sinaliza o que precisa pedir. */
+function Baixo() {
+  const pode = usePode();
+  const sinaliza = podeSinalizar(pode);
+  const [f, setF] = useState<'' | 'acabou' | 'baixo' | 'acabando'>('');
+  const [ed, setEd] = useState<Record<number, number>>({});
+  const q = useDados<any[]>('/estoque/baixo');
+  const g = useGravar('Sinalizado em Produtos a pedir.');
+  const todos = q.data ?? [];
+  const l = todos.filter((x) => !f || x.nivel === f);
+  const n = (x: any) => ed[x.id] ?? x.pedido?.quantidade ?? x.sugerido;
+  const falta = l.filter((x) => !x.pedido && n(x) > 0);
+  const conta = (k: string) => todos.filter((x) => x.nivel === k).length;
+  const sinalizar = (xs: any[]) => g.mutate(['POST', '/pedidos-estoque', { itens: xs.map((x) => ({ produto_id: x.id, quantidade: n(x) })) }]);
+  return (
+    <>
+      <div className="linha entre"><Segmento valor={f} aoMudar={setF} opcoes={[['', `Todos (${todos.length})`], ['acabou', `Acabou (${conta('acabou')})`], ['baixo', `Abaixo do mínimo (${conta('baixo')})`], ['acabando', `Vai acabar (${conta('acabando')})`]]} />{sinaliza && falta.length > 1 && <button className="bt pri" disabled={g.isPending} onClick={() => sinalizar(falta)}><Flag size={16} />Sinalizar {falta.length} para pedir</button>}</div>
+      <Estado q={q}><section className="cartao rolagem">{l.length ? <table><thead><tr><th>Produto</th><th>Situação</th><th className="dir">Tem</th><th className="dir">Mínimo</th><th>Acaba em</th><th style={{ width: 120 }}>Pedir</th><th /></tr></thead><tbody>{l.map((x) => <tr key={x.id}><td><Link to={`/produtos/${x.id}`}>{x.nome}</Link><div className="mini fraco">{x.fornecedor}</div></td><td><span className={`selo ${NIVEL[x.nivel]![1]}`}>{NIVEL[x.nivel]![0]}</span></td><td className={`dir num forte ${x.estoque <= 0 ? 'ruim' : ''}`}>{qtd(x.estoque)} {x.unidade}</td><td className="dir num">{x.estoque_min ? qtd(x.estoque_min) : ''}</td><td>{x.estoque <= 0 ? '' : x.acaba_em === null ? <span className="fraco">Sem saída recente</span> : `${x.acaba_em} ${x.acaba_em === 1 ? 'dia' : 'dias'}`}</td>
+        <td>{sinaliza && x.pedido?.status !== 'pedido' ? <Numero casas={3} aria-label={`Pedir ${x.nome}`} valor={n(x)} aoMudar={(v) => setEd({ ...ed, [x.id]: v ?? 0 })} /> : <span className="num">{x.pedido ? qtd(x.pedido.quantidade) : ''}</span>}</td>
+        <td className="dir">{x.pedido && (x.pedido.status === 'pedido' || n(x) === x.pedido.quantidade) ? <Selo s={x.pedido.status} /> : sinaliza && <button className="bt p" disabled={g.isPending || n(x) <= 0} onClick={() => sinalizar([x])}><Flag size={14} />{x.pedido ? 'Atualizar' : 'Sinalizar'}</button>}</td></tr>)}</tbody></table> : <Vazio>Nenhum produto com estoque baixo.</Vazio>}</section></Estado>
+      <p className="fraco mini">“Vai acabar” considera o que saiu nos últimos 60 dias e o prazo de entrega do fornecedor. O estoque mínimo é definido no cadastro de cada produto.</p>
+    </>
+  );
+}
+
+/** A lista que o estoque monta e quem compra manda para o fornecedor. Ao lançar a nota de entrada, o item sai sozinho. */
+function Pedidos() {
+  const { eu } = useSessao();
+  const pode = usePode();
+  const [fechados, setFechados] = useState<'0' | '1'>('0');
+  const q = useDados<any[]>(`/pedidos-estoque?fechados=${fechados}`);
+  const [novo, setNovo] = useState<any>(null);
+  const g = useGravar('Lista atualizada.', () => setNovo(null));
+  const grupos = Object.entries(Object.groupBy(q.data ?? [], (x: any) => String(x.fornecedor ?? 'Sem fornecedor definido')));
+  const mudar = (itens: any[], status: string) => g.mutate(['PUT', '/pedidos-estoque', { ids: itens.map((x) => x.id), status }]);
+  return (
+    <>
+      <div className="linha entre"><Segmento valor={fechados} aoMudar={setFechados} opcoes={[['0', 'Para pedir'], ['1', 'Já chegaram ou saíram']]} />{podeSinalizar(pode) && <button className="bt pri" onClick={() => setNovo({ p: null, quantidade: null, urgente: false, obs: '' })}><Flag size={16} />Sinalizar produto</button>}</div>
+      <Estado q={q}>{!q.data?.length ? <section className="cartao"><Vazio acao={fechados === '0' && <Link className="bt" to="/estoque?aba=baixo">Ver estoque baixo</Link>}>{fechados === '0' ? 'Nada sinalizado para pedir.' : 'Nenhum item ainda.'}</Vazio></section> : fechados === '1'
+        ? <section className="cartao rolagem"><table><thead><tr><th>Produto</th><th className="dir">Quantidade</th><th>Sinalizado por</th><th>Situação</th><th>Quando</th></tr></thead><tbody>{q.data.map((x) => <tr key={x.id}><td><Link to={`/produtos/${x.produto_id}`}>{x.nome}</Link></td><td className="dir num">{qtd(x.quantidade)} {x.unidade}</td><td>{x.usuario}</td><td><Selo s={x.status} texto={x.status === 'cancelado' ? 'Tirado da lista' : undefined} /></td><td className="num">{dataHoraBr(x.fechado_em)}</td></tr>)}</tbody></table></section>
+        : grupos.map(([f, l]) => {
+          const pedir = l!.filter((x) => x.status === 'sinalizado');
+          const texto = `Olá! Pedido da ${eu.config.empresa.nome}:\n\n${pedir.map((x) => `${qtd(x.quantidade)} ${x.unidade} ${x.nome}`).join('\n')}`;
+          return <Cartao key={f} titulo={f} dentro={false} acoes={pode('compras.gerir') && pedir.length > 0 && <>{l![0].telefone && <a className="bt p" target="_blank" rel="noreferrer" href={linkWhats(l![0].telefone, texto)}><MessageCircle size={15} />Enviar pedido</a>}<button className="bt p pri" disabled={g.isPending} onClick={() => mudar(pedir, 'pedido')}><Check size={15} />Marcar como pedido</button></>}>
+            <div className="rolagem"><table><thead><tr><th>Produto</th><th className="dir">Tem</th><th className="dir">Pedir</th><th>Sinalizado por</th><th>Situação</th><th /></tr></thead><tbody>{l!.map((x) => <tr key={x.id}><td><Link to={`/produtos/${x.produto_id}`}>{x.nome}</Link> {!!x.urgente && <span className="selo ruim">Urgente</span>}{x.obs && <div className="mini fraco">{x.obs}</div>}</td><td className="dir num">{qtd(x.estoque)} {x.unidade}</td><td className="dir num forte">{qtd(x.quantidade)} {x.unidade}</td><td>{x.usuario}<div className="mini fraco num">{dataHoraBr(x.criado_em)}</div></td><td><Selo s={x.status} />{x.pedido_em && <div className="mini fraco">{dataBr(x.pedido_em.slice(0, 10))}, {x.comprador}</div>}</td><td><div className="linha fixa" style={{ justifyContent: 'flex-end' }}>{podeSinalizar(pode) && (x.status === 'sinalizado' ? <button className="bt p leve" onClick={() => setNovo({ p: { id: x.produto_id, nome: x.nome, unidade: x.unidade }, quantidade: x.quantidade, urgente: !!x.urgente, obs: x.obs ?? '' })}>Alterar</button> : pode('compras.gerir') && <button className="bt p leve" onClick={() => mudar([x], 'sinalizado')}>Voltar</button>)}{podeSinalizar(pode) && <button className="bt p leve" aria-label={`Tirar ${x.nome} da lista`} title="Tirar da lista" onClick={() => mudar([x], 'cancelado')}><X size={15} /></button>}</div></td></tr>)}</tbody></table></div></Cartao>;
+        })}</Estado>
+      {novo && <JanelaForm titulo="Sinalizar produto para pedir" botao="Sinalizar" gravando={g.isPending} aoFechar={() => setNovo(null)} aoGravar={() => (!novo.p || !novo.quantidade ? avisarErro('Escolha o produto e a quantidade.') : g.mutate(['POST', '/pedidos-estoque', { itens: [{ produto_id: novo.p.id, quantidade: novo.quantidade, urgente: novo.urgente, obs: novo.obs }] }]))}><div className="form"><Campo rotulo="Produto"><Escolher url="/produtos" placeholder="Buscar produto" valor={novo.p?.nome} aoEscolher={(p) => setNovo({ ...novo, p })} /></Campo><Campo rotulo={`Quantidade ${novo.p ? `(${novo.p.unidade})` : ''}`} classe="c6"><Numero casas={3} valor={novo.quantidade} aoMudar={(quantidade) => setNovo({ ...novo, quantidade })} required /></Campo><div className="c6" style={{ alignSelf: 'end', paddingBottom: 9 }}><Marcar valor={novo.urgente} aoMudar={(urgente) => setNovo({ ...novo, urgente })}>Urgente</Marcar></div><Campo rotulo="Recado para quem compra"><Texto valor={novo.obs} aoMudar={(obs) => setNovo({ ...novo, obs })} placeholder="Cliente esperando, trazer da marca X" /></Campo></div></JanelaForm>}
+    </>
   );
 }
 
@@ -30,13 +83,14 @@ function Comprar() {
   const [ed, setEd] = useState<Record<number, number>>({});
   const grupos = Object.entries(Object.groupBy(q.data ?? [], (x: any) => String(x.fornecedor ?? 'Sem fornecedor definido')));
   const n = (x: any) => ed[x.id] ?? x.sugerido;
+  const g = useGravar('Colocado em Produtos a pedir.');
   return (
     <>
       <div className="linha entre"><p className="fraco" style={{ maxWidth: '62ch' }}>Calculado pelo que saiu nos últimos 60 dias, pelo prazo de cada fornecedor e pelo estoque mínimo. Mude as quantidades se quiser.</p><label className="linha">Comprar para <span style={{ width: 130 }}><Lista valor={cob} aoMudar={setCob} opcoes={[['7', '7 dias'], ['15', '15 dias'], ['30', '30 dias'], ['60', '60 dias']]} /></span></label></div>
       <Estado q={q}>{grupos.length ? grupos.map(([f, l]) => {
         const itens = l!;
         const texto = `Olá! Pedido da ${eu.config.empresa.nome}:\n\n${itens.filter((x) => n(x) > 0).map((x) => `${qtd(n(x))} ${x.unidade} ${x.nome}`).join('\n')}`;
-        return <Cartao key={f} titulo={f} dentro={false} acoes={<><button className="bt p" onClick={() => baixarArquivo(`pedido-${f}.csv`, paraCsv([['Código', 'Produto', 'Quantidade', 'Unidade'], ...itens.map((x) => [x.codigo, x.nome, qtd(n(x)), x.unidade])]))}>Baixar planilha</button><a className="bt p pri" target="_blank" rel="noreferrer" href={linkWhats(itens[0].telefone, texto)}><MessageCircle size={15} />Enviar pedido</a></>}>
+        return <Cartao key={f} titulo={f} dentro={false} acoes={<><button className="bt p" disabled={g.isPending} onClick={() => g.mutate(['POST', '/pedidos-estoque', { itens: itens.filter((x) => n(x) > 0).map((x) => ({ produto_id: x.id, quantidade: n(x) })) }])}><Flag size={15} />Pôr na lista de pedidos</button><button className="bt p" onClick={() => baixarArquivo(`pedido-${f}.csv`, paraCsv([['Código', 'Produto', 'Quantidade', 'Unidade'], ...itens.map((x) => [x.codigo, x.nome, qtd(n(x)), x.unidade])]))}>Baixar planilha</button><a className="bt p pri" target="_blank" rel="noreferrer" href={linkWhats(itens[0].telefone, texto)}><MessageCircle size={15} />Enviar pedido</a></>}>
           <div className="rolagem"><table><thead><tr><th>Produto</th><th className="dir">Tem</th><th className="dir">Sai por dia</th><th>Acaba em</th><th style={{ width: 130 }}>Comprar</th><th className="dir">Estimativa</th></tr></thead><tbody>{itens.map((x) => <tr key={x.id}><td><Link to={`/produtos/${x.id}`}>{x.nome}</Link></td><td className="dir num">{qtd(x.estoque)} {x.unidade}</td><td className="dir num">{qtd(Math.round(x.media_dia / 100) * 100)}</td><td>{x.estoque <= 0 ? <span className="selo ruim">Acabou</span> : x.acaba_em === null ? <span className="fraco">Sem saída recente</span> : <span className={`selo ${x.acaba_em <= x.prazo ? 'ruim' : 'alerta'}`}>{x.acaba_em} dias</span>}</td><td><Numero casas={3} aria-label={`Comprar ${x.nome}`} valor={n(x)} aoMudar={(v) => setEd({ ...ed, [x.id]: v ?? 0 })} /></td><td className="dir num">{reais(custoTotal(x.ultimo_custo4, n(x)))}</td></tr>)}</tbody><tfoot><tr><td colSpan={5}>Total estimado</td><td className="dir num">{reais(itens.reduce((s, x) => s + custoTotal(x.ultimo_custo4, n(x)), 0))}</td></tr></tfoot></table></div></Cartao>;
       }) : <section className="cartao"><Vazio>Nada para comprar agora.</Vazio></section>}</Estado>
     </>

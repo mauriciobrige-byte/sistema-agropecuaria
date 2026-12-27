@@ -1,7 +1,7 @@
 import type { Linha } from '../banco.ts';
 import { agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
 
-export const caixaAberto = (c: Contexto) => c.bd.um('SELECT * FROM caixas WHERE usuario_id = ? AND fechado_em IS NULL', c.usuario.id);
+export const caixaAberto = (c: Contexto) => c.bd.um('SELECT * FROM caixas WHERE usuario_id = ? AND fechado_em IS NULL', c.dono_caixa);
 export function exigirCaixa(c: Contexto): Linha {
   const cx = caixaAberto(c);
   if (!cx) throw new Erro('Abra o caixa antes de continuar.', 409, 'CAIXA_FECHADO');
@@ -11,8 +11,8 @@ export function exigirCaixa(c: Contexto): Linha {
 export function abrir(c: Contexto, valor: number) {
   c.exigir('caixa.operar');
   if (valor < 0) throw new Erro('O fundo de troco não pode ser negativo.');
-  if (caixaAberto(c)) throw new Erro('Você já tem um caixa aberto.');
-  const id = c.bd.inserir('caixas', { usuario_id: c.usuario.id, aberto_em: agora(), abertura: valor });
+  if (caixaAberto(c)) throw new Erro('Este caixa já está aberto.');
+  const id = c.bd.inserir('caixas', { usuario_id: c.dono_caixa, aberto_em: agora(), abertura: valor });
   c.auditar('caixa.abertura', 'caixa', id, { valor });
   return id;
 }

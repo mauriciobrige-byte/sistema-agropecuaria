@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, CalendarClock, ChevronRight, FileWarning, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
+import { AlertTriangle, Bell, CalendarClock, ChevronRight, FileWarning, Flag, ScanBarcode, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { pct, reais } from '../../../shared/numeros.ts';
@@ -37,15 +37,17 @@ export function Painel() {
           <Cartao titulo="Precisa da sua atenção" dentro={false}>
             {d.notas_problema > 0 && <Alerta para="/notas?situacao=problema" icone={<FileWarning size={19} className="ruim" />}>{s(d.notas_problema, 'nota fiscal com problema', 'notas fiscais com problema')}</Alerta>}
             {d.vencidos > 0 && <Alerta para="/estoque?aba=validade" icone={<AlertTriangle size={19} className="ruim" />}>{s(d.vencidos, 'lote vencido na prateleira', 'lotes vencidos na prateleira')}</Alerta>}
+            {d.boletos_problema > 0 && <Alerta para="/boletos" icone={<ScanBarcode size={19} className="ruim" />}>{s(d.boletos_problema, 'boleto recusado', 'boletos recusados')}</Alerta>}
             {d.pagar_hoje?.n > 0 && <Alerta para="/financeiro" icone={<Wallet size={19} className="ruim" />}>{s(d.pagar_hoje.n, 'conta para pagar hoje ou atrasada', 'contas para pagar hoje ou atrasadas')}: {reais(d.pagar_hoje.total)}</Alerta>}
             {d.receber_vencido?.n > 0 && <Alerta para="/clientes?filtro=vencido" icone={<Users size={19} className="alerta" />}>{reais(d.receber_vencido.total)} de fiado vencido</Alerta>}
             {d.vencendo > 0 && <Alerta para="/estoque?aba=validade" icone={<CalendarClock size={19} className="alerta" />}>{s(d.vencendo, 'lote perto de vencer', 'lotes perto de vencer')}</Alerta>}
-            {d.acabando > 0 && <Alerta para="/estoque?aba=comprar" icone={<ShoppingCart size={19} className="alerta" />}>{s(d.acabando, 'produto acabando', 'produtos acabando')}, com sugestão de compra pronta</Alerta>}
+            {d.acabando > 0 && <Alerta para="/estoque?aba=baixo" icone={<ShoppingCart size={19} className="alerta" />}>{s(d.acabando, 'produto com estoque baixo', 'produtos com estoque baixo')}</Alerta>}
+            {d.a_pedir > 0 && <Alerta para="/estoque?aba=pedidos" icone={<Flag size={19} className="alerta" />}>{s(d.a_pedir, 'produto sinalizado para pedir', 'produtos sinalizados para pedir')}</Alerta>}
             {d.entregas > 0 && pode('entregas.gerir') && <Alerta para="/entregas" icone={<Truck size={19} />}>{s(d.entregas, 'entrega pendente', 'entregas pendentes')}</Alerta>}
             {d.lembretes > 0 && pode('clientes.ver') && <Alerta para="/lembretes" icone={<Bell size={19} />}>{s(d.lembretes, 'cliente para chamar', 'clientes para chamar')}: hora de repor ou repetir a dose</Alerta>}
-            {![d.notas_problema, d.vencidos, d.pagar_hoje?.n, d.receber_vencido?.n, d.vencendo, d.acabando, d.entregas, d.lembretes].some((x) => x > 0) && <div className="vazio">Tudo em dia.</div>}
+            {![d.notas_problema, d.vencidos, d.pagar_hoje?.n, d.receber_vencido?.n, d.vencendo, d.acabando, d.a_pedir, d.boletos_problema, d.entregas, d.lembretes].some((x) => x > 0) && <div className="vazio">Tudo em dia.</div>}
           </Cartao>
-          <Cartao titulo="Vendas nos últimos 30 dias"><BarrasPorDia dados={d.dias} de={per.de} ate={per.ate} /></Cartao>
+          <Cartao titulo="Vendas nos últimos 30 dias" acoes={pode('relatorios.ver') && <Link className="bt p" to="/comparar">Comparar meses e anos</Link>}><BarrasPorDia dados={d.dias} de={per.de} ate={per.ate} /></Cartao>
           {d.top && <Cartao titulo="Mais vendidos do mês" acoes={<Link className="bt p" to="/relatorios/vendas_produto">Curva ABC</Link>}>{d.top.length ? <BarrasLista dados={d.top.map((x: any) => ({ chave: x.id, nome: x.nome, valor: x.total, texto: reais(x.total) }))} /> : <p className="fraco">Ainda sem vendas neste mês.</p>}</Cartao>}
           {d.formas && <Cartao titulo="Como os clientes pagaram no mês">{d.formas.length ? <BarrasLista dados={d.formas.map((x: any) => ({ chave: x.forma, nome: nomeForma(x.forma), valor: x.total, texto: reais(x.total) }))} /> : <p className="fraco">Ainda sem vendas neste mês.</p>}</Cartao>}
         </div>

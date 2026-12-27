@@ -1,16 +1,18 @@
 import { strToU8, zipSync } from 'fflate';
 import { z } from 'zod';
+import { OPERACOES_NOTA, type OperacaoNota } from '../../shared/regras.ts';
 import type { Rotas } from '../app.ts';
+import { filtroBusca } from '../banco.ts';
 import { Erro, naoAchou } from '../nucleo.ts';
 import { curto, int, opc, periodo, pos } from './comum.ts';
 
-const COLUNAS = 'n.id, n.modelo, n.finalidade, n.venda_id, n.provedor, n.ambiente, n.status, n.numero, n.serie, n.chave, n.protocolo, n.mensagem, n.url_danfe, n.url_xml, n.url_qrcode, n.url_consulta, n.url_cce, n.valor, n.tentativas, n.criada_em, n.autorizada_em, n.cancelada_em, n.xml IS NOT NULL AS tem_xml';
+const COLUNAS = 'n.id, n.modelo, n.finalidade, n.venda_id, n.provedor, n.ambiente, n.status, n.numero, n.serie, n.chave, n.protocolo, n.mensagem, n.url_danfe, n.url_xml, n.url_qrcode, n.url_consulta, n.url_cce, n.valor, n.tentativas, n.destinatario, n.criada_em, n.autorizada_em, n.cancelada_em, n.xml IS NOT NULL AS tem_xml';
 
 export function rotasFiscal({ bd, rota, fiscal }: Rotas) {
   rota('GET', '/notas', 'fiscal.emitir', ({ q }) => {
     const { de, ate } = periodo(q);
     const f = q.situacao === 'problema' ? `n.status IN ('rejeitada','pendente','processando')` : `n.status <> 'descartada' AND n.criada_em BETWEEN ? AND ?`;
-    return bd.todos(`SELECT ${COLUNAS}, c.nome AS cliente FROM notas n LEFT JOIN vendas v ON v.id = n.venda_id LEFT JOIN clientes c ON c.id = v.cliente_id WHERE ${f} ORDER BY n.id DESC LIMIT 500`, ...(q.situacao === 'problema' ? [] : [de, `${ate} 23:59:59`]));
+    return bd.todos(`SELECT ${COLUNAS}, COALESCE(c.nome, n.destinatario) AS cliente FROM notas n LEFT JOIN vendas v ON v.id = n.venda_id LEFT JOIN clientes c ON c.id = v.cliente_id WHERE ${f} ORDER BY n.id DESC LIMIT 500`, ...(q.situacao === 'problema' ? [] : [de, `${ate} 23:59:59`]));
   });
   rota('GET', '/notas/:id', null, ({ c, id }) => {
     if (!c.pode('fiscal.emitir')) c.exigir('vendas.criar');
@@ -20,6 +22,20 @@ export function rotasFiscal({ bd, rota, fiscal }: Rotas) {
   });
   const resumo = (n: any) => ({ id: n.id, status: n.status, mensagem: n.mensagem, url_danfe: n.url_danfe });
   rota('POST', '/notas', 'fiscal.emitir', async ({ c, corpo }) => resumo(await fiscal.enviar(fiscal.criar(c, corpo.venda_id, corpo.modelo, corpo.devolucao_id ?? undefined))), z.object({ venda_id: int, modelo: z.enum(['65', '55']), devolucao_id: int.nullish() }));
+  /** Vendas dos últimos dias que ainda não têm nota. */
+  rota('GET', '/notas/vendas-sem-nota', 'fiscal.emitir', ({ c, q }) => {
+    const onde = [`v.status = 'concluida'`, 'v.devolvido = 0', `NOT EXISTS (SELECT 1 FROM notas n WHERE n.venda_id = v.id AND n.finalidade = 'venda' AND n.status NOT IN ('cancelada','descartada'))`];
+    const args: (string | number)[] = [];
+    if (/^\d+$/.test(q.q ?? '')) { onde.push('v.id = ?'); args.push(Number(q.q)); }
+    else if (q.q) { const f = filtroBusca('c.busca', q.q); onde.push(f.sql); args.push(...f.args); }
+    if (!c.pode('vendas.ver_todas')) { onde.push('(v.vendedor_id = ? OR v.usuario_id = ?)'); args.push(c.usuario.id, c.usuario.id); }
+    return bd.todos(`SELECT v.id, v.concluida_em, v.total, c.nome AS cliente, c.doc FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id WHERE ${onde.join(' AND ')} ORDER BY v.id DESC LIMIT 60`, ...args);
+  });
+  rota('POST', '/notas/avulsa', 'fiscal.gerir', async ({ c, corpo }) => resumo(await fiscal.enviar(fiscal.criarAvulsa(c, corpo))), z.object({
+    operacao: z.enum(Object.keys(OPERACOES_NOTA) as [OperacaoNota, ...OperacaoNota[]]), natureza: curto.max(60).optional(), cliente_id: int.nullish(), fornecedor_id: int.nullish(), chave_ref: opc, obs: opc, frete: pos.optional(), icms_cst: opc.refine((v) => !v || /^\d{2,3}$/.test(v), 'use 2 ou 3 números'), baixar_estoque: z.boolean(),
+    itens: z.array(z.object({ produto_id: int, quantidade: int.min(1), total: int.min(1, 'informe o valor'), cfop: opc })).min(1, 'adicione um produto').max(500),
+  }));
+  rota('POST', '/notas/:id/descartar', 'fiscal.gerir', ({ c, id }) => fiscal.descartar(c, id));
   rota('POST', '/notas/:id/reenviar', 'fiscal.emitir', async ({ id }) => resumo(await fiscal.enviar(id)));
   rota('POST', '/notas/:id/cancelar', 'fiscal.gerir', ({ c, id, corpo }) => fiscal.cancelar(c, id, corpo.justificativa), z.object({ justificativa: z.string().max(255) }));
   rota('POST', '/notas/:id/corrigir', 'fiscal.gerir', ({ c, id, corpo }) => fiscal.corrigir(c, id, corpo.texto), z.object({ texto: z.string().max(1000) }));

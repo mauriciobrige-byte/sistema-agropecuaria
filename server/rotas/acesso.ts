@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { cnpjValido, limpaDoc } from '../../shared/documentos.ts';
 import { nomePermissao, TODAS_PERMISSOES } from '../../shared/permissoes.ts';
-import { cifrar, confere, criarSessao, entrar, quemPodeAutorizar, sair, validarPin, validarSenha } from '../autenticacao.ts';
+import { cifrar, confere, criarPasse, criarSessao, entrar, quemPodeAutorizar, sair, validarPin, validarSenha } from '../autenticacao.ts';
 import { COOKIE, type Rotas } from '../app.ts';
 import { CONFIG_PADRAO, gravarConfig, lerConfig } from '../config.ts';
 import { popularDemo } from '../demo.ts';
@@ -48,20 +48,25 @@ export function rotasAcesso({ app, bd, rota }: Rotas) {
   });
 
   rota('GET', '/eu', null, ({ c }) => {
-    const { fiscal, ...cfg } = lerConfig(bd);
+    const { fiscal, boletos, ...cfg } = lerConfig(bd);
     const { token, ...f } = fiscal;
-    return { ...publico(c.usuario), config: { ...cfg, fiscal: { ...f, configurado: f.provedor === 'simulado' || !!token } } };
+    const { token: _t, ...b } = boletos;
+    return { ...publico(c.usuario), config: { ...cfg, fiscal: { ...f, configurado: f.provedor === 'simulado' || !!token }, boletos: b } };
   });
   rota('POST', '/eu/senha', null, ({ c, corpo }) => {
-    const u = bd.um('SELECT senha FROM usuarios WHERE id = ?', c.usuario.id)!;
+    const u = bd.um('SELECT senha, trocar_senha FROM usuarios WHERE id = ?', c.usuario.id)!;
     if (!confere(corpo.atual, u.senha)) throw new Erro('A senha atual está errada.');
-    validarSenha(corpo.nova);
+    if (corpo.nova || !corpo.pin || u.trocar_senha) validarSenha(corpo.nova);
     if (corpo.pin) validarPin(corpo.pin);
-    bd.atualizar('usuarios', c.usuario.id, { senha: cifrar(corpo.nova), trocar_senha: 0, ...(corpo.pin ? { pin: cifrar(corpo.pin) } : {}) });
+    bd.atualizar('usuarios', c.usuario.id, { ...(corpo.nova ? { senha: cifrar(corpo.nova), trocar_senha: 0 } : {}), ...(corpo.pin ? { pin: cifrar(corpo.pin) } : {}) });
   }, z.object({ atual: z.string().max(200), nova: z.string().max(200), pin: z.string().optional() }));
 
+  rota('POST', '/vendedor', null, ({ corpo, req }) => {
+    const { passe, usuario: u } = criarPasse(bd, req.cookies[COOKIE]!, corpo.id, corpo.pin);
+    return { passe, id: u.id, nome: u.nome, permissoes: [...u.permissoes], desconto_max: u.desconto_max };
+  }, z.object({ id: int, pin: z.string().max(20) }));
   rota('GET', '/autorizadores/:permissao', null, ({ p }) => ({ permissao: nomePermissao(p.permissao!), usuarios: quemPodeAutorizar(bd, p.permissao!) }));
-  rota('GET', '/vendedores', null, () => bd.todos('SELECT id, nome FROM usuarios WHERE ativo = 1 ORDER BY nome'));
+  rota('GET', '/vendedores', null, () => bd.todos(`SELECT u.id, u.nome, u.pin IS NOT NULL AS tem_pin, p.permissoes LIKE '%"vendas.criar"%' AS vende FROM usuarios u JOIN perfis p ON p.id = u.perfil_id WHERE u.ativo = 1 ORDER BY u.nome`));
 
   /* Usuários e perfis */
   rota('GET', '/usuarios', 'usuarios.gerir', () => ({

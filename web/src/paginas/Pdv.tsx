@@ -1,13 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Banknote, Clock, CreditCard, FileText, HandCoins, MessageCircle, Minus, PauseCircle, Plus, Printer, QrCode, ScanBarcode, ShoppingCart, Tag, Trash2, Truck, UserRound } from 'lucide-react';
+import { ArrowLeft, Banknote, Clock, CreditCard, FileText, HandCoins, MessageCircle, Minus, PauseCircle, Plus, Printer, QrCode, ScanBarcode, ShoppingCart, Tag, Trash2, Truck, UserRound, X } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formataDoc, linkWhats, UFS } from '../../../shared/documentos.ts';
 import { aplicaPct, dataBr, lerQtd, numero2, pct, qtd, ratear, reais, somaDias, somaMeses, totalItem } from '../../../shared/numeros.ts';
 import { type Forma, nomeForma, precoAutomatico, type Promocao, RECEITAS, type TipoReceita } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, Escolher, Faixa, hojeIso, Janela, JanelaForm, Lista, Marcar, Numero, Segmento, Texto, useAtraso, useDados } from '../componentes/base.tsx';
-import { api, imprimir, pegar } from '../lib/api.ts';
-import { usePode, useSessao } from '../lib/sessao.tsx';
+import { api, imprimir, pegar, usarPasse } from '../lib/api.ts';
+import { type Eu, SessaoCtx, usePode, useSessao } from '../lib/sessao.tsx';
+import { GerarBoletos } from './Boletos.tsx';
 import { FormCliente } from './Clientes.tsx';
 
 type Prod = { id: number; nome: string; codigo: string; unidade: string; preco: number; preco_atacado: number | null; qtd_atacado: number | null; estoque: number; disponivel: number; controla_estoque: number; fracionado: number; exige_receita: TipoReceita; promocao: Promocao | null; carencia: string | null; indicacao: string | null; local: string | null; proximo_lote: { lote: string; validade: string | null } | null };
@@ -23,13 +24,59 @@ function guardado<T>(k: string, padrao: T): T {
 const precoDe = (i: Item) => i.preco ?? precoAutomatico(i.p, i.quantidade).preco;
 const totalDe = (i: Item) => totalItem(precoDe(i), i.quantidade);
 
-export function Pdv() {
+/**
+ * O computador pode estar aberto no acesso de qualquer pessoa da loja: quem vai vender digita o próprio PIN.
+ * A partir daí a tela inteira funciona com as permissões, o limite de desconto e a comissão dessa pessoa.
+ */
+export function Vender() {
+  const s = useSessao();
+  const qc = useQueryClient();
+  const nav = useNavigate();
+  const [v, setV] = useState<Pick<Eu, 'id' | 'nome' | 'permissoes' | 'desconto_max'> | null>(null);
+  const [pedir, setPedir] = useState(false);
+  const podeVender = s.eu.permissoes.includes('vendas.criar');
+  const sair = () => { usarPasse(null); setV(null); void qc.invalidateQueries(); };
+  useEffect(() => () => usarPasse(null), []);
+  const entrar = ({ passe, ...x }: any) => {
+    usarPasse(passe, () => { usarPasse(null); setV(null); setPedir(true); });
+    setV(x); setPedir(false);
+    void qc.invalidateQueries();
+    avisar(`Vendendo: ${x.nome}`);
+  };
+  const quem = useMemo(() => ({ ...s, eu: v ? { ...s.eu, ...v } : s.eu }), [s, v]);
+  if (!v && !podeVender) return <div className="porta"><Identificar aoFechar={() => nav('/')} aoEntrar={entrar} dica={`Este computador está no acesso de ${s.eu.nome}, que não vende.`} /></div>;
+  return (
+    <SessaoCtx.Provider value={quem}>
+      <Pdv dono={s.eu.id} porPin={!!v} trocarVendedor={() => (v ? sair() : setPedir(true))} aoTerminar={() => v && sair()} />
+      {pedir && <Identificar aoFechar={() => setPedir(false)} aoEntrar={entrar} dica={`Depois desta venda, a tela volta para ${s.eu.nome}.`} />}
+    </SessaoCtx.Provider>
+  );
+}
+function Identificar({ aoFechar, aoEntrar, dica }: { aoFechar: () => void; aoEntrar: (v: any) => void; dica: string }) {
+  const q = useDados<{ id: number; nome: string; tem_pin: number; vende: number }[]>('/vendedores');
+  const [id, setId] = useState<number | null>(null);
+  const [pin, setPin] = useState('');
+  const [indo, setIndo] = useState(false);
+  const l = (q.data ?? []).filter((x) => x.vende);
+  const sem = l.filter((x) => !x.tem_pin);
+  return (
+    <JanelaForm titulo="Quem está vendendo?" aoFechar={aoFechar} gravando={indo} botao="Vender com meu nome" aoGravar={async () => { if (!id) return avisarErro('Escolha o seu nome.'); setIndo(true); try { aoEntrar(await api('POST', '/vendedor', { id, pin })); } catch (e) { setPin(''); avisarErro(e); } finally { setIndo(false); } }}>
+      <div className="pilha">
+        <div className="nomes" role="group" aria-label="Quem está vendendo">{l.filter((x) => x.tem_pin).map((x) => <button key={x.id} type="button" className={`bt ${id === x.id ? 'on' : ''}`} aria-pressed={id === x.id} onClick={(e) => { setId(x.id); e.currentTarget.closest('form')?.querySelector('input')?.focus(); }}>{x.nome}</button>)}</div>
+        <Campo rotulo="Seu PIN" dica={dica}><Texto valor={pin} aoMudar={setPin} type="password" inputMode="numeric" autoComplete="off" maxLength={8} required /></Campo>
+        {sem.length > 0 && <p className="fraco mini">Sem PIN cadastrado: {sem.map((x) => x.nome).join(', ')}. Cada pessoa cria o seu clicando no próprio nome, no alto da tela, ou pede em Usuários.</p>}
+      </div>
+    </JanelaForm>
+  );
+}
+
+function Pdv({ dono, porPin, trocarVendedor, aoTerminar }: { dono: number; porPin: boolean; trocarVendedor: () => void; aoTerminar: () => void }) {
   const { eu } = useSessao();
   const pode = usePode();
   const nav = useNavigate();
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
-  const k = `venda:${eu.id}`;
+  const k = `venda:${dono}`;
   // O carrinho sobrevive a queda de energia ou navegador fechado sem querer.
   const [c, setC] = useState<Carrinho>(() => guardado(k, novo()));
   const [espera, setEspera] = useState<Carrinho[]>(() => guardado(`${k}:espera`, []));
@@ -41,7 +88,7 @@ export function Pdv() {
   const [ativo, setAtivo] = useState<string | null>(null);
   const [tela, setTela] = useState<null | 'pagar' | 'cliente' | 'desconto' | 'espera' | 'mais' | 'receita' | 'caixa'>(null);
   const [editar, setEditar] = useState<Item | null>(null);
-  const [feita, setFeita] = useState<{ id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null } | null>(null);
+  const [feita, setFeita] = useState<{ id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null; prazo: boolean } | null>(null);
   const [verCarrinho, setVerCarrinho] = useState(false);
   const [receitas, setReceitas] = useState<Record<string, any>>({});
   const campo = useRef<HTMLInputElement>(null);
@@ -155,7 +202,7 @@ export function Pdv() {
   const teclas = useRef<(e: KeyboardEvent) => void>(() => {});
   teclas.current = (e) => {
     if (!livre) return;
-    const a: Record<string, () => void> = { F2: () => campo.current?.focus(), F3: () => setTela('cliente'), F4: () => c.itens.length && setTela('desconto'), F6: () => { const i = c.itens.find((x) => x.chave === ativo) ?? c.itens.at(-1); if (i) setEditar(i); }, F7: guardar, F8: () => void salvarOrcamento(), F9: abrirPagamento };
+    const a: Record<string, () => void> = { F2: () => campo.current?.focus(), F3: () => setTela('cliente'), F4: () => c.itens.length && setTela('desconto'), F6: () => { const i = c.itens.find((x) => x.chave === ativo) ?? c.itens.at(-1); if (i) setEditar(i); }, F7: guardar, F8: () => void salvarOrcamento(), F9: abrirPagamento, F10: trocarVendedor };
     if (a[e.key]) { e.preventDefault(); a[e.key]!(); }
     if (e.key === 'Escape') { setT(''); campo.current?.focus(); }
   };
@@ -168,7 +215,7 @@ export function Pdv() {
         <Link className="bt" to="/" aria-label="Voltar ao início"><ArrowLeft size={18} /></Link>
         <b className="cresce corta">{c.orcamento_id ? `Orçamento ${c.orcamento_id}` : 'Nova venda'}</b>
         <button className="bt" onClick={() => setTela('espera')} disabled={!espera.length}><Clock size={17} />Em espera{espera.length > 0 && <span className="selo alerta">{espera.length}</span>}</button>
-        <span className="some mini" style={{ opacity: .85 }}>{eu.nome}</span>
+        <button className={`bt ${porPin ? 'vendedor' : ''}`} onClick={trocarVendedor} title={porPin ? 'Voltar para quem está logado (F10)' : 'Vender com o acesso de outra pessoa (F10)'}><UserRound size={17} /><span className="corta" style={{ maxWidth: 150 }}>{eu.nome}</span>{porPin ? <X size={15} /> : <span className="some mini" style={{ opacity: .8 }}>trocar</span>}</button>
         {pode('caixa.operar') && (cx.data?.aberto ? <Link className="bt some" to="/caixas">Caixa aberto</Link> : cx.data && <button className="bt" onClick={() => setTela('caixa')}>Abrir caixa</button>)}
       </div>
       <div className={`meio ${verCarrinho ? 'carrinho' : ''}`}>
@@ -234,7 +281,7 @@ export function Pdv() {
           </div>
         </div>
       </div>
-      <div className="atalhos">{[['F2', 'produto'], ['F3', 'cliente'], ['F4', 'desconto'], ['F6', 'quantidade e preço'], ['F7', 'guardar venda'], ['F8', 'orçamento'], ['F9', 'receber'], ['3*nome', 'várias unidades']].map(([a, b]) => <span key={a}><kbd>{a}</kbd> {b}</span>)}</div>
+      <div className="atalhos">{[['F2', 'produto'], ['F3', 'cliente'], ['F4', 'desconto'], ['F6', 'quantidade e preço'], ['F7', 'guardar venda'], ['F8', 'orçamento'], ['F9', 'receber'], ['F10', 'trocar vendedor'], ['3*nome', 'várias unidades']].map(([a, b]) => <span key={a}><kbd>{a}</kbd> {b}</span>)}</div>
 
       {editar && <EditarItem item={editar} aoFechar={() => setEditar(null)} aoSalvar={(quantidade, preco) => { if (editar.chave) mudar(editar.chave, (x) => ({ ...x, quantidade, preco })); else adicionar(editar.p, quantidade); setEditar(null); }} />}
       {tela === 'cliente' && <EscolherCliente atual={c.cliente} aoFechar={() => setTela(null)} aoEscolher={(cliente) => { setC({ ...c, cliente }); setTela(null); }} />}
@@ -244,7 +291,7 @@ export function Pdv() {
       {tela === 'receita' && <FormReceita itens={comReceita} valores={receitas} cliente={c.cliente} aoFechar={() => setTela(null)} aoSalvar={(r) => { setReceitas(r); setTela(null); avisar('Receita anotada na venda.'); }} />}
       {tela === 'espera' && <Janela titulo="Vendas em espera" aoFechar={() => setTela(null)}><div className="pilha p">{espera.map((e, n) => <div key={e.chave} className="linha fixa"><button className="bt cresce" style={{ justifyContent: 'space-between' }} onClick={() => { setEspera([...espera.filter((x) => x !== e), ...(c.itens.length ? [c] : [])]); setC(e); setReceitas({}); setTela(null); }}><span className="corta">{e.cliente?.nome ?? `Cliente ${n + 1}`}: {e.itens.map((i) => i.p.nome).join(', ')}</span><span className="num">{reais(e.itens.reduce((s, i) => s + totalDe(i), 0))}</span></button><button className="bt leve" aria-label="Descartar" onClick={() => setEspera(espera.filter((x) => x !== e))}><Trash2 size={16} /></button></div>)}{!espera.length && <p className="fraco">Nenhuma venda guardada.</p>}</div></Janela>}
       {tela === 'pagar' && <Pagar total={total} cliente={c.cliente} pedido={corpo} chave={c.chave} aoFechar={() => setTela(null)} pedirCliente={() => setTela('cliente')} aoConcluir={(r) => { setFeita({ ...r, total, cliente: c.cliente }); tirar(); setTela(null); setVerCarrinho(false); void qc.invalidateQueries(); }} />}
-      {feita && <Concluida v={feita} aoFechar={() => setFeita(null)} />}
+      {feita && <Concluida v={feita} aoFechar={() => { setFeita(null); aoTerminar(); }} />}
     </div>
   );
 }
@@ -314,14 +361,15 @@ function Desconto({ subtotal, atual, aoFechar, aoSalvar }: { subtotal: number; a
 function Mais({ c, aoFechar, aoSalvar }: { c: Carrinho; aoFechar: () => void; aoSalvar: (x: Partial<Carrinho>) => void }) {
   const vs = useDados<{ id: number; nome: string }[]>('/vendedores');
   const { eu } = useSessao();
-  const [d, setD] = useState({ frete: c.frete, obs: c.obs, retirado_por: c.retirado_por, vendedor_id: c.vendedor_id ?? eu.id, doc_nota: c.doc_nota, entrega: c.entrega });
+  const pode = usePode();
+  const [d, setD] = useState({ frete: c.frete, obs: c.obs, retirado_por: c.retirado_por, vendedor_id: c.vendedor_id, doc_nota: c.doc_nota, entrega: c.entrega });
   return (
     <JanelaForm titulo="Entrega e outros dados" aoFechar={aoFechar} botao="Pronto" aoGravar={() => (d.entrega && d.entrega.endereco.trim().length < 3 ? avisarErro('Informe o endereço da entrega.') : aoSalvar(d))}>
       <div className="form">
         <Marcar valor={d.entrega} aoMudar={(v) => setD({ ...d, entrega: v ? { data: hojeIso(), endereco: c.cliente?.propriedade ?? '' } : null })}>Entregar esta venda</Marcar>
         {d.entrega && <><Campo rotulo="Endereço ou referência" classe="c8"><Texto valor={d.entrega.endereco} aoMudar={(endereco) => setD({ ...d, entrega: { ...d.entrega!, endereco } })} /></Campo><Campo rotulo="Data" classe="c4"><Texto type="date" valor={d.entrega.data} aoMudar={(data) => setD({ ...d, entrega: { ...d.entrega!, data } })} /></Campo></>}
         <Campo rotulo="Frete cobrado" classe="c4"><Numero valor={d.frete} aoMudar={(v) => setD({ ...d, frete: v ?? 0 })} /></Campo>
-        <Campo rotulo="Vendedor" classe="c8"><Lista valor={d.vendedor_id} aoMudar={(v) => setD({ ...d, vendedor_id: Number(v) })} opcoes={(vs.data ?? []).map((v) => [v.id, v.nome])} /></Campo>
+        {pode('vendas.ver_todas') ? <Campo rotulo="Venda de quem" classe="c8"><Lista vazio={c.orcamento_id ? 'Quem fez o orçamento' : eu.nome} valor={d.vendedor_id} aoMudar={(v) => setD({ ...d, vendedor_id: v ? Number(v) : null })} opcoes={(vs.data ?? []).filter((v) => c.orcamento_id || v.id !== eu.id).map((v) => [v.id, v.nome])} /></Campo> : <p className="c8 fraco mini" style={{ alignSelf: 'end' }}>Para vender com o seu nome neste computador, use o botão com o nome de quem vende, no alto da tela.</p>}
         <Campo rotulo="Quem retirou" classe="c6" dica={c.cliente?.autorizados ? `Autorizados: ${c.cliente.autorizados}` : 'Útil quando um funcionário da fazenda busca'}><Texto valor={d.retirado_por} aoMudar={(retirado_por) => setD({ ...d, retirado_por })} /></Campo>
         <Campo rotulo="CPF/CNPJ na nota" classe="c6" dica="Vazio usa o do cliente"><Texto valor={d.doc_nota} aoMudar={(doc_nota) => setD({ ...d, doc_nota })} /></Campo>
         <Campo rotulo="Observação"><Texto valor={d.obs} aoMudar={(obs) => setD({ ...d, obs })} /></Campo>
@@ -375,7 +423,7 @@ const OPCOES: { forma: Forma; icone: ReactNode; tecla: string }[] = [
 ];
 type Pg = { forma: Forma; valor: number; parcelas?: number; vencimentos?: { data: string; valor: number }[] };
 
-function Pagar({ total, cliente, pedido, chave, aoFechar, aoConcluir, pedirCliente }: { total: number; cliente: Cli | null; pedido: () => object; chave: string; aoFechar: () => void; aoConcluir: (r: { id: number; troco: number; nota: any; aviso: string | null }) => void; pedirCliente: () => void }) {
+function Pagar({ total, cliente, pedido, chave, aoFechar, aoConcluir, pedirCliente }: { total: number; cliente: Cli | null; pedido: () => object; chave: string; aoFechar: () => void; aoConcluir: (r: { id: number; troco: number; nota: any; aviso: string | null; prazo: boolean }) => void; pedirCliente: () => void }) {
   const { eu } = useSessao();
   const pode = usePode();
   const [pags, setPags] = useState<Pg[]>([]);
@@ -403,7 +451,7 @@ function Pagar({ total, cliente, pedido, chave, aoFechar, aoConcluir, pedirClien
     setIndo(true);
     try {
       const r = await api('POST', '/vendas', { ...pedido(), pagamentos: lista, emitir: emitir || null });
-      aoConcluir({ ...r, troco: soma - total });
+      aoConcluir({ ...r, troco: soma - total, prazo: lista.some((p) => p.forma === 'prazo') });
     } catch (e) { avisarErro(e); } finally { setIndo(false); }
   }
   const trocar = (f: Forma) => { setForma(f); setValor(null); setParcelas(1); };
@@ -436,8 +484,11 @@ function Pagar({ total, cliente, pedido, chave, aoFechar, aoConcluir, pedirClien
   );
 }
 
-function Concluida({ v, aoFechar }: { v: { id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null }; aoFechar: () => void }) {
+function Concluida({ v, aoFechar }: { v: { id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null; prazo: boolean }; aoFechar: () => void }) {
   const { eu } = useSessao();
+  const pode = usePode();
+  const [boleto, setBoleto] = useState(false);
+  if (boleto) return <GerarBoletos filtro={`venda=${v.id}`} aoFechar={() => setBoleto(false)} />;
   return (
     <Janela titulo={`Venda ${v.id} concluída`} aoFechar={aoFechar} rodape={<button className="bt pri g larga" autoFocus onClick={aoFechar}>Próximo cliente</button>}>
       <div className="pilha" style={{ justifyItems: 'center', textAlign: 'center' }}>
@@ -447,6 +498,7 @@ function Concluida({ v, aoFechar }: { v: { id: number; troco: number; total: num
         {v.nota?.status === 'autorizada' && <Faixa tipo="bom">Nota emitida{eu.config.fiscal.provedor === 'simulado' ? ' em modo de teste, sem valor fiscal' : ''}.</Faixa>}
         <div className="linha" style={{ justifyContent: 'center' }}>
           <button className="bt" onClick={() => imprimir(`venda/${v.id}`)}><Printer size={17} />Imprimir cupom</button>
+          {v.prazo && pode('clientes.receber') && <button className="bt" onClick={() => setBoleto(true)}><ScanBarcode size={17} />Gerar boleto</button>}
           {v.cliente?.telefone && <a className="bt" target="_blank" rel="noreferrer" href={linkWhats(v.cliente.telefone, `Olá, ${v.cliente.nome.split(' ')[0]}! Sua compra na ${eu.config.empresa.nome} ficou em ${reais(v.total)}. Obrigado!`)}><MessageCircle size={17} />Agradecer no WhatsApp</a>}
         </div>
       </div>

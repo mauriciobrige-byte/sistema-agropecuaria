@@ -1,4 +1,4 @@
-import { Check, HandCoins, MessageCircle, Plus, Printer, Upload, X } from 'lucide-react';
+import { Check, HandCoins, MessageCircle, Plus, Printer, ScanBarcode, Upload, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { formataDoc, formataFone, linkWhats, UFS } from '../../../shared/documentos.ts';
@@ -7,6 +7,7 @@ import { type Forma, nomeForma } from '../../../shared/regras.ts';
 import { avisarErro, Campo, CampoBusca, Cartao, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Paginas, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { consulta, imprimir } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
+import { GerarBoletos, VerBoleto } from './Boletos.tsx';
 import { AbrirCaixa } from './Pdv.tsx';
 
 export function Clientes() {
@@ -61,7 +62,9 @@ export function FichaCliente() {
   const { eu } = useSessao();
   const pode = usePode();
   const q = useDados<any>(`/clientes/${id}`, { manter: false });
-  const [tela, setTela] = useState<null | 'editar' | 'receber'>(null);
+  const [tela, setTela] = useState<null | 'editar' | 'receber' | 'boleto'>(null);
+  const [ver, setVer] = useState<number | null>(null);
+  const bols = useDados<any[]>(pode('clientes.receber') ? `/boletos?cliente=${id}` : null, { manter: false });
   const c = q.data;
   if (!c) return <Estado q={q}>{null}</Estado>;
   const s = c.situacao;
@@ -71,6 +74,7 @@ export function FichaCliente() {
       {c.telefone && <a className="bt" target="_blank" rel="noreferrer" href={linkWhats(c.telefone, s.devendo ? cobranca : `Olá, ${c.nome.split(' ')[0]}!`)}><MessageCircle size={16} />{s.devendo ? 'Enviar extrato' : 'WhatsApp'}</a>}
       {s.devendo > 0 && <button className="bt" onClick={() => imprimir(`extrato/${c.id}`)}><Printer size={16} />Extrato</button>}
       {pode('clientes.editar') && <button className="bt" onClick={() => setTela('editar')}>Alterar</button>}
+      {pode('clientes.receber') && s.titulos.some((t: any) => !t.boleto) && <button className="bt" onClick={() => setTela('boleto')}><ScanBarcode size={16} />Gerar boleto</button>}
       {pode('clientes.receber') && s.devendo > 0 && <button className="bt pri" onClick={() => setTela('receber')}><HandCoins size={17} />Receber</button>}
     </>}>
       <div className="grade">
@@ -81,12 +85,14 @@ export function FichaCliente() {
       </div>
       {c.obs && <Faixa>{c.obs}</Faixa>}
       <div className="grade dois">
-        <Cartao titulo="Contas em aberto" dentro={false}>{s.titulos.length ? <div className="rolagem"><table><thead><tr><th>Vencimento</th><th>Origem</th><th className="dir">Saldo</th><th className="dir">Juros</th></tr></thead><tbody>{s.titulos.map((t: any) => <tr key={t.id}><td className={`num ${t.atraso ? 'ruim forte' : ''}`}>{dataBr(t.vencimento)}</td><td>{t.venda_id ? <Link to={`/vendas/${t.venda_id}`}>{t.descricao}</Link> : t.descricao} {t.parcela && <span className="fraco">{t.parcela}</span>}</td><td className="dir num">{reais(t.saldo)}</td><td className="dir num">{t.juros ? reais(t.juros) : ''}</td></tr>)}</tbody></table></div> : <Vazio>Não deve nada.</Vazio>}</Cartao>
+        <Cartao titulo="Contas em aberto" dentro={false}>{s.titulos.length ? <div className="rolagem"><table><thead><tr><th>Vencimento</th><th>Origem</th><th className="dir">Saldo</th><th className="dir">Juros</th></tr></thead><tbody>{s.titulos.map((t: any) => <tr key={t.id}><td className={`num ${t.atraso ? 'ruim forte' : ''}`}>{dataBr(t.vencimento)}</td><td>{t.venda_id ? <Link to={`/vendas/${t.venda_id}`}>{t.descricao}</Link> : t.descricao} {t.parcela && <span className="fraco">{t.parcela}</span>}{t.boleto && <div><button className="bt leve p" style={{ marginLeft: -10 }} onClick={() => setVer(bols.data?.find((b) => b.titulo_id === t.id)?.id ?? null)}><ScanBarcode size={14} />Ver boleto</button></div>}</td><td className="dir num">{reais(t.saldo)}</td><td className="dir num">{t.juros ? reais(t.juros) : ''}</td></tr>)}</tbody></table></div> : <Vazio>Não deve nada.</Vazio>}</Cartao>
         <Cartao titulo="Costuma comprar" dentro={false}>{c.mais_comprados.length ? <div className="rolagem"><table><thead><tr><th>Produto</th><th className="dir">Vezes</th><th className="dir">Última</th></tr></thead><tbody>{c.mais_comprados.map((p: any) => <tr key={p.produto_id}><td><Link to={`/produtos/${p.produto_id}`}>{p.nome}</Link><div className="mini fraco num">{qtd(p.quantidade)} {p.unidade} no total</div></td><td className="dir num">{p.vezes}</td><td className="dir num">{dataBr(p.ultima)}</td></tr>)}</tbody></table></div> : <Vazio>Ainda não comprou.</Vazio>}</Cartao>
         <Cartao titulo="Últimas compras" dentro={false}>{c.vendas.length ? <div className="rolagem" style={{ maxHeight: 380, overflowY: 'auto' }}><table><tbody>{c.vendas.map((v: any) => <tr key={v.id}><td><Link to={`/vendas/${v.id}`}>Venda {v.id}</Link>{v.retirado_por && <div className="mini fraco">Retirado por {v.retirado_por}</div>}</td><td className="num">{dataHoraBr(v.concluida_em)}</td><td className="dir num">{v.status === 'cancelada' ? <Selo s="cancelada" /> : reais(v.total - v.devolvido)}</td></tr>)}</tbody></table></div> : <Vazio>Ainda não comprou.</Vazio>}</Cartao>
         <Cartao titulo="Pagamentos recebidos" dentro={false}>{c.recebimentos.length ? <table><tbody>{c.recebimentos.map((r: any) => <tr key={r.id}><td className="num">{dataHoraBr(r.quando)}</td><td>{nomeForma(r.forma)}</td><td className="dir num">{reais(r.valor)}</td><td className="dir"><button className="bt p leve" onClick={() => imprimir(`recibo/${r.id}`)}><Printer size={15} />Recibo</button></td></tr>)}</tbody></table> : <Vazio>Nenhum pagamento de fiado ainda.</Vazio>}</Cartao>
       </div>
       {tela === 'editar' && <FormCliente cliente={c} aoFechar={() => setTela(null)} aoSalvar={() => setTela(null)} />}
+      {tela === 'boleto' && <GerarBoletos filtro={`cliente=${c.id}`} aoFechar={() => setTela(null)} />}
+      {ver && <VerBoleto id={ver} aoFechar={() => setVer(null)} />}
       {tela === 'receber' && <Receber c={c} aoFechar={() => setTela(null)} />}
     </Pagina>
   );
@@ -140,7 +146,7 @@ export function Fornecedores() {
     <Pagina titulo="Fornecedores" sub="Ao importar o XML de uma nota, o fornecedor é cadastrado sozinho." acoes={<button className="bt pri" onClick={() => setEd({ nome: '', prazo_entrega: 7 })}><Plus size={17} />Novo fornecedor</button>}>
       <CampoBusca valor={t} aoMudar={setT} placeholder="Nome, CNPJ ou vendedor" />
       <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Fornecedor</th><th>Contato</th><th>Entrega em</th><th>Última compra</th><th className="dir">A pagar</th></tr></thead><tbody>{q.data.map((f) => <tr key={f.id} className="toca" onClick={() => setEd(f)}><td className="forte">{f.nome}<div className="mini fraco">{formataDoc(f.doc)}</div></td><td>{f.vendedor}<div className="mini fraco num">{formataFone(f.telefone)}</div></td><td>{f.prazo_entrega} dias</td><td className="num">{dataBr(f.ultima_compra)}</td><td className="dir num">{f.a_pagar ? reais(f.a_pagar) : ''}</td></tr>)}</tbody></table> : <Vazio>Nenhum fornecedor.</Vazio>}</section></Estado>
-      {ed && <JanelaForm titulo={ed.id ? 'Alterar fornecedor' : 'Novo fornecedor'} aoFechar={() => setEd(null)} gravando={g.isPending} aoGravar={() => g.mutate([ed.id ? 'PUT' : 'POST', `/fornecedores${ed.id ? `/${ed.id}` : ''}`, { ...ed, uf: ed.uf || null }])}><div className="form"><Campo rotulo="Nome"><Texto valor={ed.nome} aoMudar={m('nome')} required /></Campo><Campo rotulo="CNPJ ou CPF" classe="c6"><Texto valor={ed.doc} aoMudar={m('doc')} /></Campo><Campo rotulo="Inscrição estadual" classe="c6"><Texto valor={ed.ie} aoMudar={m('ie')} /></Campo><Campo rotulo="Vendedor" classe="c6"><Texto valor={ed.vendedor} aoMudar={m('vendedor')} /></Campo><Campo rotulo="WhatsApp" classe="c6"><Texto valor={ed.telefone} aoMudar={m('telefone')} /></Campo><Campo rotulo="Cidade" classe="c6"><Texto valor={ed.municipio} aoMudar={m('municipio')} /></Campo><Campo rotulo="UF" classe="c3"><Lista vazio="UF" valor={ed.uf} aoMudar={m('uf')} opcoes={UFS.map((u) => [u, u])} /></Campo><Campo rotulo="Entrega (dias)" classe="c3"><Numero casas={0} valor={ed.prazo_entrega} aoMudar={(v) => m('prazo_entrega')(v ?? 0)} /></Campo><Campo rotulo="Observações"><textarea className="ent" value={ed.obs ?? ''} onChange={(e) => m('obs')(e.target.value)} /></Campo></div></JanelaForm>}
+      {ed && <JanelaForm titulo={ed.id ? 'Alterar fornecedor' : 'Novo fornecedor'} aoFechar={() => setEd(null)} gravando={g.isPending} aoGravar={() => g.mutate([ed.id ? 'PUT' : 'POST', `/fornecedores${ed.id ? `/${ed.id}` : ''}`, { ...ed, uf: ed.uf || null }])}><div className="form"><Campo rotulo="Nome"><Texto valor={ed.nome} aoMudar={m('nome')} required /></Campo><Campo rotulo="CNPJ ou CPF" classe="c6"><Texto valor={ed.doc} aoMudar={m('doc')} /></Campo><Campo rotulo="Inscrição estadual" classe="c6"><Texto valor={ed.ie} aoMudar={m('ie')} /></Campo><Campo rotulo="Vendedor" classe="c6"><Texto valor={ed.vendedor} aoMudar={m('vendedor')} /></Campo><Campo rotulo="WhatsApp" classe="c6"><Texto valor={ed.telefone} aoMudar={m('telefone')} /></Campo><Campo rotulo="CEP" classe="c3"><Texto valor={ed.cep} aoMudar={m('cep')} /></Campo><Campo rotulo="Rua" classe="c6"><Texto valor={ed.logradouro} aoMudar={m('logradouro')} /></Campo><Campo rotulo="Número" classe="c3"><Texto valor={ed.numero} aoMudar={m('numero')} /></Campo><Campo rotulo="Bairro" classe="c6"><Texto valor={ed.bairro} aoMudar={m('bairro')} /></Campo><Campo rotulo="Cidade" classe="c6"><Texto valor={ed.municipio} aoMudar={m('municipio')} /></Campo><Campo rotulo="UF" classe="c3"><Lista vazio="UF" valor={ed.uf} aoMudar={m('uf')} opcoes={UFS.map((u) => [u, u])} /></Campo><Campo rotulo="Entrega (dias)" classe="c3"><Numero casas={0} valor={ed.prazo_entrega} aoMudar={(v) => m('prazo_entrega')(v ?? 0)} /></Campo><Campo rotulo="Observações"><textarea className="ent" value={ed.obs ?? ''} onChange={(e) => m('obs')(e.target.value)} /></Campo></div></JanelaForm>}
     </Pagina>
   );
 }

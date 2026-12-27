@@ -213,6 +213,7 @@ export function Paginas({ pagina, total, tam, aoMudar }: { pagina: number; total
 
 const SITUACAO: Record<string, [string, string]> = {
   concluida: ['Concluída', 'bom'], cancelada: ['Cancelada', 'ruim'], orcamento: ['Em aberto', 'info'], convertido: ['Virou venda', 'bom'], autorizada: ['Autorizada', 'bom'], rejeitada: ['Rejeitada', 'ruim'], pendente: ['Pendente', 'alerta'], processando: ['Na SEFAZ', 'alerta'],
+  registrado: ['Em aberto', 'info'], recusado: ['Recusado', 'ruim'], cancelando: ['Cancelando', 'alerta'], sinalizado: ['Sinalizado', 'alerta'], pedido: ['Pedido feito', 'info'], recebido: ['Chegou', 'bom'],
   aberto: ['Em aberto', 'info'], pago: ['Pago', 'bom'], cancelado: ['Cancelado', ''], em_rota: ['Saiu para entrega', 'info'], entregue: ['Entregue', 'bom'], concluido: ['Concluído', 'bom'], descartada: ['Descartada', ''],
 };
 export const Selo = ({ s, texto }: { s: string; texto?: string }) => <span className={`selo ${SITUACAO[s]?.[1] ?? ''}`}>{texto ?? SITUACAO[s]?.[0] ?? s}</span>;

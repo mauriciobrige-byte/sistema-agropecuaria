@@ -63,9 +63,13 @@ function montar(c: Contexto, d: DadosVenda) {
 
 function cabecalho(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar>) {
   if (d.cliente_id && !c.bd.um('SELECT 1 FROM clientes WHERE id = ? AND ativo = 1', d.cliente_id)) throw naoAchou('Cliente');
-  const vendedor = d.vendedor_id && c.bd.um('SELECT id FROM usuarios WHERE id = ? AND ativo = 1', d.vendedor_id) ? d.vendedor_id : c.usuario.id;
+  // Orçamento fechado no caixa continua sendo venda de quem atendeu.
+  const doOrcamento = d.orcamento_id ? c.bd.um('SELECT vendedor_id FROM vendas WHERE id = ?', d.orcamento_id)?.vendedor_id : null;
+  const pedido = d.vendedor_id ?? doOrcamento ?? c.usuario.id;
+  if (pedido !== c.usuario.id && pedido !== doOrcamento) c.exigir('vendas.ver_todas', 'Para vender no nome de outra pessoa, ela precisa se identificar com o PIN dela.');
+  const u = c.bd.um('SELECT id, comissao FROM usuarios WHERE id = ? AND ativo = 1', pedido) ?? c.bd.um('SELECT id, comissao FROM usuarios WHERE id = ?', c.usuario.id)!;
   return {
-    cliente_id: d.cliente_id, vendedor_id: vendedor, usuario_id: c.usuario.id, subtotal: m.subtotal, desconto: m.desconto, frete: m.frete, total: m.total,
+    cliente_id: d.cliente_id, vendedor_id: u.id as number, comissao_pct: u.comissao as number, usuario_id: c.usuario.id, subtotal: m.subtotal, desconto: m.desconto, frete: m.frete, total: m.total,
     obs: d.obs || null, retirado_por: d.retirado_por || null,
     entrega_status: d.entrega ? 'pendente' : null, entrega_data: d.entrega?.data || (d.entrega ? hoje() : null), entrega_endereco: d.entrega?.endereco || null,
   };
@@ -80,7 +84,7 @@ export function salvarOrcamento(c: Contexto, d: DadosVenda, id?: number) {
   c.exigir('vendas.criar');
   return c.bd.transacao(() => {
     const m = montar(c, d);
-    const cab = { ...cabecalho(c, d, m), entrega_status: null, valido_ate: somaDias(hoje(), lerConfig(c.bd).vendas.orcamento_dias) };
+    const cab = { ...cabecalho(c, id ? { ...d, orcamento_id: id } : d, m), entrega_status: null, valido_ate: somaDias(hoje(), lerConfig(c.bd).vendas.orcamento_dias) };
     if (id) {
       const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
       if (v?.status !== 'orcamento') throw new Erro('Este orçamento não pode mais ser alterado.');

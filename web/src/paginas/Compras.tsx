@@ -1,23 +1,81 @@
-import { FileUp, Plus, Trash2 } from 'lucide-react';
+import { Download, FileUp, Plus, Receipt, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { formataDoc } from '../../../shared/documentos.ts';
-import { dataBr, dataHoraBr, margemDe, pct, precoPorMargem, qtd, ratear, reais, reaisCusto, somaDias, somaMeses } from '../../../shared/numeros.ts';
+import { formataDoc, lerChave } from '../../../shared/documentos.ts';
+import { dataBr, dataHoraBr, margemDe, pct, precoPorMargem, qtd, ratear, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
 import { UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
-import { avisarErro, Campo, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, Lista, Marcar, Numero, Pagina, PedirMotivo, Selo, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
-import { api } from '../lib/api.ts';
+import { avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { CampoChave, type Parc, Parcelas } from '../componentes/documentos.tsx';
+import { api, consulta, pegar } from '../lib/api.ts';
 
 export function Compras() {
-  const q = useDados<any[]>('/compras');
+  const [t, setT] = useState('');
+  const [tipo, setTipo] = useState<'' | 'mercadoria' | 'despesa'>('');
+  const [p, setP] = useState(periodoPadrao('30d'));
+  const termo = useAtraso(t);
+  const q = useDados<any[]>(`/compras${consulta({ tipo, q: termo, ...(termo ? {} : p) })}`);
   const [ver, setVer] = useState<number | null>(null);
   const [cancelar, setCancelar] = useState(false);
   const d = useDados<any>(ver ? `/compras/${ver}` : null, { manter: false });
-  const g = useGravar('Compra cancelada.', () => { setCancelar(false); setVer(null); });
+  const g = useGravar('Nota de entrada cancelada.', () => { setCancelar(false); setVer(null); });
   return (
-    <Pagina titulo="Compras" sub="Chegou mercadoria? Importe o XML da nota: estoque, custo e contas a pagar saem prontos." acoes={<Link className="bt pri" to="/compras/nova"><FileUp size={17} />Dar entrada</Link>}>
-      <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Nota</th><th>Fornecedor</th><th>Entrada</th><th className="dir">Itens</th><th>Situação</th><th className="dir">Total</th></tr></thead><tbody>{q.data.map((k) => <tr key={k.id} className="toca" onClick={() => setVer(k.id)}><td className="forte">{k.numero || `Compra ${k.id}`}</td><td>{k.fornecedor}</td><td className="num">{dataHoraBr(k.entrada_em)}</td><td className="dir num">{k.itens}</td><td><Selo s={k.status} /></td><td className="dir num forte">{reais(k.total)}</td></tr>)}</tbody></table> : <Vazio acao={<Link className="bt" to="/compras/nova">Dar entrada na primeira nota</Link>}>Nenhuma compra lançada.</Vazio>}</section></Estado>
-      {ver && !cancelar && <Janela tam="g" titulo={`Compra ${d.data?.numero || ver}`} aoFechar={() => setVer(null)} rodape={d.data?.status === 'concluida' && <button className="bt perigo" onClick={() => setCancelar(true)}>Cancelar compra</button>}>{d.data && <div className="pilha"><p>{d.data.fornecedor}, emitida em {dataBr(d.data.emissao)}. {d.data.obs}</p><div className="rolagem"><table><thead><tr><th>Produto</th><th>Lote</th><th className="dir">Quantidade</th><th className="dir">Custo un.</th><th className="dir">Total</th></tr></thead><tbody>{d.data.itens.map((i: any) => <tr key={i.id}><td>{i.nome}</td><td>{i.lote}{i.validade && <div className="mini fraco num">{dataBr(i.validade)}</div>}</td><td className="dir num">{qtd(i.quantidade)} {i.unidade}</td><td className="dir num">{reaisCusto(i.custo4)}</td><td className="dir num">{reais(i.total)}</td></tr>)}</tbody></table></div>{d.data.parcelas.map((p: any) => <div key={p.id} className="linha entre"><span>Parcela {p.parcela}, vence {dataBr(p.vencimento)}</span><span className="num">{reais(p.valor)} <Selo s={p.status} /></span></div>)}</div>}</Janela>}
-      {cancelar && <PedirMotivo titulo="Cancelar esta compra?" texto="A mercadoria sai do estoque e as contas a pagar são apagadas." botao="Cancelar compra" gravando={g.isPending} aoFechar={() => setCancelar(false)} aoConfirmar={(motivo) => g.mutate(['POST', `/compras/${ver}/cancelar`, { motivo }])} />}
+    <Pagina titulo="Notas de entrada" sub="As notas que a loja recebe. Com o XML do fornecedor, estoque, custo e contas a pagar saem prontos." acoes={<><Link className="bt" to="/compras/despesa"><Receipt size={16} />Nota de despesa</Link><Link className="bt pri" to="/compras/nova"><FileUp size={17} />Nota de mercadoria</Link></>}>
+      <div className="linha"><CampoBusca valor={t} aoMudar={setT} placeholder="Fornecedor, número ou chave da nota" /><Segmento valor={tipo} aoMudar={setTipo} opcoes={[['', 'Todas'], ['mercadoria', 'Mercadoria'], ['despesa', 'Despesas']]} /></div>
+      {!termo && <Periodo valor={p} aoMudar={setP} />}
+      <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Nota</th><th>Fornecedor</th><th>Entrada</th><th>Tipo</th><th>Situação</th><th className="dir">Total</th></tr></thead><tbody>{q.data.map((k) => <tr key={k.id} className="toca" onClick={() => setVer(k.id)}><td className="forte">{k.numero || `Entrada ${k.id}`}</td><td>{k.fornecedor}</td><td className="num">{dataHoraBr(k.entrada_em)}</td><td>{k.tipo === 'despesa' ? k.categoria : `Mercadoria, ${k.itens} ${k.itens === 1 ? 'item' : 'itens'}`}</td><td><Selo s={k.status} texto={k.status === 'concluida' ? 'Lançada' : undefined} /></td><td className="dir num forte">{reais(k.total)}</td></tr>)}</tbody></table> : <Vazio acao={<Link className="bt" to="/compras/nova">Lançar uma nota</Link>}>Nenhuma nota encontrada.</Vazio>}</section></Estado>
+      {ver && !cancelar && <Janela tam="g" titulo={d.data?.numero ? `Nota ${d.data.numero}` : `Entrada ${ver}`} aoFechar={() => setVer(null)} rodape={<>{!!d.data?.tem_xml && <a className="bt" href={`/api/compras/${ver}/xml`} download><Download size={16} />Baixar XML</a>}{d.data?.status === 'concluida' && <button className="bt perigo" onClick={() => setCancelar(true)}>Cancelar entrada</button>}</>}>{d.data && <div className="pilha"><p>{d.data.fornecedor}, emitida em {dataBr(d.data.emissao)}. {d.data.categoria && `${d.data.categoria}. `}{d.data.obs}</p>{d.data.chave && <p className="mini fraco num" style={{ overflowWrap: 'anywhere' }}>Chave {d.data.chave}</p>}{d.data.itens.length > 0 && <div className="rolagem"><table><thead><tr><th>Produto</th><th>Lote</th><th className="dir">Quantidade</th><th className="dir">Custo un.</th><th className="dir">Total</th></tr></thead><tbody>{d.data.itens.map((i: any) => <tr key={i.id}><td>{i.nome}</td><td>{i.lote}{i.validade && <div className="mini fraco num">{dataBr(i.validade)}</div>}</td><td className="dir num">{qtd(i.quantidade)} {i.unidade}</td><td className="dir num">{reaisCusto(i.custo4)}</td><td className="dir num">{reais(i.total)}</td></tr>)}</tbody></table></div>}{d.data.parcelas.map((p: any) => <div key={p.id} className="linha entre"><span>{p.parcela ? `Parcela ${p.parcela}, vence` : 'Vence em'} {dataBr(p.vencimento)}</span><span className="num">{reais(p.valor)} <Selo s={p.status} /></span></div>)}</div>}</Janela>}
+      {cancelar && <PedirMotivo titulo="Cancelar esta entrada?" texto="A mercadoria sai do estoque e as contas a pagar são apagadas." botao="Cancelar entrada" gravando={g.isPending} aoFechar={() => setCancelar(false)} aoConfirmar={(motivo) => g.mutate(['POST', `/compras/${ver}/cancelar`, { motivo }])} />}
+    </Pagina>
+  );
+}
+
+/** A chave traz número, série e CNPJ do emitente. Se o fornecedor já existe, entra junto. */
+async function pelaChave(n: any, chave: string, setN: (f: (x: any) => any) => void) {
+  setN((x) => ({ ...x, chave }));
+  const l = lerChave(chave);
+  if (!l) return;
+  setN((x) => ({ ...x, chave, numero: l.numero, serie: l.serie }));
+  if (n.fornecedor.id) return;
+  const f = (await pegar<any[]>(`/fornecedores?q=${l.cnpj}`).catch(() => [])).find((x) => x.doc === l.cnpj);
+  setN((x) => (x.fornecedor.id ? x : { ...x, fornecedor: f ? { id: f.id, nome: f.nome } : { ...x.fornecedor, doc: l.cnpj } }));
+}
+
+/** Luz, frete, conserto, material: a nota vira conta a pagar e não mexe no estoque. */
+export function NovaDespesa() {
+  const nav = useNavigate();
+  const cats = useDados<any[]>('/categorias-financeiras');
+  const [n, setN] = useState<any>({ chave: '', numero: '', serie: '', emissao: hojeIso(), fornecedor: { id: null, nome: '' }, categoria_id: '', descricao: '', valor: null, xml: null });
+  const [parc, setParc] = useState<Parc[]>([{ vencimento: somaDias(hojeIso(), 10), valor: 0 }]);
+  const [indo, setIndo] = useState(false);
+  const g = useGravar('Despesa lançada em Contas a pagar.', () => nav('/compras'));
+  const ler = async (f?: File) => {
+    if (!f) return;
+    setIndo(true);
+    try {
+      const xml = await f.text();
+      const r = await api('POST', '/compras/ler-xml', { xml });
+      setN({ ...n, xml, chave: r.chave ?? '', numero: r.numero ?? '', serie: r.serie ?? '', emissao: r.emissao, fornecedor: r.fornecedor, valor: r.total, descricao: n.descricao || r.itens[0]?.nome?.slice(0, 120) || '' });
+      setParc(r.parcelas.length ? r.parcelas : [{ vencimento: somaDias(hojeIso(), 10), valor: r.total }]);
+    } catch (e) { avisarErro(e); } finally { setIndo(false); }
+  };
+  // Com uma parcela só, ela acompanha o valor da nota.
+  const valor = (v: number | null) => { setN((x: any) => ({ ...x, valor: v })); if (parc.length === 1) setParc([{ ...parc[0]!, valor: v ?? 0 }]); };
+  const mudarParcelas = (l: Parc[]) => { setParc(l); if (l.length === 1 && l[0]!.codigo_barras && !n.valor) setN((x: any) => ({ ...x, valor: l[0]!.valor })); };
+  return (
+    <Pagina titulo="Nota de despesa" sub="Energia, frete, conserto, material de uso. Vai para Contas a pagar e não mexe no estoque." acoes={<><label className="bt" style={{ cursor: 'pointer' }}><FileUp size={16} />{indo ? 'Lendo…' : 'Preencher com XML'}<input type="file" accept=".xml,text/xml" hidden onChange={(e) => void ler(e.target.files?.[0])} /></label><Link className="bt" to="/compras">Voltar</Link></>}>
+      <form className="pilha" onSubmit={(e) => { e.preventDefault(); if (!n.categoria_id) return avisarErro('Escolha a categoria.'); if (!n.fornecedor.id && !n.fornecedor.nome) return avisarErro('Informe o fornecedor.'); g.mutate(['POST', '/compras/despesa', { fornecedor_id: n.fornecedor.id, fornecedor: n.fornecedor.id ? null : n.fornecedor, numero: n.numero, serie: n.serie, chave: n.chave || null, emissao: n.emissao || undefined, categoria_id: Number(n.categoria_id), descricao: n.descricao, valor: n.valor ?? 0, xml: n.xml, parcelas: parc }]); }}>
+        <Cartao><div className="form">
+          <CampoChave rotulo="Chave de acesso (se tiver)" valor={n.chave} dica="Conta de luz, recibo ou nota de serviço podem ficar sem chave." aoMudar={(chave) => void pelaChave(n, chave, setN)} />
+          <Campo rotulo="Fornecedor" classe="c6"><Escolher url="/fornecedores" placeholder="Buscar" valor={n.fornecedor.id ? n.fornecedor.nome : null} aoEscolher={(x) => setN({ ...n, fornecedor: x ? { id: x.id, nome: x.nome } : { id: null, nome: '' } })} /></Campo>
+          {!n.fornecedor.id && <Campo rotulo="Ou nome do novo fornecedor" classe="c6"><Texto valor={n.fornecedor.nome} aoMudar={(nome) => setN({ ...n, fornecedor: { ...n.fornecedor, nome } })} /></Campo>}
+          <Campo rotulo="O que é" classe="c6"><Texto valor={n.descricao} aoMudar={(descricao) => setN({ ...n, descricao })} required placeholder="Conserto do freezer de vacinas" /></Campo>
+          <Campo rotulo="Categoria" classe="c6"><Lista vazio="Escolher" valor={n.categoria_id} aoMudar={(categoria_id) => setN({ ...n, categoria_id })} opcoes={(cats.data ?? []).filter((c) => c.tipo === 'pagar' && c.grupo !== 'mercadoria').map((c) => [c.id, c.nome])} /></Campo>
+          <Campo rotulo="Número da nota" classe="c3"><Texto valor={n.numero} aoMudar={(numero) => setN({ ...n, numero })} /></Campo><Campo rotulo="Série" classe="c2"><Texto valor={n.serie} aoMudar={(serie) => setN({ ...n, serie })} /></Campo>
+          <Campo rotulo="Data da nota" classe="c3"><Texto type="date" valor={n.emissao} aoMudar={(emissao) => setN({ ...n, emissao })} /></Campo><Campo rotulo="Valor total" classe="c4"><Numero valor={n.valor} aoMudar={valor} required /></Campo>
+        </div></Cartao>
+        <Parcelas titulo="Quando vence" valor={parc} aoMudar={mudarParcelas} total={n.valor ?? 0} vazio="Adicione pelo menos uma parcela." />
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}><button className="bt pri" disabled={g.isPending}>{g.isPending ? 'Lançando…' : 'Lançar despesa'}</button></div>
+      </form>
     </Pagina>
   );
 }
@@ -32,7 +90,7 @@ export function NovaCompra() {
   const fis = useDados<any[]>('/perfis-fiscais');
   const [n, setN] = useState<any>(null);
   const [itens, setItens] = useState<It[]>([]);
-  const [parc, setParc] = useState<{ vencimento: string; valor: number; documento?: string; paga?: boolean }[]>([]);
+  const [parc, setParc] = useState<Parc[]>([]);
   const [indo, setIndo] = useState(false);
   const g = useGravar('Mercadoria lançada no estoque.', () => nav('/compras'));
   const mudar = (k: number, x: Partial<It>) => setItens((l) => l.map((i) => (i.k === k ? { ...i, ...x } : i)));
@@ -52,11 +110,11 @@ export function NovaCompra() {
     } catch (e) { avisarErro(e); } finally { setIndo(false); }
   };
   if (!n) return (
-    <Pagina titulo="Dar entrada em mercadoria">
+    <Pagina titulo="Nota de mercadoria" acoes={<Link className="bt" to="/compras">Voltar</Link>}>
       <div className="grade dois">
         <Cartao titulo="Com o XML da nota"><div className="pilha"><p>Peça ao fornecedor o arquivo XML (vem no e-mail junto com o DANFE). O sistema lê produtos, lotes, custos e boletos.</p>
           <label className="vazio" style={{ border: '2px dashed var(--linha2)', borderRadius: 12, cursor: 'pointer' }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void ler(e.dataTransfer.files[0]); }}><FileUp size={30} /><b>{indo ? 'Lendo…' : 'Clique para escolher ou arraste o XML aqui'}</b><input type="file" accept=".xml,text/xml" hidden onChange={(e) => void ler(e.target.files?.[0])} /></label></div></Cartao>
-        <Cartao titulo="Sem XML"><div className="pilha"><p>Para compras de produtor rural, ferragens da esquina ou qualquer entrada sem nota eletrônica.</p><button className="bt" onClick={() => { setN({ manual: true, fornecedor: { id: null, nome: '' }, numero: '', emissao: hojeIso(), avisos: [], frete: 0 }); setItens([vazio()]); }}>Lançar à mão</button></div></Cartao>
+        <Cartao titulo="Sem XML"><div className="pilha"><p>Para compras de produtor rural, ferragens da esquina ou qualquer entrada sem nota eletrônica.</p><button className="bt" onClick={() => { setN({ manual: true, fornecedor: { id: null, nome: '' }, numero: '', serie: '', chave: '', emissao: hojeIso(), avisos: [], frete: 0 }); setItens([vazio()]); }}>Lançar à mão</button></div></Cartao>
       </div>
     </Pagina>
   );
@@ -65,7 +123,6 @@ export function NovaCompra() {
   const custoItem = (i: It, k: number) => (i.valor ?? 0) + i.acrescimo - i.desconto + fretes[k]!;
   const total = itens.reduce((s, i, k) => s + custoItem(i, k), 0);
   const custo4 = (i: It, k: number) => { const q = Math.round(((i.quantidade ?? 0) * i.fator) / 1000); return q ? Math.round((custoItem(i, k) * 100_000) / q) : 0; };
-  const somaParc = parc.reduce((s, p) => s + p.valor, 0);
   const gravar = () => {
     if (n.manual && !n.fornecedor.id && !n.fornecedor.nome) return avisarErro('Informe o fornecedor.');
     const ruim = itens.find((i) => (!i.produto && !i.novo?.nome) || !i.quantidade || i.valor === null);
@@ -78,9 +135,9 @@ export function NovaCompra() {
     }]);
   };
   return (
-    <Pagina titulo={n.manual ? 'Compra sem XML' : `Nota ${n.numero} de ${n.fornecedor.nome}`} sub={!n.manual && `CNPJ ${formataDoc(n.fornecedor.doc)}, emitida em ${dataBr(n.emissao)}`} acoes={<button className="bt" onClick={() => { setN(null); setItens([]); setParc([]); }}>Escolher outra</button>}>
+    <Pagina titulo={n.manual ? 'Nota sem XML' : `Nota ${n.numero} de ${n.fornecedor.nome}`} sub={!n.manual && `CNPJ ${formataDoc(n.fornecedor.doc)}, emitida em ${dataBr(n.emissao)}`} acoes={<button className="bt" onClick={() => { setN(null); setItens([]); setParc([]); }}>Escolher outra</button>}>
       {n.avisos.map((a: string) => <Faixa key={a} tipo="alerta">{a}</Faixa>)}
-      {n.manual && <Cartao><div className="form"><Campo rotulo="Fornecedor" classe="c6"><Escolher url="/fornecedores" placeholder="Buscar ou digitar um novo abaixo" valor={n.fornecedor.id ? n.fornecedor.nome : null} aoEscolher={(x) => setN({ ...n, fornecedor: x ? { id: x.id, nome: x.nome } : { id: null, nome: '' } })} /></Campo>{!n.fornecedor.id && <Campo rotulo="Ou nome do novo fornecedor" classe="c6"><Texto valor={n.fornecedor.nome} aoMudar={(nome) => setN({ ...n, fornecedor: { id: null, nome } })} /></Campo>}<Campo rotulo="Número da nota ou recibo" classe="c4"><Texto valor={n.numero} aoMudar={(numero) => setN({ ...n, numero })} /></Campo><Campo rotulo="Data" classe="c4"><Texto type="date" valor={n.emissao} aoMudar={(emissao) => setN({ ...n, emissao })} /></Campo><Campo rotulo="Frete pago à parte" classe="c4" dica="Entra no custo dos produtos"><Numero valor={n.frete} aoMudar={(v) => setN({ ...n, frete: v ?? 0 })} /></Campo></div></Cartao>}
+      {n.manual && <Cartao><div className="form"><CampoChave rotulo="Chave de acesso (se tiver nota)" valor={n.chave} dica="Os 44 números do DANFE. Número, série e fornecedor entram sozinhos." aoMudar={(chave) => void pelaChave(n, chave, setN)} /><Campo rotulo="Fornecedor" classe="c6"><Escolher url="/fornecedores" placeholder="Buscar ou digitar um novo abaixo" valor={n.fornecedor.id ? n.fornecedor.nome : null} aoEscolher={(x) => setN({ ...n, fornecedor: x ? { id: x.id, nome: x.nome } : { id: null, nome: '' } })} /></Campo>{!n.fornecedor.id && <Campo rotulo="Ou nome do novo fornecedor" classe="c6"><Texto valor={n.fornecedor.nome} aoMudar={(nome) => setN({ ...n, fornecedor: { id: null, nome } })} /></Campo>}<Campo rotulo="Número da nota ou recibo" classe="c4"><Texto valor={n.numero} aoMudar={(numero) => setN({ ...n, numero })} /></Campo><Campo rotulo="Data" classe="c4"><Texto type="date" valor={n.emissao} aoMudar={(emissao) => setN({ ...n, emissao })} /></Campo><Campo rotulo="Frete pago à parte" classe="c4" dica="Entra no custo dos produtos"><Numero valor={n.frete} aoMudar={(v) => setN({ ...n, frete: v ?? 0 })} /></Campo></div></Cartao>}
       {itens.map((i, k) => {
         const c = custo4(i, k);
         const un = i.produto?.unidade ?? i.novo?.unidade ?? 'UN';
@@ -108,10 +165,7 @@ export function NovaCompra() {
         );
       })}
       {n.manual && <button className="bt" onClick={() => setItens([...itens, vazio()])}><Plus size={16} />Adicionar item</button>}
-      <Cartao titulo="Pagamento ao fornecedor" acoes={<button className="bt p" onClick={() => setParc([...parc, { vencimento: parc.length ? somaMeses(parc.at(-1)!.vencimento, 1) : somaDias(hojeIso(), 30), valor: Math.max(0, total - somaParc) }])}><Plus size={15} />Parcela</button>}>
-        <div className="pilha">{parc.map((p, i) => <div key={i} className="linha"><Texto type="date" style={{ width: 160 }} aria-label="Vencimento" valor={p.vencimento} aoMudar={(vencimento) => setParc(parc.map((x, k) => (k === i ? { ...x, vencimento } : x)))} /><Numero style={{ width: 140 }} aria-label="Valor" valor={p.valor} aoMudar={(v) => setParc(parc.map((x, k) => (k === i ? { ...x, valor: v ?? 0 } : x)))} /><Marcar valor={p.paga} aoMudar={(paga) => setParc(parc.map((x, k) => (k === i ? { ...x, paga } : x)))}>Já paguei</Marcar><button className="bt p leve" aria-label="Tirar parcela" onClick={() => setParc(parc.filter((_, k) => k !== i))}><Trash2 size={15} /></button></div>)}
-          {!parc.length && <p className="fraco">Sem parcelas: nenhuma conta a pagar será criada.</p>}{parc.length > 0 && somaParc !== total && <Faixa tipo="alerta">As parcelas somam {reais(somaParc)} e a compra {reais(total)}.</Faixa>}</div>
-      </Cartao>
+      <Parcelas titulo="Pagamento ao fornecedor" valor={parc} aoMudar={setParc} total={total} vazio="Sem parcelas: nenhuma conta a pagar será criada." />
       <div className="cartao dentro linha entre" style={{ position: 'sticky', bottom: 0 }}><span>{itens.length} {itens.length === 1 ? 'item' : 'itens'}, total <b className="num" style={{ fontSize: 20 }}>{reais(total)}</b>{!n.manual && n.total !== total && <span className="fraco mini"> (na nota: {reais(n.total)})</span>}</span><button className="bt pri" disabled={g.isPending || !itens.length} onClick={gravar}>{g.isPending ? 'Lançando…' : 'Conferi, lançar no estoque'}</button></div>
     </Pagina>
   );
