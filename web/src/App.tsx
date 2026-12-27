@@ -21,6 +21,7 @@ import { Notas } from './paginas/Notas.tsx';
 import { Painel } from './paginas/Painel.tsx';
 import { Vender } from './paginas/Pdv.tsx';
 import { FichaProduto, FormProduto, ImportarPlanilha, Produtos, Promocoes } from './paginas/Produtos.tsx';
+import { Juntar, Repetidos } from './paginas/Repetidos.tsx';
 import { Relatorio, Relatorios } from './paginas/Relatorios.tsx';
 import { Entregas, Orcamentos, Venda, Vendas } from './paginas/Vendas.tsx';
 
@@ -126,7 +127,7 @@ function Casca() {
             <Route path="/" element={<Painel />} />
             {R('/vendas', 'vendas.criar', <Vendas />)}{R('/vendas/:id', 'vendas.criar', <Venda />)}{R('/orcamentos', 'vendas.criar', <Orcamentos />)}{R('/entregas', ['entregas.gerir', 'vendas.criar'], <Entregas />)}{R('/caixas', ['caixa.operar', 'caixa.ver_todos'], <Caixas />)}
             {R('/clientes', 'clientes.ver', <Clientes />)}{R('/clientes/importar', 'clientes.editar', <ImportarPlanilha tipo="clientes" />)}{R('/clientes/:id', 'clientes.ver', <FichaCliente />)}{R('/boletos', 'clientes.receber', <Boletos />)}{R('/lembretes', 'clientes.ver', <Lembretes />)}
-            {R('/produtos', 'produtos.ver', <Produtos />)}{R('/produtos/novo', 'produtos.editar', <FormProduto />)}{R('/produtos/importar', 'produtos.editar', <ImportarPlanilha tipo="produtos" />)}{R('/produtos/:id', 'produtos.ver', <FichaProduto />)}{R('/produtos/:id/editar', 'produtos.editar', <FormProduto />)}
+            {R('/produtos', 'produtos.ver', <Produtos />)}{R('/produtos/novo', 'produtos.editar', <FormProduto />)}{R('/produtos/importar', 'produtos.editar', <ImportarPlanilha tipo="produtos" />)}{R('/produtos/repetidos', 'produtos.editar', <Repetidos />)}{R('/produtos/juntar', 'produtos.editar', <Juntar />)}{R('/produtos/:id', 'produtos.ver', <FichaProduto />)}{R('/produtos/:id/editar', 'produtos.editar', <FormProduto />)}
             {R('/estoque', ['produtos.ver', 'estoque.inventario', 'estoque.divergencias'], <Estoque />)}{R('/compras', 'compras.gerir', <Compras />)}{R('/compras/nova', 'compras.gerir', <NovaCompra />)}{R('/compras/despesa', 'compras.gerir', <NovaDespesa />)}{R('/fornecedores', 'compras.gerir', <Fornecedores />)}{R('/promocoes', 'produtos.editar', <Promocoes />)}
             {R('/financeiro', 'financeiro.ver', <Financeiro />)}{R('/notas', 'fiscal.emitir', <Notas />)}{R('/notas/nova', 'fiscal.emitir', <EmitirNota />)}{R('/comparar', 'relatorios.ver', <Comparar />)}{R('/comissoes', 'vendas.criar', <Comissoes />)}{R('/receituario', 'receitas.ver', <Relatorio fixo="controlados" />)}{R('/relatorios', 'relatorios.ver', <Relatorios />)}{R('/relatorios/:nome', 'relatorios.ver', <Relatorio />)}
             {R('/usuarios', 'usuarios.gerir', <Usuarios />)}{R('/auditoria', 'auditoria.ver', <Auditoria />)}{R('/configuracoes', ['config.gerir', 'config.backup'], <Configuracoes />)}

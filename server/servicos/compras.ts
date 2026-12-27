@@ -7,6 +7,7 @@ import { type Banco, type Linha, normaliza } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import * as estoque from './estoque.ts';
+import { porCodigoAntigo } from './repetidos.ts';
 
 const lista = <T,>(x: T | T[] | undefined): T[] => (x === undefined || x === null ? [] : Array.isArray(x) ? x : [x]);
 const txt = (v: unknown) => (v === undefined || v === null || v === '' ? null : String(v));
@@ -36,12 +37,13 @@ export function lerXml(c: Contexto, xml: string) {
   const e = nfe.emit ?? {};
   const docForn = limpaDoc(e.CNPJ ?? e.CPF);
   const forn = c.bd.um('SELECT * FROM fornecedores WHERE doc = ?', docForn);
+  const antigo = (ean: string) => { const x = porCodigoAntigo(c.bd, ean, 'ean'); return x && { id: x.produto.id as number, fator: x.fator }; };
   const itens = lista<any>(nfe.det).map((d, n) => {
     const p = d.prod;
     const ean = [p.cEAN, p.cEANTrib].find((x: string) => x && eanValido(String(x))) ?? null;
     const vinculo = forn && c.bd.um('SELECT produto_id, fator FROM fornecedor_produtos WHERE fornecedor_id = ? AND codigo = ?', forn.id, String(p.cProd));
     // O código da nota pode ser o do saco ou o do fardo: já entra convertido para a unidade do estoque.
-    const porEan = !vinculo && ean ? c.bd.um('SELECT id, 1000 AS fator FROM produtos WHERE ean = ?', ean) ?? c.bd.um('SELECT produto_id AS id, fator FROM produto_embalagens WHERE ean = ? AND ativo = 1', ean) : null;
+    const porEan = !vinculo && ean ? c.bd.um('SELECT id, 1000 AS fator FROM produtos WHERE ean = ? AND unido_id IS NULL', ean) ?? c.bd.um('SELECT produto_id AS id, fator FROM produto_embalagens WHERE ean = ? AND ativo = 1', ean) ?? antigo(ean) : null;
     const imposto = JSON.stringify(d.imposto ?? {});
     const soma = (tag: string) => cent(new RegExp(`"${tag}":"([\\d.]+)"`).exec(imposto)?.[1]);
     const r = lista<any>(p.rastro)[0];
@@ -155,7 +157,7 @@ export function lancar(c: Contexto, d: DadosCompra) {
       if (!pid) {
         if (!i.novo?.nome) throw new Erro(`Item ${k + 1}: escolha o produto ou cadastre um novo.`);
         // Dois itens da mesma nota podem trazer o mesmo código de barras (lotes diferentes).
-        pid = (i.novo.ean && c.bd.um('SELECT id FROM produtos WHERE ean = ?', i.novo.ean)?.id) || salvarProduto(c, { ...i.novo, codigo: i.novo.codigo || proximoCodigo(c) });
+        pid = (i.novo.ean && c.bd.um('SELECT id FROM produtos WHERE ean = ? AND unido_id IS NULL', i.novo.ean)?.id) || salvarProduto(c, { ...i.novo, codigo: i.novo.codigo || proximoCodigo(c) });
       }
       const fator = i.fator || 1000;
       const quantidade = Math.round((i.quantidade * fator) / 1000);
@@ -231,8 +233,9 @@ function salvarEmbalagens(c: Contexto, p: Linha, lista: Partial<Embalagem>[]) {
     if (!p.fracionado && x.fator % 1000 !== 0) throw new Erro(`“${nome}” precisa ter uma quantidade inteira de ${p.unidade}.`);
     if (x.preco === 0) x.preco = null;
     const ean = x.ean?.trim() || null;
-    const o = ean && (c.bd.um('SELECT nome FROM produtos WHERE ean = ?', ean) ?? c.bd.um('SELECT p.nome FROM produto_embalagens e JOIN produtos p ON p.id = e.produto_id WHERE e.ean = ? AND e.id <> ?', ean, x.id ?? 0));
-    if (o) throw new Erro(`O código de barras de “${nome}” já está em ${o.nome}.`);
+    const o = ean && (c.bd.um('SELECT nome, unido_id FROM produtos WHERE ean = ?', ean) ?? c.bd.um('SELECT p.nome, NULL AS unido_id FROM produto_embalagens e JOIN produtos p ON p.id = e.produto_id WHERE e.ean = ? AND e.id <> ?', ean, x.id ?? 0));
+    if (o && o.unido_id === p.id) c.bd.exec('UPDATE produtos SET ean = NULL WHERE ean = ?', ean);
+    else if (o) throw new Erro(`O código de barras de “${nome}” já está em ${o.nome}.`);
     const v = x.id ? antes.get(x.id) : undefined;
     if (x.id && !v) throw naoAchou('Embalagem');
     const d = { nome, unidade: x.unidade ?? 'UN', fator: x.fator, preco: x.preco ?? null, ean };
@@ -247,6 +250,7 @@ function salvarEmbalagens(c: Contexto, p: Linha, lista: Partial<Embalagem>[]) {
 export function salvarProduto(c: Contexto, d: Linha, id?: number): number {
   const atual = id ? c.bd.um('SELECT * FROM produtos WHERE id = ?', id) : undefined;
   if (id && !atual) throw naoAchou('Produto');
+  if (atual?.unido_id) throw new Erro(`Este cadastro foi juntado a "${c.bd.valor('SELECT nome FROM produtos WHERE id = ?', atual.unido_id)}". Altere por lá.`);
   const p: Linha = Object.fromEntries(CAMPOS_PRODUTO.filter((k) => d[k] !== undefined).map((k) => [k, typeof d[k] === 'boolean' ? Number(d[k]) : d[k] === '' ? null : d[k]]));
   const m: Linha = { ...atual, ...p };
   m.codigo = p.codigo = m.codigo ? String(m.codigo).trim() : proximoCodigo(c);
@@ -262,13 +266,16 @@ export function salvarProduto(c: Contexto, d: Linha, id?: number): number {
   const naEmbalagem = m.ean && c.bd.um('SELECT e.nome, e.produto_id, p.nome AS produto FROM produto_embalagens e JOIN produtos p ON p.id = e.produto_id WHERE e.ean = ?', m.ean);
   if (naEmbalagem && !(naEmbalagem.produto_id === id && d.embalagens)) throw new Erro(`Este código de barras já é da embalagem “${naEmbalagem.nome}” de ${naEmbalagem.produto}.`);
   for (const [campo, rotulo] of [['codigo', 'código'], ['ean', 'código de barras'], ['codigo_balanca', 'código de balança']] as const) {
-    const o = m[campo] && c.bd.um(`SELECT id, nome FROM produtos WHERE ${campo} = ? AND id <> ?`, m[campo], id ?? 0);
-    if (o) throw new Erro(`Já existe outro produto com este ${rotulo}: ${o.nome}.`);
+    const o = m[campo] && c.bd.um(`SELECT id, nome, unido_id FROM produtos WHERE ${campo} = ? AND id <> ?`, m[campo], id ?? 0);
+    // Código guardado de um cadastro já juntado a este: agora é dele.
+    if (o && id && o.unido_id === id && campo !== 'codigo') c.bd.atualizar('produtos', o.id, { [campo]: null });
+    else if (o) throw new Erro(`Já existe outro produto com este ${rotulo}: ${o.nome}.`);
   }
   if (atual && Number(m.controla_lote) !== atual.controla_lote && atual.estoque !== 0) throw new Erro('Zere o estoque antes de ligar ou desligar o controle de lote.');
   // Achar por “ração 25kg” ou pelo código do saco, mesmo com um cadastro só.
   const embs: Partial<Embalagem>[] = d.embalagens ?? (id ? embalagensDe(c.bd, id) : []);
-  p.busca = normaliza(m.nome, m.codigo, m.ean, m.marca, m.principio_ativo, m.registro_mapa, ...embs.flatMap((e) => [e.nome, semEspaco(e.nome ?? ''), e.ean]));
+  p.busca = normaliza(m.nome, m.codigo, m.ean, m.marca, m.principio_ativo, m.registro_mapa, ...embs.flatMap((e) => [e.nome, semEspaco(e.nome ?? ''), e.ean]),
+    ...(id ? c.bd.todos('SELECT nome, codigo, ean FROM produtos WHERE unido_id = ?', id).flatMap((x) => [x.nome, x.codigo, x.ean]) : []));
   p.atualizado_em = agora();
   if (!id) {
     const novo = c.bd.inserir('produtos', { ...p, criado_em: agora() });

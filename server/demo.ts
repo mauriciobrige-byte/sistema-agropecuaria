@@ -63,6 +63,9 @@ const PRODUTOS: [string, string, string, number, number, number, Linha?][] = [
   ['Botina de Couro', 'Selaria', 'PAR', 12990, 7600, 25, { estoque_min: 10000, local: 'Prateleira 1', ncm: '64039190' }],
   ['Chapéu de Palha', 'Selaria', 'UN', 3990, 1800, 32, { estoque_min: 10000, local: 'Prateleira 1', ncm: '65040090' }],
   ['Cabresto de Corda', 'Selaria', 'UN', 3490, 1700, 19, { estoque_min: 6000, local: 'Prateleira 2', ncm: '42010090' }],
+  ['Quirera de Milho 10kg', 'Rações', 'SC', 2990, 1900, 14, { estoque_min: 5000, local: 'Depósito A', ncm: '11031300' }],
+  ['Quirera de Milho 25kg', 'Rações', 'SC', 6490, 4500, 22, { estoque_min: 8000, local: 'Depósito A', ncm: '11031300' }],
+  ['Quirera de Milho (granel)', 'Rações', 'KG', 320, 180, 60, { fracionado: 1, local: 'Depósito A', ncm: '11031300' }],
   ['Coleira Média', 'Pet', 'UN', 2490, 1100, 26, { estoque_min: 8000, local: 'Vitrine 2', ncm: '42010090' }],
 ];
 const CLIENTES: [string, string, string, string, number, string?][] = [

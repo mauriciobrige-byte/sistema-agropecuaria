@@ -1,11 +1,11 @@
-import { Pencil, Plus, Printer, Scissors, SlidersHorizontal, Star, Trash2, Upload } from 'lucide-react';
+import { Combine, Pencil, Plus, Printer, Scissors, SlidersHorizontal, Star, Trash2, Upload } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { normalizaCabecalho } from '../lib/planilha.ts';
 import { dataBr, dataHoraBr, lerCusto, lerQtd, lerReais, margemDe, pct, precoPorMargem, qtd, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
 import { type Embalagem, precoVenda, RECEITAS, UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Paginas, Segmento, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
-import { api, baixarArquivo, consulta, imprimir, lerCsv, lerTexto, paraCsv } from '../lib/api.ts';
+import { api, baixarArquivo, consulta, imprimir, lerCsv, lerTexto, paraCsv, pegar } from '../lib/api.ts';
 import { usePode } from '../lib/sessao.tsx';
 import { FormEmbalagens } from '../componentes/embalagens.tsx';
 import { AjusteEstoque } from './Estoque.tsx';
@@ -26,6 +26,8 @@ export function Produtos() {
   return (
     <Pagina titulo="Produtos" sub={q.data && `${q.data.total} ${q.data.total === 1 ? 'produto' : 'produtos'}`} acoes={<>
       {marcados.length > 0 && <button className="bt" onClick={() => imprimir(`etiquetas?ids=${marcados.join(',')}`)}><Printer size={16} />Etiquetas ({marcados.length})</button>}
+      {pode('produtos.editar') && marcados.length > 1 && <Link className="bt" to={`/produtos/juntar?ids=${marcados.join(',')}`}><Combine size={16} />Juntar cadastros ({marcados.length})</Link>}
+      {pode('produtos.editar') && !marcados.length && <Link className="bt" to="/produtos/repetidos"><Combine size={16} />Repetidos</Link>}
       {pode('produtos.editar') && <><Link className="bt" to="/produtos/importar"><Upload size={16} />Importar planilha</Link><Link className="bt pri" to="/produtos/novo"><Plus size={17} />Novo produto</Link></>}</>}>
       <div className="linha"><CampoBusca valor={t} aoMudar={(v) => { setT(v); setPag(1); }} placeholder="Nome, código, marca ou princípio ativo" />
         <div style={{ width: 210 }}><Lista aria-label="Categoria" vazio="Todas as categorias" valor={cat} aoMudar={(v) => { setCat(v); setPag(1); }} opcoes={(cats.data ?? []).map((c) => [c.id, c.nome])} /></div>
@@ -54,8 +56,9 @@ export function FichaProduto() {
     <Pagina titulo={<>{p.nome} {!p.ativo && <span className="selo">Inativo</span>}</>} sub={[`Código ${p.codigo}`, p.ean && `Barras ${p.ean}`, p.categoria, p.marca].filter(Boolean).join(' · ')} acoes={<>
       <button className="bt" onClick={() => imprimir(`etiquetas?ids=${p.id}`)}><Printer size={16} />Etiqueta</button>
       {pode('estoque.ajustar') && p.granel_origem_id && <button className="bt" onClick={() => setAbrir(true)}><Scissors size={16} />Abrir {p.fechado?.unidade}</button>}
-      {pode('estoque.ajustar') && !!p.controla_estoque && <button className="bt" onClick={() => setAjuste(true)}><SlidersHorizontal size={16} />Ajustar estoque</button>}
-      {pode('produtos.editar') && <Link className="bt pri" to={`/produtos/${p.id}/editar`}><Pencil size={16} />Alterar</Link>}</>}>
+      {pode('estoque.ajustar') && !!p.controla_estoque && !p.unido && <button className="bt" onClick={() => setAjuste(true)}><SlidersHorizontal size={16} />Ajustar estoque</button>}
+      {pode('produtos.editar') && !p.unido && <Link className="bt pri" to={`/produtos/${p.id}/editar`}><Pencil size={16} />Alterar</Link>}</>}>
+      {p.unido && <Faixa>Este cadastro foi juntado a <Link to={`/produtos/${p.unido.id}`}>{p.unido.nome}</Link>. O estoque e o histórico estão lá.</Faixa>}
       <div className="grade">
         <div className="cartao dado"><span className="fraco">Preço por {p.unidade}</span><b className="num">{reais(p.preco)}</b>{p.preco_atacado && <span className="mini fraco">{reais(p.preco_atacado)} a partir de {qtd(p.qtd_atacado)} {p.unidade}</span>}</div>
         <div className="cartao dado"><span className="fraco">Em estoque</span><b className="num"><Saldo p={p} /></b>{p.fechado ? <span className="mini fraco">mais {qtd(p.fechado.estoque)} {p.fechado.unidade} fechados de {p.fechado.nome}</span> : p.estoque_min > 0 && <span className="mini fraco">Mínimo {qtd(p.estoque_min)}</span>}</div>
@@ -66,7 +69,7 @@ export function FichaProduto() {
         {p.embalagens.length > 0 && <Cartao titulo="Como é vendido" dentro={false}><div className="rolagem"><table><thead><tr><th>Embalagem</th><th className="dir">Preço</th><th className="dir">Por {p.unidade}</th>{p.custo4 !== undefined && <th className="dir">Margem</th>}{!!p.controla_estoque && <th className="dir">O estoque dá</th>}<th /></tr></thead><tbody>
           {p.embalagens.map((e: Embalagem) => { const v = precoVenda({ preco: p.preco }, e, 0).preco; return <tr key={e.id}><td className="forte">{e.nome}<div className="mini fraco num">{qtd(e.fator)} {p.unidade}{e.ean && ` · Barras ${e.ean}`}</div></td><td className="dir num forte">{reais(v)}{e.preco === null && <div className="mini fraco">Proporcional</div>}</td><td className="dir num">{reais(Math.round((v * 1000) / e.fator))}</td>{p.custo4 !== undefined && <td className="dir num">{p.custo4 ? pct(Math.round(margemDe(v, Math.round((p.custo4 * e.fator) / 1000)) / 10) * 10) : ''}</td>}{!!p.controla_estoque && <td className="dir num">{Math.max(0, Math.floor(p.estoque / e.fator))} {e.unidade}</td>}<td><button className="bt p leve" aria-label={`Etiqueta de ${e.nome}`} title="Imprimir etiqueta" onClick={() => imprimir(`etiquetas?ids=${p.id}e${e.id}`)}><Printer size={15} /></button></td></tr>; })}
         </tbody></table></div></Cartao>}
-        <Cartao titulo="Detalhes"><div className="lista-def"><Def n="Onde fica" v={p.local} /><Def n="Princípio ativo" v={p.principio_ativo} /><Def n="Registro no MAPA" v={p.registro_mapa} /><Def n="Classe" v={p.classe} /><Def n="Carência" v={p.carencia} /><Def n="Receita" v={p.exige_receita !== 'nao' && RECEITAS[p.exige_receita as 'agronomica']} /><Def n="Uso" v={p.indicacao} /><Def n="Chamar o cliente depois de" v={p.ciclo_dias && `${p.ciclo_dias} dias`} /><Def n="NCM" v={p.ncm ?? <span className="ruim">Falta preencher</span>} /><Def n="Observação" v={p.obs} />{p.granel_de.map((x: any) => <Def key={x.id} n="Vendido a granel como" v={<Link to={`/produtos/${x.id}`}>{x.nome}</Link>} />)}{p.granel_origem_id && <Def n="Vem de" v={<><Link to={`/produtos/${p.granel_origem_id}`}>{p.granel_origem}</Link> ({qtd(p.granel_fator)} {p.unidade} cada)</>} />}</div></Cartao>
+        <Cartao titulo="Detalhes"><div className="lista-def"><Def n="Onde fica" v={p.local} /><Def n="Cadastros juntados aqui" v={p.unidos.length > 0 && p.unidos.map((x: any) => <div key={x.codigo}>{x.codigo} {x.nome}</div>)} /><Def n="Princípio ativo" v={p.principio_ativo} /><Def n="Registro no MAPA" v={p.registro_mapa} /><Def n="Classe" v={p.classe} /><Def n="Carência" v={p.carencia} /><Def n="Receita" v={p.exige_receita !== 'nao' && RECEITAS[p.exige_receita as 'agronomica']} /><Def n="Uso" v={p.indicacao} /><Def n="Chamar o cliente depois de" v={p.ciclo_dias && `${p.ciclo_dias} dias`} /><Def n="NCM" v={p.ncm ?? <span className="ruim">Falta preencher</span>} /><Def n="Observação" v={p.obs} />{p.granel_de.map((x: any) => <Def key={x.id} n="Vendido a granel como" v={<Link to={`/produtos/${x.id}`}>{x.nome}</Link>} />)}{p.granel_origem_id && <Def n="Vem de" v={<><Link to={`/produtos/${p.granel_origem_id}`}>{p.granel_origem}</Link> ({qtd(p.granel_fator)} {p.unidade} cada)</>} />}</div></Cartao>
         {!!p.controla_lote && <Cartao titulo="Lotes" dentro={false}>{p.lotes.length ? <table><thead><tr><th>Lote</th><th>Validade</th><th className="dir">Saldo</th></tr></thead><tbody>{p.lotes.map((l: any) => <tr key={l.id}><td>{l.lote}</td><td className="num">{l.validade ? l.validade < hojeIso() ? <span className="selo ruim">Venceu {dataBr(l.validade)}</span> : l.validade <= somaDias(hojeIso(), 60) ? <span className="selo alerta">{dataBr(l.validade)}</span> : dataBr(l.validade) : <span className="fraco">Sem validade</span>}</td><td className="dir num">{qtd(l.quantidade)}</td></tr>)}</tbody></table> : <Vazio>Sem lotes em estoque.</Vazio>}</Cartao>}
         {p.fornecedores.length > 0 && <Cartao titulo="Fornecedores" dentro={false}><table><tbody>{p.fornecedores.map((f: any) => <tr key={f.id + f.codigo}><td>{f.nome}<div className="mini fraco">Código dele: {f.codigo}</div></td><td className="num">{dataBr(f.ultima_compra)}</td><td className="dir num">{reaisCusto(f.ultimo_custo4)}</td></tr>)}</tbody></table></Cartao>}
         {p.precos.length > 0 && <Cartao titulo="Histórico de preço" dentro={false}><table><tbody>{p.precos.map((h: any, i: number) => <tr key={i}><td className="num">{dataHoraBr(h.quando)}</td><td className="num">{reais(h.de)} para <b>{reais(h.para)}</b></td><td className="mini fraco">{h.usuario}, {h.origem}</td></tr>)}</tbody></table></Cartao>}
@@ -92,6 +95,8 @@ export function FormProduto() {
   const m = (k: string) => (v: unknown) => setD((x: any) => ({ ...x, [k]: v }));
   const g = useGravar<{ id: number }>('Produto salvo.', (r) => nav(`/produtos/${r.id}`));
   const gc = useGravar<{ id: number }>(null, (r) => { m('categoria_id')(r.id); setNovaCat(null); });
+  const buscado = useAtraso(String(d.nome ?? ''));
+  const igual = useDados<any>(!id && buscado.trim().length > 3 ? `/produtos/parecido${consulta({ nome: buscado })}` : null);
   const custo = pode('produtos.ver_custo');
   const cat = cats.data?.find((c) => c.id === Number(d.categoria_id));
   const margem = d.margem ?? cat?.margem ?? null;
@@ -124,6 +129,7 @@ export function FormProduto() {
           <Campo rotulo="Preço de venda" classe="c3" dica={sug && sug !== d.preco ? <button type="button" className="bt p" onClick={() => m('preco')(sug)}>Usar sugestão: {reais(sug)}</button> : undefined}><Numero key={sug === d.preco ? 's' : 'n'} valor={d.preco} aoMudar={(v) => m('preco')(v ?? 0)} required /></Campo>
           <div className="c3" style={{ alignSelf: 'center' }}><Marcar valor={d.favorito} aoMudar={m('favorito')}>Mostrar na tela do caixa</Marcar></div>
         </div></Cartao>
+        {!id && igual.data?.produto && <Faixa tipo="alerta">Já existe <Link to={`/produtos/${igual.data.produto.id}`}>{igual.data.produto.nome}</Link>. Se for só outro tamanho, <Link to={`/produtos/${igual.data.produto.id}/editar`}>acrescente em Embalagens</Link> desse cadastro, em vez de criar outro.</Faixa>}
         {!d.granel_origem_id && <Cartao titulo="Embalagens"><div className="pilha"><p className="fraco">Um estoque só, em {d.unidade}. Ao vender um saco, fardo ou caixa, o sistema desconta quanto tem dentro.</p><FormEmbalagens valor={d.embalagens ?? []} aoMudar={m('embalagens')} produto={d} custo4={custo ? base : undefined} /></div></Cartao>}
         <Cartao titulo="Estoque"><div className="form">
           {!id && !d.granel_origem_id && <Campo rotulo={`Quantidade atual (${d.unidade})`} classe="c3"><Numero casas={3} valor={d.estoque_inicial} aoMudar={(v) => m('estoque_inicial')(v ?? 0)} /></Campo>}
@@ -223,7 +229,7 @@ export function ImportarPlanilha({ tipo }: { tipo: 'produtos' | 'clientes' }) {
     try {
       const x = await api('POST', `/${tipo}/importar`, { simular, linhas: linhas() });
       if (simular) setR(x);
-      else { avisar(`${x.novos} cadastrados, ${x.atualizados} já existiam.`); nav(`/${tipo}`); }
+      else { avisar(`${x.novos} cadastrados, ${x.atualizados} já existiam.`); const rep = tipo === 'produtos' ? await pegar<any[]>('/produtos/repetidos') : []; nav(rep.length ? '/produtos/repetidos' : `/${tipo}`); }
     } catch (e) { avisarErro(e); } finally { setIndo(false); }
   };
   return (

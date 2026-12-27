@@ -94,6 +94,17 @@ Em **Estoque > Conferência**, o sistema monta todo dia uma lista curta (10 prod
 
 Quem conta ainda consegue ver o saldo na tela do produto, se tiver a permissão de consultar produtos. Para uma contagem totalmente às cegas, desmarque essa permissão.
 
+## Produtos repetidos
+
+Se o mesmo produto foi cadastrado uma vez para cada tamanho, junte tudo em **Produtos > Repetidos**. O sistema acha os grupos pelo nome, sugere quanto tem em cada um e mostra como vai ficar antes de gravar. Também dá para marcar os cadastros na lista de produtos e clicar em **Juntar cadastros**.
+
+- **Vão para o cadastro que fica:** estoque convertido, custo médio, lotes, vendas, orçamentos, devoluções, compras e movimentações. Cada tamanho vira uma embalagem com o preço que já tinha.
+- **Códigos antigos** (de barras, internos e de balança) continuam funcionando no caixa e na nota do fornecedor.
+- **Não junta** se houver contagem em aberto, diferença de estoque em análise ou exigência de receita diferente.
+- **Volta:** não dá para separar pela tela. Antes de cada junção, o sistema grava uma cópia `antes-de-juntar-...db` na pasta `backups`.
+
+O produto juntado entra na próxima conferência, para confirmar o saldo na prateleira.
+
 ## Boletos (Asaas)
 
 O sistema vem em **modo de teste**, com boletos que nenhum banco aceita. Para emitir de verdade:

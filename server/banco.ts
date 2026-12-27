@@ -8,7 +8,7 @@ type Params = SQLInputValue | boolean | undefined;
 
 const ler = (arq: string) => readFileSync(new URL(arq, import.meta.url), 'utf8');
 /** Cada item leva o banco da versão N para a N+1. Nunca altere um item já publicado: acrescente outro. */
-const MIGRACOES: string[] = [ler('./esquema.sql'), ler('./esquema-2.sql'), ler('./esquema-3.sql'), ler('./esquema-4.sql')];
+const MIGRACOES: string[] = [ler('./esquema.sql'), ler('./esquema-2.sql'), ler('./esquema-3.sql'), ler('./esquema-4.sql'), ler('./esquema-5.sql')];
 
 export class Banco {
   readonly con: DatabaseSync;
@@ -105,15 +105,15 @@ export class Banco {
     this.inserir('perfis_fiscais', { nome: 'Simples Nacional - isento/não tributado', cfop: '5102', cfop_fora: '6102', icms_cst: '400' });
   }
 
-  /** Cópia íntegra do banco, segura com o sistema em uso. Mantém as 30 mais recentes. */
-  backup(dia: string): string | null {
+  /** Cópia íntegra do banco, segura com o sistema em uso. Mantém as mais recentes de cada tipo. */
+  backup(dia: string, tipo = 'loja', manter = 30): string | null {
     if (!this.pasta) return null;
     const dir = path.join(this.pasta, 'backups');
     mkdirSync(dir, { recursive: true });
-    const arq = path.join(dir, `loja-${dia}.db`);
+    const arq = path.join(dir, `${tipo}-${dia}.db`);
     if (existsSync(arq)) unlinkSync(arq);
     this.con.prepare('VACUUM INTO ?').run(arq);
-    for (const v of readdirSync(dir).filter((f) => /^loja-.*\.db$/.test(f)).sort().slice(0, -30)) unlinkSync(path.join(dir, v));
+    for (const v of readdirSync(dir).filter((f) => f.startsWith(`${tipo}-`) && f.endsWith('.db')).sort().slice(0, -manter)) unlinkSync(path.join(dir, v));
     return arq;
   }
   fechar() {

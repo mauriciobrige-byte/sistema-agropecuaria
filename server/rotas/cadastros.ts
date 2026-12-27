@@ -7,6 +7,7 @@ import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { comEmbalagens, embalagensDe, importarProdutos, proximoCodigo, salvarProduto } from '../servicos/compras.ts';
 import { entrar } from '../servicos/estoque.ts';
+import { juntar, paraJuntar, parecido, porCodigoAntigo, repetidos } from '../servicos/repetidos.ts';
 import { situacao, veFiado } from '../servicos/fiado.ts';
 import { promocaoVigente } from '../servicos/vendas.ts';
 import { bool, curto, data, int, opc, pagina, pos, texto, explicar } from './comum.ts';
@@ -40,17 +41,21 @@ export function rotasCadastros({ bd, rota }: Rotas) {
       const quantidade = bal.peso ?? (pb.preco ? Math.round((bal.preco! * 1000) / pb.preco) : 0);
       return { exato: true, quantidade, itens: [paraVenda(c, pb)] };
     }
+    const velho = bal && porCodigoAntigo(bd, bal.codigo, 'balanca');
+    if (velho) return { exato: true, quantidade: bal.peso !== null ? Math.round((bal.peso * velho.fator) / 1000) : velho.produto.preco ? Math.round((bal.preco! * 1000) / velho.produto.preco) : 0, itens: [paraVenda(c, velho.produto)] };
     const ex = bd.um('SELECT * FROM produtos WHERE ativo = 1 AND (ean = ? OR codigo = ?) ORDER BY ean = ? DESC LIMIT 1', t, t, t);
     if (ex) return { exato: true, itens: [paraVenda(c, ex)] };
     const emb = bd.um('SELECT e.id, e.produto_id FROM produto_embalagens e JOIN produtos p ON p.id = e.produto_id WHERE e.ean = ? AND e.ativo = 1 AND p.ativo = 1', t);
     if (emb) return { exato: true, embalagem_id: emb.id, itens: [paraVenda(c, bd.um('SELECT * FROM produtos WHERE id = ?', emb.produto_id)!)] };
+    const antigo = porCodigoAntigo(bd, t);
+    if (antigo) return { exato: true, embalagem_id: antigo.embalagem_id, itens: [paraVenda(c, antigo.produto)] };
     const f = filtroBusca('busca', t);
     return { exato: false, itens: bd.todos(`SELECT * FROM produtos WHERE ativo = 1 AND ${f.sql} ORDER BY favorito DESC, busca LIKE ? DESC, estoque > 0 DESC, nome LIMIT 30`, ...f.args, `${normaliza(t)}%`).map((p) => paraVenda(c, p)) };
   });
 
   rota('GET', '/produtos', 'produtos.ver', ({ c, q }) => {
     const f = filtroBusca('p.busca', q.q ?? '');
-    const onde = [f.sql, q.inativos === '1' ? '1=1' : 'p.ativo = 1'];
+    const onde = [f.sql, q.inativos === '1' ? 'p.unido_id IS NULL' : 'p.ativo = 1'];
     const args: (string | number)[] = [...f.args];
     if (q.categoria) { onde.push('p.categoria_id = ?'); args.push(Number(q.categoria)); }
     if (q.filtro === 'baixo') onde.push('p.controla_estoque = 1 AND p.estoque <= p.estoque_min');
@@ -66,11 +71,22 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     };
   });
   rota('GET', '/produtos/proximo-codigo', 'produtos.editar', ({ c }) => ({ codigo: proximoCodigo(c) }));
+  /* Cadastros repetidos: o mesmo produto digitado uma vez para cada tamanho */
+  const semCustoLista = (c: Contexto, g: { itens: Linha[] }) => ({ ...g, itens: g.itens.map((x) => semCusto(c, x)) });
+  rota('GET', '/produtos/repetidos', 'produtos.editar', ({ c }) => repetidos(bd).map((g) => semCustoLista(c, g)));
+  rota('GET', '/produtos/juntar', 'produtos.editar', ({ c, q }) => semCustoLista(c, paraJuntar(bd, (q.ids ?? '').split(',').map(Number).filter(Boolean).slice(0, 30))));
+  rota('GET', '/produtos/parecido', 'produtos.editar', ({ q }) => ({ produto: parecido(bd, q.nome ?? '') }));
+  rota('POST', '/produtos/juntar', 'produtos.editar', ({ c, corpo: { simular, ...d } }) => juntar(c, d, simular), z.object({
+    simular: z.boolean(), principal: z.object({ id: int.nullish(), nome: curto.nullish(), unidade: z.enum(UNIDADES).optional(), preco: pos.optional() }),
+    itens: z.array(z.object({ id: int, fator: int.min(1, 'informe quanto tem em cada um'), nome: curto.nullish() })).min(1).max(30),
+  }));
   rota('GET', '/produtos/:id', 'produtos.ver', ({ c, id }) => {
     const p = bd.um('SELECT p.*, c.nome AS categoria, o.nome AS granel_origem FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id LEFT JOIN produtos o ON o.id = p.granel_origem_id WHERE p.id = ?', id);
     if (!p) throw naoAchou('Produto');
     return {
       ...paraVenda(c, p),
+      unido: p.unido_id ? bd.um('SELECT id, nome FROM produtos WHERE id = ?', p.unido_id) : null,
+      unidos: bd.todos('SELECT codigo, nome, ean FROM produtos WHERE unido_id = ? ORDER BY unido_fator', id),
       lotes: bd.todos('SELECT * FROM lotes WHERE produto_id = ? AND quantidade > 0 ORDER BY validade IS NULL, validade', id),
       movimentos: bd.todos('SELECT m.*, l.lote, u.nome AS usuario FROM movimentos m LEFT JOIN lotes l ON l.id = m.lote_id LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.produto_id = ? ORDER BY m.id DESC LIMIT 100', id).map((m) => { if (!c.pode('produtos.ver_custo')) delete m.custo4; return m; }),
       granel_de: bd.todos('SELECT id, nome, estoque, unidade, granel_fator FROM produtos WHERE granel_origem_id = ? AND ativo = 1', id),
