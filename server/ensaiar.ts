@@ -1,5 +1,5 @@
 /* node server/ensaiar.ts <banco> <cópia>: guarda a cópia, aplica a versão nova em outra e confere se tudo o que estava lançado continua igual. */
-import { copyFileSync, rmSync } from 'node:fs';
+import { copyFileSync, existsSync, unlinkSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { Banco } from './banco.ts';
@@ -42,11 +42,12 @@ export function comparar(antes: string, depois: string): string[] {
   return ruins;
 }
 
+const apagar = (a: string) => { if (existsSync(a)) unlinkSync(a); };
 export function ensaiar(banco: string, copia: string): string[] {
   const o = new DatabaseSync(banco);
-  try { rmSync(copia, { force: true }); o.prepare('VACUUM INTO ?').run(copia); } finally { o.close(); }
+  try { apagar(copia); o.prepare('VACUUM INTO ?').run(copia); } finally { o.close(); }
   const teste = `${copia}.ensaio`;
-  const limpar = () => { for (const s of ['', '-wal', '-shm']) rmSync(teste + s, { force: true }); };
+  const limpar = () => { for (const s of ['', '-wal', '-shm']) apagar(teste + s); };
   limpar();
   try {
     copyFileSync(copia, teste);

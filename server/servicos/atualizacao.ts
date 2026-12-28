@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { strFromU8, unzipSync } from 'fflate';
 import type { Banco } from '../banco.ts';
@@ -78,6 +78,13 @@ export function abrirPacote(zip: Uint8Array, versao: string): Map<string, Uint8A
   return r;
 }
 
+/** Apaga arquivo ou pasta, sem seguir atalhos. O rmSync e o cpSync do Node falham no Windows quando o caminho tem acento. */
+function apagar(a: string) {
+  const s = lstatSync(a, { throwIfNoEntry: false });
+  if (!s) return;
+  if (s.isDirectory()) { for (const x of readdirSync(a)) apagar(path.join(a, x)); rmdirSync(a); } else { try { unlinkSync(a); } catch (e) { if (s.isSymbolicLink()) rmdirSync(a); else throw e; } }
+}
+
 let reiniciar: (() => void) | null = null;
 export const aoReiniciar = (fn: () => void) => { reiniciar = fn; };
 let baixando = false;
@@ -101,8 +108,8 @@ export async function atualizar(c: Contexto) {
     if (createHash('sha256').update(zip).digest('hex') !== n.sha256) throw new Erro('O arquivo baixado veio com defeito. Nada foi mudado. Tente de novo.');
     const pacote = abrirPacote(zip, n.versao);
     const pasta = pastaDe(bd), pronta = path.join(pasta, 'pronta'), pedido = path.join(pasta, 'pedido.json');
-    rmSync(pedido, { force: true });
-    rmSync(pronta, { recursive: true, force: true });
+    apagar(pedido);
+    apagar(pronta);
     for (const [a, dados] of pacote) { const d = path.join(pronta, ...a.split('/')); mkdirSync(path.dirname(d), { recursive: true }); writeFileSync(d, dados); }
     c.auditar('sistema.atualizar', undefined, null, { de: VERSAO, para: n.versao });
     bd.backup(hoje());

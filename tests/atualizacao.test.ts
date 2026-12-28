@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -15,7 +15,9 @@ import { abrirPacote, maisNova } from '../server/servicos/atualizacao.ts';
 
 const RAIZ = path.resolve(import.meta.dirname, '..');
 const TEMP = mkdtempSync(path.join(tmpdir(), 'loja atualiza-'));
-after(() => rmSync(TEMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }));
+/* O cpSync do Node trava no Windows quando o caminho tem acento. */
+const cpSync = (de: string, para: string, _o?: unknown) => { if (statSync(de).isDirectory()) { mkdirSync(para, { recursive: true }); for (const x of readdirSync(de)) cpSync(path.join(de, x), path.join(para, x)); } else copyFileSync(de, para); };
+after(() => { try { rmSync(TEMP, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* pasta temporária: o sistema limpa depois */ } });
 
 test('esquemas já publicados nunca mudam: a loja em uso depende deles', () => {
   const publicados: Record<string, string> = JSON.parse(readFileSync(path.join(RAIZ, 'tests/esquemas-publicados.json'), 'utf8'));
@@ -95,7 +97,7 @@ test('atualizar pelo sistema: versão boa entra, versão com defeito volta sozin
   const pede = async (m: string, u: string, c?: unknown) => { const r = await fetch(U + u, { method: m, headers: { 'x-app': '1', cookie, ...(c || m !== 'GET' ? { 'content-type': 'application/json' } : {}) }, body: m === 'GET' ? undefined : JSON.stringify(c ?? {}) }); cookie ||= r.headers.get('set-cookie')?.split(';')[0] ?? ''; return { status: r.status, j: await r.json() as any }; };
   const agora = JSON.parse(readFileSync(path.join(RAIZ, 'package.json'), 'utf8')).version as string;
   const retrato = path.join(TEMP, 'retrato.db'), depois = path.join(TEMP, 'depois.db');
-  const foto = (para: string) => { rmSync(para, { force: true }); const d = new DatabaseSync(path.join(dir, 'dados/loja.db')); d.prepare('VACUUM INTO ?').run(para); d.close(); };
+  const foto = (para: string) => { if (existsSync(para)) unlinkSync(para); const d = new DatabaseSync(path.join(dir, 'dados/loja.db')); d.prepare('VACUUM INTO ?').run(para); d.close(); };
   // O que o próprio uso grava entre uma foto e outra: sessão, trilha, bilhetes do sistema e a fila que registra boletos.
   const iguais = () => { foto(depois); return comparar(retrato, depois).filter((x) => !/^(config|usuarios|auditoria|boletos):/.test(x)); };
   try {

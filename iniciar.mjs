@@ -7,7 +7,7 @@
  *  3. só então abre. Se qualquer passo falhar, volta a versão anterior sozinho.
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { homedir } from 'node:os';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -24,6 +24,14 @@ const dizer = (t) => console.log(`  ${t}`);
 const json = (a) => { try { return JSON.parse(readFileSync(a, 'utf8')); } catch { return null; } };
 /** Grava ao lado e troca: falta de luz no meio nunca deixa o arquivo pela metade. */
 const gravar = (a, v) => { mkdirSync(dirname(a), { recursive: true }); writeFileSync(`${a}.novo`, typeof v === 'string' ? v : JSON.stringify(v)); renameSync(`${a}.novo`, a); };
+/** Apaga arquivo ou pasta, sem seguir atalhos. O rmSync e o cpSync do Node falham no Windows quando o caminho tem acento. */
+function apagar(a) {
+  const s = lstatSync(a, { throwIfNoEntry: false });
+  if (!s) return;
+  if (s.isDirectory()) { for (const x of readdirSync(a)) apagar(join(a, x)); rmdirSync(a); } else { try { unlinkSync(a); } catch (e) { if (s.isSymbolicLink()) rmdirSync(a); else throw e; } }
+}
+/** Copia ao lado e troca de uma vez: nunca sobra um arquivo pela metade. */
+const copiar = (de, para) => { mkdirSync(dirname(para), { recursive: true }); copyFileSync(de, `${para}.novo`); renameSync(`${para}.novo`, para); };
 const versao = () => json(join(PROG, 'package.json')).version;
 const arquivos = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? arquivos(join(d, e.name)) : [join(d, e.name)]));
 const carimbo = () => { const d = new Date(), p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`; };
@@ -32,30 +40,26 @@ const no = (arq, ...a) => spawnSync(process.execPath, [SEM_AVISO, join(PROG, arq
 /** Troca os arquivos do programa, guardando os que saem. */
 function aplicar(p) {
   const novos = arquivos(PRONTA).map((a) => relative(PRONTA, a));
-  rmSync(ANTERIOR, { recursive: true, force: true });
-  for (const a of novos) if (existsSync(join(PROG, a))) cpSync(join(PROG, a), join(ANTERIOR, a));
+  apagar(ANTERIOR);
+  for (const a of novos) if (existsSync(join(PROG, a))) copiar(join(PROG, a), join(ANTERIOR, a));
   gravar(ESTADO, { fase: 'trocando', de: p.de, para: p.para, criados: novos.filter((a) => !existsSync(join(PROG, a))) });
-  for (const a of novos) {
-    mkdirSync(dirname(join(PROG, a)), { recursive: true });
-    copyFileSync(join(PRONTA, a), join(PROG, a));
-  }
+  for (const a of novos) copiar(join(PRONTA, a), join(PROG, a));
   gravar(ESTADO, { ...json(ESTADO), fase: 'trocada' });
-  rmSync(PEDIDO, { force: true });
-  rmSync(PRONTA, { recursive: true, force: true });
+  apagar(PEDIDO);
+  apagar(PRONTA);
 }
 /** Volta o programa e, se o banco já tinha sido mudado, a cópia feita antes. Só acontece antes de o sistema abrir: não há venda nova para perder. */
 function desfazer(motivo) {
   const e = json(ESTADO);
   dizer(`A atualização não deu certo: ${motivo}`);
-  if (existsSync(ANTERIOR)) for (const a of arquivos(ANTERIOR)) copyFileSync(a, join(PROG, relative(ANTERIOR, a)));
-  for (const a of e.criados ?? []) rmSync(join(PROG, a), { force: true });
+  if (existsSync(ANTERIOR)) for (const a of arquivos(ANTERIOR)) copiar(a, join(PROG, relative(ANTERIOR, a)));
+  for (const a of e.criados ?? []) apagar(join(PROG, a));
   if (e.copia && e.abriu && existsSync(e.copia)) {
-    for (const s of ['-wal', '-shm']) rmSync(BANCO + s, { force: true });
-    copyFileSync(e.copia, `${BANCO}.volta`);
-    renameSync(`${BANCO}.volta`, BANCO);
+    for (const s of ['-wal', '-shm']) apagar(BANCO + s);
+    copiar(e.copia, BANCO);
   }
-  rmSync(PEDIDO, { force: true });
-  rmSync(PRONTA, { recursive: true, force: true });
+  apagar(PEDIDO);
+  apagar(PRONTA);
   gravar(ESTADO, { fase: 'desfeita', de: e.de, para: e.para, motivo, quando: new Date().toISOString() });
   dizer(`Voltei para a versão ${versao()}. Nada do que estava lançado mudou.`);
 }
@@ -71,7 +75,7 @@ function conferirDados(e) {
   if (e) gravar(ESTADO, { ...e, copia });
   // Guarda as 10 últimas cópias de atualização.
   const dir = dirname(copia);
-  for (const v of readdirSync(dir).filter((f) => f.startsWith('antes-da-atualizacao-')).sort().slice(0, -10)) rmSync(join(dir, v), { force: true });
+  for (const v of readdirSync(dir).filter((f) => f.startsWith('antes-da-atualizacao-')).sort().slice(0, -10)) apagar(join(dir, v));
   return null;
 }
 
@@ -114,7 +118,7 @@ for (;;) {
     dizer(`Atualizando da versão ${p.de} para a ${p.para}. Não feche esta janela.`);
     try { aplicar(p); } catch (x) {
       if (json(ESTADO)?.fase === 'trocando') desfazer('não consegui trocar os arquivos do programa.');
-      else { rmSync(PEDIDO, { force: true }); gravar(ESTADO, { fase: 'desfeita', de: p.de, para: p.para, motivo: 'não consegui guardar a versão atual.' }); }
+      else { apagar(PEDIDO); gravar(ESTADO, { fase: 'desfeita', de: p.de, para: p.para, motivo: 'não consegui guardar a versão atual.' }); }
       console.error(x);
     }
   }
@@ -136,7 +140,7 @@ for (;;) {
     const x = json(ESTADO);
     if (x?.fase === 'trocada') { gravar(ESTADO, { fase: 'concluida', de: x.de, para: x.para, copia: x.copia, quando: new Date().toISOString() }); dizer(`Atualização concluída. Versão ${versao()}.`); }
     gravar(INSTALADA, versao());
-    rmSync(join(PROG, 'node_modules.anterior'), { recursive: true, force: true });
+    apagar(join(PROG, 'node_modules.anterior'));
     if (!process.env.BANCO) try { gravar(ONDE, { banco: BANCO }); } catch { /* sem permissão na pasta do usuário: só perde o aviso da pasta errada */ }
   });
   process.env.ABRIR = '';
