@@ -14,6 +14,8 @@ import { lancar as contar, contagensDoDia, detalhe } from '../server/servicos/co
 import { analisar, aplicarSugestoes, historico, rotinaCredito } from '../server/servicos/credito.ts';
 import { conferir, fechar, marcar, relatorioCaixa } from '../server/servicos/fechamento.ts';
 import { Fiscal, Focus } from '../server/servicos/fiscal.ts';
+import { classificar, curvaAbc } from '../server/servicos/abc.ts';
+import * as op from '../server/servicos/oportunidades.ts';
 import { IA } from '../server/servicos/ia.ts';
 import { explicar, responderNota } from '../server/servicos/motivos.ts';
 import { lerFoto } from '../server/servicos/nota-foto.ts';
@@ -327,4 +329,44 @@ test('venda por valor: calcula a quantidade sem passar do que o cliente pediu', 
   assert.deepEqual([q, totalItem(precoVenda(atacado as any, null, q).preco, q)], [12_500, 10_000]);
   assert.equal(quantidadePorValor({ preco: 220 }, 1500, 300), 5000);
   assert.deepEqual([quantidadePorValor({ preco: 0 }, 100), quantidadePorValor({ preco: 500_000 }, 1)], [0, 0]);
+});
+
+test('avisos de preço: margem baixa por tamanho e produto parado com promoção sem prejuízo', async () => {
+  const l = loja(), bd = l.bd;
+  // custo4: 4 casas. R$ 9,50 de custo e R$ 10,00 de preço dão 5% de margem.
+  const aperta = l.prod({ nome: 'Aperta', preco: 1000 }, 5000, 95_000), bom = l.prod({ nome: 'Bom', preco: 1000 }, 5000, 50_000), saco = l.prod({ nome: 'Saco', unidade: 'KG', fracionado: 1, preco: 1000, embalagens: [{ nome: 'Saco 10', unidade: 'SC', fator: 10_000, preco: 5200 }] }, 50_000, 50_000);
+  assert.deepEqual(op.margensBaixas(bd).map((x) => [x.id, x.onde, x.margem, x.sugerido]), [[saco, 'embalagem', 385, 5556], [aperta, 'produto', 500, 1056]]);
+  assert.equal(op.parados(bd).length, 0); // acabou de chegar
+  const envelhece = (id: number, dias: number) => bd.destravar(() => bd.exec('UPDATE movimentos SET quando = ? WHERE produto_id = ?', `${somaDiasIso(-dias)} 08:00:00`, id));
+  envelhece(aperta, 200); envelhece(bom, 200); envelhece(saco, 70);
+  assert.deepEqual(op.parados(bd).map((x) => [x.id, x.dias, x.desconto]).sort((a, b) => a[0]! - b[0]!), [[aperta, 200, 0], [bom, 200, 2000], [saco, 70, 0]]);
+  // Uma venda tira da lista.
+  vendas.finalizar(l.dono, { itens: [{ produto_id: saco, quantidade: 1000 }], pagamentos: [{ forma: 'dinheiro', valor: 1000 }] });
+  assert.deepEqual(op.criarPromocoes(l.dono, [aperta, bom, saco], 15), { feitas: 1 });
+  assert.deepEqual(op.parados(bd).map((x) => x.id), [aperta]); // em promoção deixa de avisar
+  assert.ok(vendas.finalizar(l.dono, { itens: [{ produto_id: bom, quantidade: 1000 }], pagamentos: [{ forma: 'dinheiro', valor: 800 }] }));
+  op.mudarPrecoDe(l.dono, saco, { preco: 6000, onde: 'embalagem', embalagem_id: op.margensBaixas(bd)[0]!.embalagem_id });
+  op.dispensar(l.dono, aperta, 'margem'); op.dispensar(l.dono, aperta, 'parado');
+  assert.deepEqual([op.margensBaixas(bd).length, op.parados(bd).length], [0, 0]);
+  const a = await api(bd), est = await a.entrar(usuario(bd, 'Ana', 'Vendedor').codigo);
+  assert.equal((await a.chamar('GET', '/avisos-preco', undefined, est)).status, 403);
+  gravarConfig(bd, 'estoque', { ...lerConfig(bd).estoque, margem_minima: 0, dias_parado: 0 });
+  assert.equal(op.quantosAvisos(l.bd), 0);
+  l.conferir();
+});
+
+test('produtos ABC: classes por faturamento, lucro e vezes, sem cancelada, com falta e sem venda', async () => {
+  assert.deepEqual(classificar([5, 80, 15, 0, -3].map((valor) => ({ valor }))).map((x) => [x.valor, x.classe, x.parte, x.acumulado]), [[80, 'A', 8000, 8000], [15, 'B', 1500, 9500], [5, 'C', 500, 10_000], [0, 'C', 0, 10_000], [-3, 'C', 0, 10_000]]);
+  assert.deepEqual(classificar([{ valor: 0 }]).map((x) => x.classe), ['C']);
+  const l = loja(), h = hoje();
+  const forte = l.prod({ nome: 'Forte', preco: 9000 }, 1000, 890_000), medio = l.prod({ nome: 'Medio', preco: 1000 }, 9000, 10_000), parado = l.prod({ nome: 'Parado', preco: 500 }, 4000, 10_000);
+  const v = (p: number, valor: number) => vendas.finalizar(l.dono, { itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'dinheiro', valor }] });
+  v(forte, 9000); v(medio, 1000); v(medio, 1000); vendas.cancelar(l.dono, v(medio, 1000), 'cliente desistiu da compra');
+  const f = curvaAbc(l.dono, { por: 'faturamento', de: h, ate: h });
+  assert.deepEqual(f.linhas.map((x) => [x.nome, x.classe, x.total, x.vezes, x.falta]), [['Forte', 'A', 9000, 1, true], ['Medio', 'B', 2000, 2, false]]);
+  assert.deepEqual(f.sem_venda.map((x) => x.id), [parado]);
+  assert.deepEqual(curvaAbc(l.dono, { por: 'lucro', de: h, ate: h }).linhas.map((x) => [x.nome, x.lucro]), [['Medio', 1800], ['Forte', 100]]);
+  assert.equal(curvaAbc(l.dono, { por: 'vezes', de: h, ate: h }).linhas[0]!.nome, 'Medio');
+  const a = await api(l.bd), c = await a.entrar(usuario(l.bd, 'Ana', 'Vendedor').codigo);
+  assert.equal((await a.chamar('GET', '/abc', undefined, c)).status, 403);
 });

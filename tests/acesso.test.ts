@@ -168,7 +168,7 @@ test('vendedor não vê dívida de cliente, venda de colega nem configuração d
   l.bd.exec('UPDATE vendas SET entrega_status = NULL WHERE id = ?', doDono);
   assert.equal((await chamar('GET', `/vendas/${doDono}`, undefined, c)).status, 403);
   const eu = (await chamar('GET', '/eu', undefined, c)).j;
-  assert.deepEqual(Object.keys(eu.config).sort(), ['boletos', 'empresa', 'fiscal', 'le_foto', 'loja_ficticia', 'pix_automatico', 'vendas']);
+  assert.deepEqual(Object.keys(eu.config).sort(), ['boletos', 'empresa', 'fiscal', 'le_foto', 'loja_ficticia', 'margem_minima', 'pix_automatico', 'vendas']);
   assert.equal((await chamar('GET', '/vendedores', undefined, c)).status, 403);
   assert.equal((await chamar('GET', '/categorias', undefined, c)).j[0].margem, undefined);
 });

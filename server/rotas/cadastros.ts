@@ -1,3 +1,4 @@
+import { criarPromocoes, dispensar, margensBaixas, mudarPrecoDe, parados, refazerConta } from '../servicos/oportunidades.ts';
 import { analisar, aplicarSugestoes, historico, mudarLimite } from '../servicos/credito.ts';
 import { CLASSES } from '../../shared/reforma.ts';
 import { z } from 'zod';
@@ -181,7 +182,13 @@ export function rotasCadastros({ bd, rota }: Rotas) {
   rota('GET', '/promocoes', 'produtos.ver', () => bd.todos('SELECT m.*, p.nome AS produto, p.preco, c.nome AS categoria FROM promocoes m LEFT JOIN produtos p ON p.id = m.produto_id LEFT JOIN categorias c ON c.id = m.categoria_id ORDER BY m.fim DESC LIMIT 200'));
   const promocao = z.object({ nome: curto.min(2), produto_id: int.nullish(), categoria_id: int.nullish(), tipo: z.enum(['preco', 'percentual']), valor: int.min(1), inicio: data, fim: data, ativo: bool.default(true) })
     .refine((p) => !!p.produto_id !== !!p.categoria_id, 'escolha um produto ou uma categoria').refine((p) => p.inicio <= p.fim, 'o fim é antes do início').refine((p) => p.tipo === 'preco' ? !!p.produto_id : p.valor < 10_000, 'valor da promoção inválido');
+  /* Avisos de preço: margem baixa e produto parado. Mostram custo, então só para quem pode ver custo. */
+  rota('GET', '/avisos-preco', 'produtos.ver_custo', () => { const e = lerConfig(bd).estoque; return { margem: margensBaixas(bd), parados: parados(bd), minima: e.margem_minima, dias: e.dias_parado }; });
+  rota('POST', '/avisos-preco/promocoes', 'produtos.editar', ({ c, corpo }) => criarPromocoes(c, corpo.ids, corpo.dias), z.object({ ids: z.array(int).min(1).max(1000), dias: int.min(1).max(180) }));
+  rota('POST', '/avisos-preco/:id/dispensar', 'produtos.editar', ({ c, id, corpo }) => dispensar(c, id, corpo.tipo), z.object({ tipo: z.enum(['margem', 'parado']) }));
+  rota('POST', '/produtos/:id/preco', 'produtos.editar', ({ c, id, corpo }) => mudarPrecoDe(c, id, corpo), z.object({ preco: int.min(1, 'informe o preço'), onde: z.enum(['produto', 'atacado', 'embalagem']), embalagem_id: int.nullish() }));
   rota('POST', '/promocoes', 'produtos.editar', ({ c, corpo }) => {
+    refazerConta(bd);
     const id = bd.inserir('promocoes', { ...corpo, ativo: Number(corpo.ativo) });
     c.auditar('promocao.criar', 'promocao', id, corpo);
     return { id };

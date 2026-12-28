@@ -6,7 +6,8 @@ import { dataBr, dataHoraBr, margemDe, pct, precoPorMargem, qtd, reais, reaisCus
 import { type Embalagem, precoVenda, RECEITAS, UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Paginas, Segmento, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { consulta, imprimir } from '../lib/api.ts';
-import { usePode } from '../lib/sessao.tsx';
+import { usePode, useSessao } from '../lib/sessao.tsx';
+import { EfeitoPromo, PrecoMargem } from '../componentes/preco.tsx';
 import { FormEmbalagens } from '../componentes/embalagens.tsx';
 import { AjusteEstoque } from './Estoque.tsx';
 
@@ -103,6 +104,7 @@ export function FormProduto() {
   const buscado = useAtraso(String(d.nome ?? ''));
   const igual = useDados<any>(!id && buscado.trim().length > 3 ? `/produtos/parecido${consulta({ nome: buscado })}` : null);
   const custo = pode('produtos.ver_custo');
+  const { eu } = useSessao();
   const cat = cats.data?.find((c) => c.id === Number(d.categoria_id));
   const margem = d.margem ?? cat?.margem ?? null;
   const base = d.ultimo_custo4 || d.custo4;
@@ -131,7 +133,7 @@ export function FormProduto() {
           <Campo rotulo="Código" classe="c2"><Texto valor={d.codigo} aoMudar={m('codigo')} placeholder="Automático" /></Campo>
           {custo && <Campo rotulo="Custo" classe="c3" dica={id ? 'Atualizado sozinho a cada compra' : undefined}><Numero casas={4} valor={d.custo4} aoMudar={(v) => m('custo4')(v ?? 0)} /></Campo>}
           {custo && <Campo rotulo="Margem desejada (%)" classe="c3" dica={cat?.margem ? `Categoria: ${pct(cat.margem)}` : 'Lucro sobre o preço de venda'}><Numero valor={d.margem} aoMudar={m('margem')} placeholder={cat?.margem ? String(cat.margem / 100) : ''} /></Campo>}
-          <Campo rotulo="Preço de venda" classe="c3" dica={sug && sug !== d.preco ? <button type="button" className="bt p" onClick={() => m('preco')(sug)}>Usar sugestão: {reais(sug)}</button> : undefined}><Numero key={sug === d.preco ? 's' : 'n'} valor={d.preco} aoMudar={(v) => m('preco')(v ?? 0)} required /></Campo>
+          {custo && base > 0 ? <PrecoMargem preco={d.preco ?? 0} custo4={base} aoMudar={(v) => m('preco')(v ?? 0)} minima={eu.config.margem_minima} unidade={d.unidade} dica={sug && sug !== d.preco ? <button type="button" className="bt p" onClick={() => m('preco')(sug)}>Usar sugestão: {reais(sug)}</button> : undefined} /> : <Campo rotulo="Preço de venda" classe="c3" dica={sug && sug !== d.preco ? <button type="button" className="bt p" onClick={() => m('preco')(sug)}>Usar sugestão: {reais(sug)}</button> : undefined}><Numero key={sug === d.preco ? 's' : 'n'} valor={d.preco} aoMudar={(v) => m('preco')(v ?? 0)} required /></Campo>}
           <div className="c3" style={{ alignSelf: 'center' }}><Marcar valor={d.favorito} aoMudar={m('favorito')}>Mostrar na tela do caixa</Marcar></div>
         </div></Cartao>
         {!!d.nome && !d.preco && <Faixa tipo="alerta">Sem preço de venda, este produto não pode ser vendido. Se for definir depois, pode salvar assim mesmo.</Faixa>}
@@ -175,6 +177,7 @@ export function FormProduto() {
 }
 
 export function Promocoes() {
+  const pode = usePode();
   const q = useDados<any[]>('/promocoes');
   const cats = useDados<any[]>('/categorias');
   const vazio = { nome: '', alvo: 'produto', produto: null as any, categoria_id: '', tipo: 'percentual', valor: null as number | null, inicio: hojeIso(), fim: somaDias(hojeIso(), 7) };
@@ -182,13 +185,14 @@ export function Promocoes() {
   const g = useGravar('Promoção salva.', () => setD(null));
   const h = hojeIso();
   return (
-    <Pagina titulo="Promoções" sub="O caixa aplica o menor preço sozinho enquanto a promoção estiver valendo." acoes={<button className="bt pri" onClick={() => setD(vazio)}><Plus size={17} />Nova promoção</button>}>
+    <Pagina titulo="Promoções" sub="O caixa aplica o menor preço sozinho enquanto a promoção estiver valendo." acoes={<>{pode('produtos.ver_custo') && <Link className="bt" to="/avisos-preco?ver=parados">Produtos parados</Link>}<button className="bt pri" onClick={() => setD(vazio)}><Plus size={17} />Nova promoção</button></>}>
       <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Promoção</th><th>Vale para</th><th>Desconto</th><th>Período</th><th /></tr></thead><tbody>{q.data.map((p) => <tr key={p.id}><td className="forte">{p.nome}</td><td>{p.produto ?? `Categoria ${p.categoria}`}</td><td className="num">{p.tipo === 'preco' ? <>{reais(p.valor)} <s className="fraco">{reais(p.preco)}</s></> : pct(p.valor)}</td><td className="num">{dataBr(p.inicio)} a {dataBr(p.fim)} {p.fim < h ? <span className="selo">Encerrada</span> : p.inicio > h ? <span className="selo info">Agendada</span> : <span className="selo bom">Valendo</span>}</td><td className="dir"><button className="bt p leve" aria-label={`Excluir ${p.nome}`} onClick={() => confirm(`Excluir a promoção “${p.nome}”?`) && g.mutate(['DELETE', `/promocoes/${p.id}`])}><Trash2 size={16} /></button></td></tr>)}</tbody></table> : <Vazio>Nenhuma promoção. Que tal uma para os produtos perto de vencer?</Vazio>}</section></Estado>
       {d && <JanelaForm titulo="Nova promoção" aoFechar={() => setD(null)} gravando={g.isPending} aoGravar={() => { if (d.alvo === 'produto' ? !d.produto : !d.categoria_id) return avisarErro('Escolha o produto ou a categoria.'); g.mutate(['POST', '/promocoes', { nome: d.nome, produto_id: d.alvo === 'produto' ? d.produto.id : null, categoria_id: d.alvo === 'categoria' ? Number(d.categoria_id) : null, tipo: d.tipo, valor: d.valor ?? 0, inicio: d.inicio, fim: d.fim }]); }}><div className="form">
         <Campo rotulo="Nome"><Texto valor={d.nome} aoMudar={(nome) => setD({ ...d, nome })} required placeholder="Semana do vermífugo" /></Campo>
         <div><Segmento valor={d.alvo as 'produto'} aoMudar={(alvo) => setD({ ...d, alvo, tipo: 'percentual' })} opcoes={[['produto', 'Um produto'], ['categoria' as 'produto', 'Categoria inteira']]} /></div>
         {d.alvo === 'produto' ? <Campo rotulo="Produto"><Escolher url="/produtos" placeholder="Buscar produto" valor={d.produto?.nome} aoEscolher={(produto) => setD({ ...d, produto })} detalhe={(x: any) => reais(x.preco)} /></Campo> : <Campo rotulo="Categoria"><Lista vazio="Escolher" valor={d.categoria_id} aoMudar={(categoria_id) => setD({ ...d, categoria_id })} opcoes={(cats.data ?? []).map((c) => [c.id, c.nome])} /></Campo>}
         <Campo rotulo="Tipo" classe="c6"><Lista valor={d.tipo} aoMudar={(tipo) => setD({ ...d, tipo })} opcoes={d.alvo === 'produto' ? [['percentual', 'Desconto em %'], ['preco', 'Preço especial']] : [['percentual', 'Desconto em %']]} /></Campo><Campo rotulo={d.tipo === 'preco' ? 'Preço' : 'Desconto (%)'} classe="c6"><Numero valor={d.valor} aoMudar={(valor) => setD({ ...d, valor })} required /></Campo>
+        {d.alvo === 'produto' && d.produto && <EfeitoPromo p={d.produto} tipo={d.tipo} valor={d.valor} />}
         <Campo rotulo="Início" classe="c6"><Texto type="date" valor={d.inicio} aoMudar={(inicio) => setD({ ...d, inicio })} /></Campo><Campo rotulo="Fim" classe="c6"><Texto type="date" valor={d.fim} aoMudar={(fim) => setD({ ...d, fim })} /></Campo>
       </div></JanelaForm>}
     </Pagina>

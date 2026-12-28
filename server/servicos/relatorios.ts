@@ -1,3 +1,4 @@
+import { quantosAvisos } from './oportunidades.ts';
 import { esquecidas, ladoDe } from './chat.ts';
 import { alertaCopia } from './copia.ts';
 import { pixSoltos } from './pix.ts';
@@ -13,10 +14,10 @@ import { SQL_CANCELADAS } from './fechamento.ts';
 import { metas } from './metas.ts';
 
 const fim = (d: string) => `${d} 23:59:59`;
-const V = `v.status = 'concluida' AND v.concluida_em BETWEEN ? AND ?`;
+export const V = `v.status = 'concluida' AND v.concluida_em BETWEEN ? AND ?`;
 /** Receita e custo do item já sem o que foi devolvido. */
-const LIQ = `ROUND(i.total * (i.quantidade - i.devolvido) * 1.0 / i.quantidade)`;
-const CUS = `ROUND(i.custo4 * (i.quantidade - i.devolvido) / 100000.0)`;
+export const LIQ = `ROUND(i.total * (i.quantidade - i.devolvido) * 1.0 / i.quantidade)`;
+export const CUS = `ROUND(i.custo4 * (i.quantidade - i.devolvido) / 100000.0)`;
 
 /** O percentual fica gravado em cada venda: mudar a comissão de alguém não altera os meses passados. */
 const BASE = '(v.total - v.frete - v.devolvido)';
@@ -208,6 +209,7 @@ export function painel(c: Contexto) {
     r.formas = bd.todos(`SELECT p.forma, SUM(p.valor) AS total FROM venda_pagamentos p JOIN vendas v ON v.id=p.venda_id WHERE ${V} GROUP BY p.forma ORDER BY total DESC`, inicioMes, fim(h));
   }
   if (!c.pode('produtos.ver_custo')) for (const k of ['hoje', 'semana_passada', 'mes', 'mes_anterior']) delete r[k]?.custo;
+  if (c.pode('produtos.ver_custo') && c.pode('produtos.editar')) r.avisos_preco = quantosAvisos(bd);
   if (c.pode('produtos.ver')) {
     r.acabando = c.pode('compras.gerir') ? sugestaoCompra(c, 60, 15).length : null;
     r.vencidos = bd.valor(`SELECT COUNT(*) FROM lotes WHERE quantidade > 0 AND validade < ?`, h);

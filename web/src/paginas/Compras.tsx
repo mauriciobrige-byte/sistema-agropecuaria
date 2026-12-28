@@ -2,11 +2,12 @@ import { Camera, Download, FileUp, ImageUp, Plus, Receipt, Sparkles, Trash2, X }
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formataDoc, lerChave } from '../../../shared/documentos.ts';
-import { dataBr, dataHoraBr, margemDe, pct, precoPorMargem, qtd, ratear, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
+import { dataBr, dataHoraBr, margemDe, precoPorMargem, qtd, ratear, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
 import { type Embalagem, UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
 import { avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Tabela, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { CampoChave, type Parc, Parcelas } from '../componentes/documentos.tsx';
 import { api, consulta, pegar } from '../lib/api.ts';
+import { PrecoMargem } from '../componentes/preco.tsx';
 import { FormIA } from './ChaveIA.tsx';
 import { usePode, useSessao } from '../lib/sessao.tsx';
 
@@ -177,6 +178,7 @@ export function NovaCompra() {
   const custoItem = (i: It, k: number) => (i.valor ?? 0) + i.acrescimo - i.desconto + fretes[k]!;
   const total = itens.reduce((s, i, k) => s + custoItem(i, k), 0);
   const custo4 = (i: It, k: number) => { const q = Math.round(((i.quantidade ?? 0) * i.fator) / 1000); return q ? Math.round((custoItem(i, k) * 100_000) / q) : 0; };
+  const apertados = itens.flatMap((i, k) => { const c = custo4(i, k), p = i.preco ?? i.produto?.preco ?? 0; return c > 0 && p > 0 && margemDe(p, c) < eu.config.margem_minima ? [i.produto?.nome ?? i.novo?.nome ?? i.nomeNota] : []; });
   /** `agora`: já entra no estoque. Quem não autoriza vê o pedido de senha de quem pode. */
   const gravar = (agora: boolean) => {
     if (n.manual && !n.fornecedor.id && !n.fornecedor.nome) return avisarErro('Informe o fornecedor.');
@@ -220,9 +222,9 @@ export function NovaCompra() {
               <Campo rotulo={`${un} em cada`} classe="c2" dica={i.fator !== 1000 && `Entram ${qtd(Math.round(((i.quantidade ?? 0) * i.fator) / 1000))} ${un}`}><Numero casas={3} valor={i.fator} aoMudar={(v) => mudar(i.k, { fator: v || 1000 })} title="Fardo com 10 sacos: digite 10" /></Campo>
               <Campo rotulo="Valor total" classe="c2" dica={i.acrescimo > 0 && `+ ${reais(i.acrescimo)} de IPI, ST e frete`}><Numero valor={i.valor} aoMudar={(valor) => mudar(i.k, { valor })} /></Campo>
               {!!lote && <><Campo rotulo="Lote" classe="c3"><Texto valor={i.lote} aoMudar={(x) => mudar(i.k, { lote: x })} /></Campo><Campo rotulo="Validade" classe="c3"><Texto type="date" valor={i.validade} aoMudar={(validade) => mudar(i.k, { validade })} /></Campo></>}
-              <Campo rotulo="Preço de venda" classe="c3" dica={<span className="num">Custo {reaisCusto(c)}{preco > 0 && c > 0 && <>, margem <span className={margemDe(preco, c) < 500 ? 'ruim forte' : ''}>{pct(Math.round(margemDe(preco, c) / 10) * 10)}</span></>}</span>}><Numero valor={preco} aoMudar={(v) => mudar(i.k, { preco: v })} /></Campo>
+              <PrecoMargem preco={preco} custo4={c} aoMudar={(v) => mudar(i.k, { preco: v })} minima={eu.config.margem_minima} unidade={un} dica={<span className="num">Custo {reaisCusto(c)}{i.produto && atual > 0 && preco !== atual && `, era ${reais(atual)}`}</span>} />
               {sug && sug !== preco && <div className="c3" style={{ alignSelf: 'center' }}><button className="bt p" onClick={() => mudar(i.k, { preco: sug })}>Sugestão: {reais(sug)}</button></div>}
-              {!i.produto?.embalagens ? null : i.produto.embalagens.filter((e: Embalagem) => e.preco !== null).map((e: Embalagem) => { const v = i.precosEmb?.[e.id] ?? e.preco!; const ce = Math.round((c * e.fator) / 1000); return <Campo key={e.id} rotulo={`Preço do ${e.nome}`} classe="c3" dica={c > 0 && <span className="num">Custo {reaisCusto(ce)}, margem <span className={margemDe(v, ce) < 500 ? 'ruim forte' : ''}>{pct(Math.round(margemDe(v, ce) / 10) * 10)}</span></span>}><Numero valor={v} aoMudar={(x) => mudar(i.k, { precosEmb: { ...i.precosEmb, [e.id]: x } })} /></Campo>; })}
+              {!i.produto?.embalagens ? null : i.produto.embalagens.filter((e: Embalagem) => e.preco !== null).map((e: Embalagem) => { const v = i.precosEmb?.[e.id] ?? e.preco!; const ce = Math.round((c * e.fator) / 1000); return <PrecoMargem key={e.id} rotulo={`Preço do ${e.nome}`} preco={v} custo4={ce} aoMudar={(x) => mudar(i.k, { precosEmb: { ...i.precosEmb, [e.id]: x } })} minima={eu.config.margem_minima} unidade={e.unidade} dica={c > 0 && <span className="num">Custo {reaisCusto(ce)}</span>} />; })}
             </div>
           </section>
         );
@@ -230,7 +232,7 @@ export function NovaCompra() {
       {n.manual && <button className="bt" onClick={() => setItens([...itens, vazio()])}><Plus size={16} />Adicionar item</button>}
       <Parcelas titulo="Pagamento ao fornecedor" valor={parc} aoMudar={setParc} total={total} vazio="Sem parcelas: nenhuma conta a pagar será criada." />
       <div className="cartao dentro linha entre" style={{ position: 'sticky', bottom: 0 }}><span>{itens.length} {itens.length === 1 ? 'item' : 'itens'}, total <b className="num" style={{ fontSize: 20 }}>{reais(total)}</b>{!n.manual && n.total !== total && <span className="fraco mini"> (na nota: {reais(n.total)})</span>}</span><div className="linha">{pend.data && (autoriza && pend.data.status === 'esperando' ? <button className="bt perigo" onClick={() => setRecusar(true)}>Recusar</button> : <button className="bt leve" disabled={gr.isPending} onClick={() => confirm('Descartar esta nota?') && gr.mutate(['POST', `/compras/pendentes/${pid}/descartar`])}>Descartar</button>)}
-        {autoriza ? <button className="bt pri" disabled={g.isPending || !itens.length} onClick={() => confirm(`Autorizar a entrada de ${itens.length} ${itens.length === 1 ? 'item' : 'itens'}, ${reais(total)}, no estoque?`) && gravar(true)}>{g.isPending ? 'Lançando…' : 'Autorizar entrada no estoque'}</button>
+        {autoriza ? <button className="bt pri" disabled={g.isPending || !itens.length} onClick={() => confirm(`Autorizar a entrada de ${itens.length} ${itens.length === 1 ? 'item' : 'itens'}, ${reais(total)}, no estoque?${apertados.length ? `\n\nMargem baixa em: ${apertados.slice(0, 8).join(', ')}.` : ''}`) && gravar(true)}>{g.isPending ? 'Lançando…' : 'Autorizar entrada no estoque'}</button>
           : <><button className="bt" disabled={g.isPending || !itens.length} onClick={() => gravar(true)}>Autorizar agora com senha</button><button className="bt pri" disabled={ge.isPending || !itens.length} onClick={() => gravar(false)}>{ge.isPending ? 'Enviando…' : 'Enviar para autorização'}</button></>}</div></div>
     </Pagina>
   );

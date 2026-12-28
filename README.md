@@ -137,6 +137,20 @@ No cadastro do produto, marque **Autorizar venda fracionada deste produto**. Sem
 
 Em Produtos, o filtro **Venda fracionada autorizada** mostra quais são.
 
+## Margem baixa e produto parado
+
+Ao lançar a nota ou no cadastro, **preço e margem andam juntos**: mude o preço e a margem aparece, ou digite a margem e o preço sai pronto. A margem é o lucro sobre o preço de venda; embaixo aparece também o lucro em reais e sobre o custo.
+
+Em **Avisos de preço** ficam:
+- **Margem baixa:** abaixo de 10%, pelo custo da última compra, em cada tamanho e no atacado. Mostra o preço sugerido e muda na hora.
+- **Parados:** têm estoque e não vendem há 60 dias. O sistema sugere 10, 15 ou 20% de desconto conforme o tempo, sem deixar abaixo do custo, e cria as promoções de uma vez.
+
+**Deixar assim** esconde o aviso por 30 dias. Os dois limites mudam em Configurações, Balança e estoque.
+
+## Produtos ABC
+
+Em **Produtos ABC**, cada produto recebe uma classe pelo peso no resultado: **A** soma os primeiros 80%, **B** vai até 95% e **C** é o resto. Dá para ver por faturamento, lucro ou número de vendas, por categoria e por período (90 dias de início). Mostra quais da classe A estão sem estoque e quais não venderam nada. Imprime e abre no Excel.
+
 ## Limite de crédito
 
 Em **Clientes, Limite de crédito**, o sistema olha os últimos 12 meses de cada cliente (contas em dia, atraso médio, o que está vencido e quanto compra por mês) e sugere liberar mais, reduzir ou retirar todo o limite, sempre com o motivo. Você marca e aplica. Em Configurações, Prazo e taxas, dá para deixar o sistema mudar sozinho. Depois de uma mudança, só há novo aumento ou redução 30 dias depois; retirar por atraso grave vale a qualquer hora.
