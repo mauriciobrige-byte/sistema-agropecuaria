@@ -15,6 +15,8 @@ const senha = z.string().max(200);
 
 export function rotasAcesso({ app, bd, rota }: Rotas) {
   const cookie = { path: '/', httpOnly: true, sameSite: 'strict' as const, secure: process.env.HTTPS === '1' };
+  /** Quem entrou por HTTPS recebe um acesso que só viaja por HTTPS. Na rede da loja, sem HTTPS, continua como antes. */
+  const cookieDe = (req: { protocol: string }) => ({ ...cookie, secure: cookie.secure || req.protocol === 'https' });
   const vazio = () => !bd.valor('SELECT COUNT(*) FROM usuarios');
   const agente = (h: Record<string, unknown>) => String(h['user-agent'] ?? '');
 
@@ -33,19 +35,19 @@ export function rotasAcesso({ app, bd, rota }: Rotas) {
       if (d.demo) popularDemo(bd, u);
       return u;
     });
-    res.setCookie(COOKIE, criarSessao(bd, id, req.ip, agente(req.headers)), cookie);
+    res.setCookie(COOKIE, criarSessao(bd, id, req.ip, agente(req.headers)), cookieDe(req));
     return { codigo: cod };
   });
 
   app.post('/api/entrar', async (req, res) => {
     const d = z.object({ codigo: curto.max(60), senha }).parse(req.body);
     const r = entrar(bd, d.codigo, d.senha, req.ip, agente(req.headers));
-    res.setCookie(COOKIE, r.token, cookie);
+    res.setCookie(COOKIE, r.token, cookieDe(req));
     return publico(r.usuario);
   });
   app.post('/api/sair', async (req, res) => {
     if (req.cookies[COOKIE]) sair(bd, req.cookies[COOKIE]);
-    res.clearCookie(COOKIE, cookie);
+    res.clearCookie(COOKIE, cookieDe(req));
     return { ok: true };
   });
 

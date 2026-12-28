@@ -300,8 +300,8 @@ test('cópia no Google Drive: confere, guarda as antigas e avisa quando falha', 
 
 test('endereço para o celular: rede da loja primeiro, placas virtuais por último', () => {
   const i = (address: string, x = {}) => [{ address, family: 'IPv4', internal: false, ...x }] as any;
-  assert.deepEqual(enderecos({ 'vEthernet (WSL)': i('172.18.0.1'), 'Loopback': i('127.0.0.1', { internal: true }), Ethernet: i('169.254.3.4'), 'Wi-Fi': i('192.168.0.10'), 'VirtualBox Host-Only': i('192.168.56.1') }, 3333),
-    ['http://192.168.0.10:3333', 'http://192.168.56.1:3333', 'http://172.18.0.1:3333']);
+  assert.deepEqual(enderecos({ 'vEthernet (WSL)': i('172.18.0.1'), 'Loopback': i('127.0.0.1', { internal: true }), Ethernet: i('169.254.3.4'), 'Wi-Fi': i('192.168.0.10'), Tailscale: i('100.101.7.8'), 'VirtualBox Host-Only': i('192.168.56.1') }, 3333),
+{ loja: ['http://192.168.0.10:3333', 'http://192.168.56.1:3333', 'http://172.18.0.1:3333'], fora: ['http://100.101.7.8:3333'] });
 });
 
 test('a loja fictícia nasce com a trilha em ordem', () => {
@@ -310,4 +310,20 @@ test('a loja fictícia nasce com a trilha em ordem', () => {
   popularDemo(l.bd, l.dono.usuario.id);
   assert.deepEqual(verificar(l.bd).itens.filter((i) => !i.ok), []);
   assert.ok(acoes(l.bd, 'caixa').length > 5);
+});
+
+test('acesso de fora: HTTPS protege o acesso, e ninguém da rede finge ser o repassador', async () => {
+  const l = loja();
+  const { app } = await criarApp(l.bd);
+  const entra = async (remoteAddress: string, h: Record<string, string> = {}) => (await app.inject({ method: 'POST', url: '/api/entrar', remoteAddress, headers: { 'x-app': '1', ...h }, payload: { codigo: 'dono', senha: 'senha-forte' } })).headers['set-cookie']!.toString();
+  assert.doesNotMatch(await entra('192.168.0.20'), /Secure/);
+  assert.match(await entra('127.0.0.1', { 'x-forwarded-proto': 'https', 'x-forwarded-for': '100.101.7.9' }), /Secure/);
+  assert.equal(l.bd.valor<string>('SELECT ip FROM sessoes ORDER BY rowid DESC LIMIT 1'), '100.101.7.9');
+  await entra('192.168.0.20', { 'x-forwarded-for': '1.2.3.4' });
+  assert.equal(l.bd.valor<string>('SELECT ip FROM sessoes ORDER BY rowid DESC LIMIT 1'), '192.168.0.20');
+  const { chamar, entrar } = await api(l.bd);
+  const d = await entrar('dono');
+  assert.equal((await chamar(d, 'PUT', '/config/acesso', { externo: 'javascript:alert(1)' })).status, 400);
+  assert.equal((await chamar(d, 'PUT', '/config/acesso', { externo: 'https://loja.rede.ts.net/' })).status, 200);
+  assert.deepEqual((await chamar(d, 'GET', '/conectar')).j.fora.map((x: any) => x.url), ['https://loja.rede.ts.net']);
 });

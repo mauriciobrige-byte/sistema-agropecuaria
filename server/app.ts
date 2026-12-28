@@ -38,7 +38,9 @@ export const COOKIE = 'sessao';
 const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /vendedores', 'GET /pix', 'POST /pix/cobrar', 'GET /pix/cobrancas/:id', 'POST /pix/cobrancas/:id/simular', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id', 'GET /avisos', 'GET /chat/:id', 'POST /chat', 'POST /chat/:id/visto']);
 
 export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Boletos; pix?: Pix; log?: boolean } = {}) {
-  const app = Fastify({ logger: op.log ? { level: 'warn' } : false, bodyLimit: 15 * 1024 * 1024, trustProxy: process.env.PROXY === '1' });
+  const app = Fastify({ logger: op.log ? { level: 'warn' } : false, bodyLimit: 15 * 1024 * 1024, 
+    // Quem repassa o acesso de fora da loja (como o Tailscale) roda neste mesmo computador: só dele se aceita saber o endereço e o HTTPS de origem.
+    trustProxy: process.env.PROXY === '1' ? true : 'loopback' });
   await app.register(cookie);
   const fiscal = op.fiscal ?? new Fiscal(bd);
   const boletos = op.boletos ?? new Boletos(bd);

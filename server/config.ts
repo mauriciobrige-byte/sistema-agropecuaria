@@ -21,6 +21,8 @@ export const CONFIG_PADRAO = {
   pix: { modo: 'manual' as 'manual' | 'asaas' | 'teste' },
   /** Pasta fora do banco de dados, como a do Google Drive, que recebe uma cópia do sistema. */
   copia: { pasta: '' },
+  /** Endereço do sistema para quem está fora da loja, pela rede privada. */
+  acesso: { externo: '' },
   /** Valores a partir dos quais uma pessoa só não basta. Zero desliga. */
   seguranca: { ajuste_limite: 20_000, sangria_limite: 50_000, quebra_alerta: 1_000 },
 };

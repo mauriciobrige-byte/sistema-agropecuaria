@@ -3,19 +3,22 @@ import type { AddressInfo } from 'node:net';
 import QRCode from 'qrcode';
 import { z } from 'zod';
 import type { Rotas } from '../app.ts';
-import { lerConfig, lerNota } from '../config.ts';
+import { lerConfig } from '../config.ts';
 import { Erro } from '../nucleo.ts';
 import { acharDrive, copiarAgora, estadoCopia, SUBPASTA } from '../servicos/copia.ts';
 import { pixSoltos, resolverPix } from '../servicos/pix.ts';
 import * as seguranca from '../servicos/seguranca.ts';
 import { curto, int, periodo } from './comum.ts';
 
-/** Placas de rede de programas (máquinas virtuais, VPN) não servem para o celular chegar até aqui. */
-const VIRTUAL = /vethernet|virtual|vmware|hyper-v|docker|wsl|^br-|^veth|tailscale|zerotier|hamachi|vpn|^tun|^tap/i;
-export function enderecos(redes: ReturnType<typeof networkInterfaces>, porta: number): string[] {
+/** Placas de máquinas virtuais não servem para o celular chegar até aqui. */
+const VIRTUAL = /vethernet|virtual|vmware|hyper-v|docker|wsl|^br-|^veth/i;
+/** Faixa 100.64 a 100.127: é a que o Tailscale, o NetBird e parecidos dão a cada aparelho da rede privada. */
+const PRIVADA = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./;
+export function enderecos(redes: ReturnType<typeof networkInterfaces>, porta: number): { loja: string[]; fora: string[] } {
   const nota = (nome: string, ip: string) => (VIRTUAL.test(nome) ? 10 : 0) + (ip.startsWith('192.168.') ? 0 : ip.startsWith('10.') ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(ip) ? 2 : 5);
-  return Object.entries(redes).flatMap(([nome, l]) => (l ?? []).filter((i) => i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')).map((i) => ({ ip: i.address, n: nota(nome, i.address) })))
-    .sort((a, b) => a.n - b.n).map((x) => `http://${x.ip}:${porta}`);
+  const todos = Object.entries(redes).flatMap(([nome, l]) => (l ?? []).filter((i) => i.family === 'IPv4' && !i.internal && !i.address.startsWith('169.254.')).map((i) => ({ ip: i.address, n: nota(nome, i.address) }))).sort((a, b) => a.n - b.n);
+  const url = (x: { ip: string }) => `http://${x.ip}:${porta}`;
+  return { loja: todos.filter((x) => !PRIVADA.test(x.ip)).map(url), fora: todos.filter((x) => PRIVADA.test(x.ip)).map(url) };
 }
 
 export function rotasSeguranca({ app, bd, rota, pix }: Rotas) {
@@ -54,6 +57,9 @@ export function rotasSeguranca({ app, bd, rota, pix }: Rotas) {
   /* Celulares */
   rota('GET', '/conectar', null, async () => {
     const porta = (app.server.address() as AddressInfo | null)?.port ?? 3333;
-    return { ficticia: lerNota(bd, 'loja_ficticia') === true, enderecos: await Promise.all(enderecos(networkInterfaces(), porta).slice(0, 4).map(async (url) => ({ url, imagem: await QRCode.toDataURL(url, { margin: 1, width: 360 }) }))) };
+    const e = enderecos(networkInterfaces(), porta);
+    const externo = lerConfig(bd).acesso.externo;
+    const comQr = (l: string[]) => Promise.all(l.map(async (url) => ({ url, imagem: await QRCode.toDataURL(url, { margin: 1, width: 360 }) })));
+    return { loja: await comQr(e.loja.slice(0, 4)), fora: await comQr(externo ? [externo] : e.fora.slice(0, 1)) };
   });
 }

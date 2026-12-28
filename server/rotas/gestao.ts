@@ -20,6 +20,7 @@ const SECOES = {
   boletos: z.object({ provedor: z.enum(['simulado', 'asaas']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(400), avisar_cliente: z.boolean() }),
   pix: z.object({ modo: z.enum(['manual', 'asaas', 'teste']) }),
   copia: z.object({ pasta: z.string().max(400) }),
+  acesso: z.object({ externo: z.string().trim().max(200).transform((u) => u.replace(/\/+$/, '')).refine((u) => !u || /^https?:\/\/[a-z0-9.-]+(:\d{1,5})?$/i.test(u), 'Escreva o endereço completo, como https://loja.nome-da-rede.ts.net') }),
   seguranca: z.object({ ajuste_limite: pos, sangria_limite: pos, quebra_alerta: pos }),
 } as const;
 
@@ -58,7 +59,7 @@ export function rotasGestao({ bd, rota }: Rotas) {
       if (v.provedor === 'asaas') bd.exec(`UPDATE boletos SET status = 'cancelado', cancelado_em = ?, mensagem = 'Era um boleto de teste.' WHERE provedor = 'simulado' AND status IN ('pendente','registrado','recusado','cancelando')`, agora());
     }
     gravarConfig(bd, s, v);
-    c.auditar('config.salvar', undefined, null, { secao: s, ...(['pix', 'copia', 'seguranca'].includes(s) ? v : {}), ...(s === 'fiscal' || s === 'boletos' ? { provedor: v.provedor, ambiente: v.ambiente } : {}) });
+    c.auditar('config.salvar', undefined, null, { secao: s, ...(['pix', 'copia', 'seguranca', 'acesso'].includes(s) ? v : {}), ...(s === 'fiscal' || s === 'boletos' ? { provedor: v.provedor, ambiente: v.ambiente } : {}) });
   }, z.record(z.string(), z.any()));
 
   rota('GET', '/auditoria', 'auditoria.ver', ({ q }) => {

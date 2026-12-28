@@ -33,6 +33,10 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 
 **Outros caixas e celulares:** em **Conectar celular**, aponte a câmera para o QR Code. A janela preta também mostra o endereço, como `http://192.168.0.10:3333`. Se não abrir, libere o Node.js no firewall do Windows para **redes privadas** e peça para fixar o IP desse computador no roteador. Não exponha essa porta na internet.
 
+**Vários computadores:** instale em um só, o principal, que precisa ficar ligado. Os outros apenas abrem o endereço no navegador. Instalar em cada um criaria um estoque separado em cada máquina.
+
+**Celular fora da loja:** use um programa de rede privada, como Tailscale ou NetBird, no computador principal e no celular, com a mesma conta. O endereço aparece em **Conectar celular > Fora da loja**. Confira o plano: a versão gratuita do Tailscale não é para uso comercial. Nunca abra a porta do sistema no roteador.
+
 **Atualizar para uma versão nova:** feche a janela preta, copie os arquivos novos por cima dos antigos, sem apagar a pasta `dados`, e abra o `Iniciar.bat`. Ele percebe a mudança e prepara tudo de novo.
 
 **Impressão:** cupom de 80 mm, etiquetas e recibos saem pela impressora configurada no navegador. Para não aparecer a janela de impressão a cada venda, abra o Chrome com `--kiosk-printing`.
@@ -248,4 +252,4 @@ Para desenvolver, use `npm run dev` e `npm run dev:web` em dois terminais.
 | `PORTA`, `HOST` | Endereço do servidor | `3333`, `0.0.0.0` |
 | `BANCO` | Arquivo do banco | `dados/loja.db` |
 | `FUSO` | Fuso horário | O do computador |
-| `HTTPS=1`, `PROXY=1` | Só atrás de um proxy com HTTPS | desligado |
+| `HTTPS=1`, `PROXY=1` | Só atrás de um proxy com HTTPS em outro computador. Um que rode neste mesmo, como o do Tailscale, já é reconhecido | desligado |
