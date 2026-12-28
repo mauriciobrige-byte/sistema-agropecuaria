@@ -1,4 +1,4 @@
-import { diasEntre, reais } from '../../shared/numeros.ts';
+import { diasEntre, reais, somaMeses } from '../../shared/numeros.ts';
 import { ehPrazo, encargos, type Forma } from '../../shared/regras.ts';
 import type { Banco } from '../banco.ts';
 import { lerConfig } from '../config.ts';
@@ -88,4 +88,11 @@ export function baixar(c: Contexto, titulo_id: number, b: { principal: number; j
   c.bd.inserir('baixas', { titulo_id, recebimento_id: b.recebimento_id, quando: agora(), data: b.data ?? hoje(), principal: b.principal, juros: b.juros ?? 0, desconto: b.desconto ?? 0, forma: b.forma, caixa_id: b.caixa_id, usuario_id: c.usuario.id });
   const pago = t.pago + abate;
   c.bd.atualizar('titulos', titulo_id, { pago, status: pago >= t.valor ? 'pago' : 'aberto' });
+  // Conta que se repete: ao quitar, por onde for, já nasce a do mês seguinte. Desfazer e pagar de novo não cria outra.
+  if (t.recorrente && pago >= t.valor) {
+    const { id: _i, pago: _p, status: _s, venda_id: _v, compra_id: _k, codigo_barras: _b, ...n } = t;
+    const vencimento = somaMeses(t.vencimento, 1);
+    if (!c.bd.um(`SELECT 1 FROM titulos WHERE recorrente = 1 AND tipo = ? AND descricao = ? AND vencimento = ? AND cliente_id IS ? AND fornecedor_id IS ? AND status <> 'cancelado'`, t.tipo, t.descricao, vencimento, t.cliente_id, t.fornecedor_id))
+      c.bd.inserir('titulos', { ...n, vencimento, emissao: hoje(), criado_em: agora() });
+  }
 }

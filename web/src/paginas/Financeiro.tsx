@@ -1,9 +1,9 @@
-import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Copy, Download, FileSpreadsheet, Lock, Plus, Printer } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Copy, Download, FileSpreadsheet, Lock, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { dataBr, dataHoraBr, pct, reais, somaDias, somaMeses } from '../../../shared/numeros.ts';
 import { MOTIVOS_CAIXA, nomeForma } from '../../../shared/regras.ts';
-import { Abas, avisar, avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { avisar, avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { CampoBoleto } from '../componentes/documentos.tsx';
 import { baixarArquivo, consulta, paraCsv } from '../lib/api.ts';
 import { usePode } from '../lib/sessao.tsx';
@@ -13,12 +13,17 @@ import { AbrirCaixa } from './Pdv.tsx';
 
 const FORMAS_CONTA = ['pix', 'boleto', 'transferencia', 'dinheiro', 'debito', 'credito', 'cheque'] as const;
 
-export function Financeiro() {
-  const [aba, setAba] = useState<'pagar' | 'receber' | 'movimento' | 'fluxo' | 'resultado'>('pagar');
+export function PaginaContas({ tipo }: { tipo: 'pagar' | 'receber' }) {
   const pode = usePode();
-  return <Pagina titulo="Financeiro" acoes={(aba === 'pagar' || aba === 'receber') && (pode('financeiro.editar') || pode('dados.exportar')) && <Link className="bt" to={`/dados?tipo=${aba}`}><FileSpreadsheet size={16} />Importar ou exportar</Link>}><Abas valor={aba} aoMudar={setAba} opcoes={[['pagar', 'Contas a pagar'], ['receber', 'Contas a receber'], ['movimento', 'Entradas e saídas'], ['fluxo', 'Previsão'], ['resultado', 'Resultado do mês']]} />{aba === 'movimento' ? <Movimento /> : aba === 'fluxo' ? <Fluxo /> : aba === 'resultado' ? <Resultado /> : <Contas key={aba} tipo={aba} />}</Pagina>;
+  const [nova, setNova] = useState(false);
+  return <Pagina titulo={tipo === 'pagar' ? 'Contas a pagar' : 'Contas a receber'} sub={tipo === 'pagar' ? 'Tudo o que a loja tem para pagar: boletos, aluguel, salários, impostos.' : 'Tudo o que a loja tem para receber: vendas a prazo e outros valores.'} acoes={<>
+    {(pode('financeiro.editar') || pode('dados.exportar')) && <Link className="bt" to={`/dados?tipo=${tipo}`}><FileSpreadsheet size={16} />Importar ou exportar</Link>}
+    {pode('financeiro.editar') && <button className="bt pri" onClick={() => setNova(true)}><Plus size={16} />{tipo === 'pagar' ? 'Cadastrar conta a pagar' : 'Cadastrar conta a receber'}</button>}</>}>
+    <Contas tipo={tipo} />
+    {nova && <NovaConta tipo={tipo} aoFechar={() => setNova(false)} />}
+  </Pagina>;
 }
-
+export const PaginaMovimento = () => <Pagina titulo="Entradas e saídas" sub="O dinheiro que entrou e saiu de verdade, na gaveta ou no banco."><Movimento /></Pagina>;
 export const PaginaResultado = () => <Pagina titulo="Resultado do mês" sub="Quanto vendeu, quanto custou, quanto gastou e quanto sobrou."><Resultado /></Pagina>;
 export const PaginaPrevisao = () => <Pagina titulo="Previsão de dinheiro" sub="O que já está lançado para entrar e sair nos próximos dias."><Fluxo /></Pagina>;
 
@@ -28,30 +33,60 @@ function Contas({ tipo }: { tipo: 'pagar' | 'receber' }) {
   const [t, setT] = useState('');
   const [p, setP] = useState(periodoPadrao('mes'));
   const q = useDados<any[]>(`/titulos${consulta({ tipo, situacao: sit, q: useAtraso(t), ...(sit === 'pagas' ? p : {}) })}`);
-  const [nova, setNova] = useState(false);
+  const [muda, setMuda] = useState<any>(null);
   const [baixa, setBaixa] = useState<any>(null);
   const g = useGravar('Feito.');
   const h = hojeIso();
   const total = q.data?.reduce((s, x) => s + (sit === 'pagas' ? x.valor : x.saldo), 0) ?? 0;
   return (
     <>
-      <div className="linha entre"><div className="linha cresce"><Segmento valor={sit} aoMudar={setSit} opcoes={[['abertas', 'Em aberto'], ['vencidas', 'Vencidas'], ['pagas', tipo === 'pagar' ? 'Pagas' : 'Recebidas']]} /><CampoBusca valor={t} aoMudar={setT} placeholder="Descrição ou nome" /></div>{pode('financeiro.editar') && <button className="bt pri" onClick={() => setNova(true)}><Plus size={16} />Nova conta</button>}</div>
+      <div className="linha entre"><div className="linha cresce"><Segmento valor={sit} aoMudar={setSit} opcoes={[['abertas', 'Em aberto'], ['vencidas', 'Vencidas'], ['pagas', tipo === 'pagar' ? 'Pagas' : 'Recebidas']]} /><CampoBusca valor={t} aoMudar={setT} placeholder="Descrição ou nome" /></div></div>
       {sit === 'pagas' && <Periodo valor={p} aoMudar={setP} />}
-      <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Vencimento</th><th>Conta</th><th>{tipo === 'pagar' ? 'Fornecedor' : 'Cliente'}</th><th>Categoria</th><th className="dir">Valor</th><th /></tr></thead><tbody>{q.data.map((x) => <tr key={x.id}><td className={`num ${x.status === 'aberto' && x.vencimento < h ? 'ruim forte' : x.vencimento === h ? 'alerta forte' : ''}`}>{dataBr(x.vencimento)}{x.vencimento === h && x.status === 'aberto' && <div className="mini">Hoje</div>}</td><td>{x.venda_id ? <Link to={`/vendas/${x.venda_id}`}>{x.descricao}</Link> : x.descricao} {x.parcela && <span className="fraco">{x.parcela}</span>} {!!x.recorrente && <span className="selo">Todo mês</span>}{x.boleto && <> <Selo s={x.boleto} texto="Boleto" /></>}{x.codigo_barras && x.status === 'aberto' && <div><button className="bt leve p" style={{ marginLeft: -10 }} onClick={() => void navigator.clipboard?.writeText(x.codigo_barras).then(() => avisar('Código copiado. Cole no aplicativo do banco.'))}><Copy size={14} />Copiar código do boleto</button></div>}</td><td>{x.cliente_id ? <Link to={`/clientes/${x.cliente_id}`}>{x.pessoa}</Link> : x.pessoa}</td><td>{x.categoria}</td><td className="dir num forte">{reais(sit === 'pagas' ? x.valor : x.saldo)}{x.pago > 0 && x.status === 'aberto' && <div className="mini fraco">de {reais(x.valor)}</div>}</td><td className="dir">{pode('financeiro.editar') && (x.status === 'aberto' ? x.tipo === 'receber' && x.cliente_id ? <Link className="bt p" to={`/clientes/${x.cliente_id}`}>Receber</Link> : <div className="linha fixa" style={{ justifyContent: 'flex-end' }}><button className="bt p" onClick={() => setBaixa(x)}>{tipo === 'pagar' ? 'Pagar' : 'Receber'}</button>{!x.compra_id && !x.venda_id && !x.pago && <button className="bt p leve" onClick={() => confirm(`Excluir “${x.descricao}”?`) && g.mutate(['POST', `/titulos/${x.id}/cancelar`])}>Excluir</button>}</div> : x.status === 'pago' && !x.cliente_id && <button className="bt p leve" onClick={() => confirm('Desfazer o último pagamento desta conta?') && g.mutate(['POST', `/titulos/${x.id}/estornar`])}>Desfazer</button>)}</td></tr>)}</tbody><tfoot><tr><td colSpan={4}>{q.data.length} {q.data.length === 1 ? 'conta' : 'contas'}</td><td className="dir num">{reais(total)}</td><td /></tr></tfoot></table> : <Vazio>Nenhuma conta aqui.</Vazio>}</section></Estado>
-      {nova && <NovaConta tipo={tipo} aoFechar={() => setNova(false)} />}
+      <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Vencimento</th><th>Conta</th><th>{tipo === 'pagar' ? 'Fornecedor' : 'Cliente'}</th><th>Categoria</th><th className="dir">Valor</th><th /></tr></thead><tbody>{q.data.map((x) => <tr key={x.id}><td className={`num ${x.status === 'aberto' && x.vencimento < h ? 'ruim forte' : x.vencimento === h ? 'alerta forte' : ''}`}>{dataBr(x.vencimento)}{x.vencimento === h && x.status === 'aberto' && <div className="mini">Hoje</div>}</td><td>{x.venda_id ? <Link to={`/vendas/${x.venda_id}`}>{x.descricao}</Link> : x.descricao} {x.parcela && <span className="fraco">{x.parcela}</span>} {!!x.recorrente && <span className="selo">Todo mês</span>}{x.boleto && <> <Selo s={x.boleto} texto="Boleto" /></>}{x.codigo_barras && x.status === 'aberto' && <div><button className="bt leve p" style={{ marginLeft: -10 }} onClick={() => void navigator.clipboard?.writeText(x.codigo_barras).then(() => avisar('Código copiado. Cole no aplicativo do banco.'))}><Copy size={14} />Copiar código do boleto</button></div>}</td><td>{x.cliente_id ? <Link to={`/clientes/${x.cliente_id}`}>{x.pessoa}</Link> : x.pessoa}</td><td>{x.categoria}</td><td className="dir num forte">{reais(sit === 'pagas' ? x.valor : x.saldo)}{x.pago > 0 && x.status === 'aberto' && <div className="mini fraco">de {reais(x.valor)}</div>}</td><td className="dir">{pode('financeiro.editar') && (x.status === 'aberto' ? <div className="linha fixa" style={{ justifyContent: 'flex-end' }}>{x.tipo === 'receber' && x.cliente_id ? <Link className="bt p" to={`/clientes/${x.cliente_id}`}>Receber</Link> : <button className="bt p" onClick={() => setBaixa(x)}>{tipo === 'pagar' ? 'Pagar' : 'Receber'}</button>}<button className="bt p leve" aria-label={`Alterar ${x.descricao}`} title="Alterar" onClick={() => setMuda(x)}><Pencil size={15} /></button>{!x.compra_id && !x.venda_id && !x.pago && <button className="bt p leve" aria-label={`Excluir ${x.descricao}`} title="Excluir" onClick={() => confirm(`Excluir “${x.descricao}”?${x.boleto ? ' O boleto enviado ao cliente também será cancelado.' : ''}`) && g.mutate(['POST', `/titulos/${x.id}/cancelar`])}><Trash2 size={15} /></button>}</div> : x.status === 'pago' && !x.cliente_id && <button className="bt p leve" onClick={() => confirm('Desfazer o último pagamento desta conta?') && g.mutate(['POST', `/titulos/${x.id}/estornar`])}>Desfazer</button>)}</td></tr>)}</tbody><tfoot><tr><td colSpan={4}>{q.data.length} {q.data.length === 1 ? 'conta' : 'contas'}</td><td className="dir num">{reais(total)}</td><td /></tr></tfoot></table> : <Vazio>Nenhuma conta aqui.</Vazio>}</section></Estado>
+      {muda && <MudarConta x={muda} aoFechar={() => setMuda(null)} />}
       {baixa && <Baixar x={baixa} aoFechar={() => setBaixa(null)} />}
     </>
   );
 }
 function NovaConta({ tipo, aoFechar }: { tipo: 'pagar' | 'receber'; aoFechar: () => void }) {
+  const pagar = tipo === 'pagar', pode = usePode();
   const cats = useDados<any[]>('/categorias-financeiras');
-  const [d, setD] = useState({ descricao: '', categoria_id: '', vencimento: hojeIso(), valor: null as number | null, parcelas: 1, recorrente: false, pessoa: null as any, codigo_barras: '' });
-  const g = useGravar('Conta lançada.', aoFechar);
+  const op = useDados<{ empresas: { id: number; nome: string }[] }>(pagar && pode('contas.boletos') ? '/pagar/opcoes' : null);
+  const [d, setD] = useState({ descricao: '', categoria_id: '', vencimento: hojeIso(), valor: null as number | null, parcelas: 1, recorrente: false, empresa: '', cliente: null as any, codigo_barras: '', boleto: true });
+  const g = useGravar(pagar ? 'Conta a pagar cadastrada.' : 'Conta a receber cadastrada.', aoFechar);
+  const minhas = (cats.data ?? []).filter((c) => c.tipo === tipo);
+  // Na conta a receber quase sempre é uma destas duas: já vem escolhida.
+  const cat = d.categoria_id || (pagar ? '' : minhas.find((c) => c.nome === (d.cliente ? 'Venda a prazo' : 'Outras receitas'))?.id ?? '');
+  const podeBoleto = !pagar && !!d.cliente && d.vencimento >= hojeIso() && pode('clientes.receber');
+  const gravar = () => {
+    if (!cat) return avisarErro('Escolha a categoria.');
+    const { cliente, empresa, boleto, ...r } = d;
+    g.mutate(['POST', '/titulos', { ...r, tipo, categoria_id: Number(cat), codigo_barras: d.codigo_barras || null, valor: d.valor ?? 0, ...(pagar ? { empresa } : { cliente_id: cliente?.id ?? null, boleto: boleto && podeBoleto }) }]);
+  };
   return (
-    <JanelaForm titulo={tipo === 'pagar' ? 'Nova conta a pagar' : 'Nova conta a receber'} aoFechar={aoFechar} gravando={g.isPending} aoGravar={() => { if (!d.categoria_id) return avisarErro('Escolha a categoria.'); const { pessoa, ...r } = d; g.mutate(['POST', '/titulos', { ...r, tipo, categoria_id: Number(d.categoria_id), codigo_barras: d.codigo_barras || null, valor: d.valor ?? 0, [tipo === 'pagar' ? 'fornecedor_id' : 'cliente_id']: pessoa?.id ?? null }]); }}>
-      <div className="form">{tipo === 'pagar' && <CampoBoleto valor={d.codigo_barras} aoMudar={(x) => setD({ ...d, ...x, ...(x.codigo_barras ? { parcelas: 1 } : {}) })} />}<Campo rotulo="Descrição"><Texto valor={d.descricao} aoMudar={(descricao) => setD({ ...d, descricao })} required placeholder={tipo === 'pagar' ? 'Conta de luz' : 'Aluguel do pulverizador'} /></Campo><Campo rotulo="Categoria" classe="c6"><Lista vazio="Escolher" valor={d.categoria_id} aoMudar={(categoria_id) => setD({ ...d, categoria_id })} opcoes={(cats.data ?? []).filter((c) => c.tipo === tipo).map((c) => [c.id, c.nome])} /></Campo><Campo rotulo={tipo === 'pagar' ? 'Fornecedor (opcional)' : 'Cliente (opcional)'} classe="c6"><Escolher url={tipo === 'pagar' ? '/fornecedores' : '/clientes'} placeholder="Buscar" valor={d.pessoa?.nome} aoEscolher={(pessoa) => setD({ ...d, pessoa })} /></Campo>
-        <Campo rotulo="Valor" classe="c4" dica={d.parcelas > 1 && 'De cada parcela'}><Numero valor={d.valor} aoMudar={(valor) => setD({ ...d, valor })} required /></Campo><Campo rotulo="Vencimento" classe="c4"><Texto type="date" valor={d.vencimento} aoMudar={(vencimento) => setD({ ...d, vencimento })} /></Campo><Campo rotulo="Parcelas" classe="c4"><Numero casas={0} valor={d.parcelas} aoMudar={(v) => setD({ ...d, parcelas: v || 1 })} disabled={d.recorrente || !!d.codigo_barras} /></Campo>
-        <Marcar valor={d.recorrente} aoMudar={(recorrente) => setD({ ...d, recorrente, parcelas: 1 })} dica="Ao pagar, a do mês seguinte aparece sozinha.">Repete todo mês</Marcar></div>
+    <JanelaForm titulo={pagar ? 'Cadastrar conta a pagar' : 'Cadastrar conta a receber'} aoFechar={aoFechar} gravando={g.isPending} botao="Cadastrar" aoGravar={gravar}>
+      <div className="form">
+        {pagar && <CampoBoleto valor={d.codigo_barras} aoMudar={(x) => setD({ ...d, ...x, ...(x.codigo_barras ? { parcelas: 1 } : {}) })} />}
+        {pagar ? <Campo rotulo="Para quem pagar (opcional)" dica="Empresa nova é cadastrada sozinha."><Texto valor={d.empresa} aoMudar={(empresa) => setD({ ...d, empresa })} list="empresas-conta" autoComplete="off" /><datalist id="empresas-conta">{op.data?.empresas.map((e) => <option key={e.id} value={e.nome} />)}</datalist></Campo>
+          : <Campo rotulo="Quem vai pagar (opcional)" dica={!d.cliente && 'Com o cliente, dá para enviar o boleto de cobrança.'}><Escolher url="/clientes" placeholder="Buscar cliente" valor={d.cliente?.nome} aoEscolher={(cliente) => setD({ ...d, cliente })} /></Campo>}
+        <Campo rotulo="Do que é" classe="c6"><Texto valor={d.descricao} aoMudar={(descricao) => setD({ ...d, descricao })} required placeholder={pagar ? 'Conta de luz' : 'Aluguel do pulverizador'} /></Campo>
+        <Campo rotulo="Categoria" classe="c6"><Lista vazio="Escolher" valor={cat} aoMudar={(categoria_id) => setD({ ...d, categoria_id })} opcoes={minhas.map((c) => [c.id, c.nome])} /></Campo>
+        <Campo rotulo="Valor" classe="c4" dica={d.parcelas > 1 && `De cada parcela. Total: ${reais((d.valor ?? 0) * d.parcelas)}`}><Numero valor={d.valor} aoMudar={(valor) => setD({ ...d, valor })} required /></Campo><Campo rotulo="Vencimento" classe="c4"><Texto type="date" valor={d.vencimento} aoMudar={(vencimento) => setD({ ...d, vencimento })} required /></Campo><Campo rotulo="Parcelas" classe="c4"><Numero casas={0} valor={d.parcelas} aoMudar={(v) => setD({ ...d, parcelas: v || 1 })} disabled={d.recorrente || !!d.codigo_barras} /></Campo>
+        <Marcar valor={d.recorrente} aoMudar={(recorrente) => setD({ ...d, recorrente, parcelas: 1 })} dica={pagar ? 'Ao pagar, a do mês seguinte aparece sozinha.' : 'Ao receber, a do mês seguinte aparece sozinha.'}>Repete todo mês</Marcar>
+        {podeBoleto && <Marcar valor={d.boleto} aoMudar={(boleto) => setD({ ...d, boleto })} dica={d.cliente.doc ? 'Sai pelo Asaas, um por parcela.' : 'Este cliente está sem CPF ou CNPJ. Complete o cadastro ou desmarque.'}>Enviar boleto de cobrança</Marcar>}
+      </div>
+    </JanelaForm>
+  );
+}
+function MudarConta({ x, aoFechar }: { x: any; aoFechar: () => void }) {
+  const cats = useDados<any[]>('/categorias-financeiras');
+  const [d, setD] = useState({ descricao: x.descricao as string, categoria_id: x.categoria_id as number, vencimento: x.vencimento as string, valor: x.valor as number | null });
+  const g = useGravar('Conta alterada.', aoFechar);
+  const fixo = !!(x.venda_id || x.compra_id || x.pago), preso = !!x.boleto;
+  return (
+    <JanelaForm titulo="Alterar conta" aoFechar={aoFechar} gravando={g.isPending} aoGravar={() => g.mutate(['PUT', `/titulos/${x.id}`, { ...d, categoria_id: Number(d.categoria_id), valor: d.valor ?? 0 }])}>
+      <div className="form"><Campo rotulo="Do que é"><Texto valor={d.descricao} aoMudar={(descricao) => setD({ ...d, descricao })} required /></Campo><Campo rotulo="Categoria"><Lista valor={d.categoria_id} aoMudar={(v) => setD({ ...d, categoria_id: Number(v) })} opcoes={(cats.data ?? []).filter((c) => c.tipo === x.tipo).map((c) => [c.id, c.nome])} /></Campo>
+        <Campo rotulo="Valor" classe="c6" dica={preso ? 'Cancele o boleto do cliente para mudar.' : fixo && (x.pago ? 'Já tem pagamento, não muda.' : 'Vem da venda ou da compra, não muda.')}><Numero valor={d.valor} aoMudar={(valor) => setD({ ...d, valor })} disabled={fixo || preso} required /></Campo><Campo rotulo="Vencimento" classe="c6"><Texto type="date" valor={d.vencimento} aoMudar={(vencimento) => setD({ ...d, vencimento })} disabled={preso} required /></Campo></div>
     </JanelaForm>
   );
 }

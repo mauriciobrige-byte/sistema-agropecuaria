@@ -27,7 +27,7 @@ type Prod = { desconto_max?: number | null; preco_min?: number | null; id: numbe
 /** `quantidade` e `preco` são da embalagem escolhida (`e`), ou da unidade do produto quando vai solto. */
 type Item = { chave: string; p: Prod; e?: Embalagem | null; quantidade: number; preco: number | null };
 type Cli = { id: number; nome: string; doc?: string | null; telefone?: string | null; /** Sem permissão para ver as contas, estes três não chegam. */ limite?: number; devendo?: number; vencido?: number; bloqueado: number; credito: number; prazo_dias: number; propriedade?: string | null; autorizados?: string | null };
-type Carrinho = { chave: string; itens: Item[]; cliente: Cli | null; desconto: number; frete: number; obs: string; retirado_por: string; vendedor_id: number | null; doc_nota: string; entrega: { data: string; endereco: string } | null; orcamento_id: number | null; pedido?: Pedido | null };
+type Carrinho = { chave: string; itens: Item[]; cliente: Cli | null; desconto: number; frete: number; obs: string; retirado_por: string; vendedor_id: number | null; doc_nota: string; entrega: { data: string; endereco: string } | null; orcamento_id: number | null; /** Quem fez o orçamento. */ de?: string; pedido?: Pedido | null };
 /** Venda que já foi enviada ao caixa e está sendo aceita por ele ou corrigida por quem vendeu. */
 type Pedido = { id: number; status?: string; vendedor: string; vendedor_id: number; pagamentos: Pg[] };
 
@@ -74,7 +74,7 @@ export function Vender() {
   if (!v && !podeVender) return <div className="porta"><Identificar aoFechar={() => nav('/')} aoEntrar={entrar} dica={`Este computador está no acesso de ${s.eu.nome}, que não vende.`} /></div>;
   return (
     <SessaoCtx.Provider value={quem}>
-      <Pdv pausado={pedir} dono={s.eu.id} porPin={!!v} trocarVendedor={() => (v ? sair() : setPedir(true))} aoTerminar={() => v && sair()} />
+      <Pdv pausado={pedir} dono={s.eu.id} porPin={!!v} trocarVendedor={() => (v ? sair() : setPedir(true))} identificar={() => setPedir(true)} aoTerminar={() => v && sair()} />
       {pedir && <Identificar aoFechar={() => setPedir(false)} aoEntrar={entrar} dica={`Depois desta venda, a tela volta para ${s.eu.nome}.`} />}
     </SessaoCtx.Provider>
   );
@@ -94,7 +94,7 @@ function Identificar({ aoFechar, aoEntrar, dica }: { aoFechar: () => void; aoEnt
   );
 }
 
-function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: boolean; dono: number; porPin: boolean; trocarVendedor: () => void; aoTerminar: () => void }) {
+function Pdv({ pausado, dono, porPin, trocarVendedor, identificar, aoTerminar }: { /** Outra pessoa vendeu: pede o código e a senha dela. */ identificar: () => void; pausado: boolean; dono: number; porPin: boolean; trocarVendedor: () => void; aoTerminar: () => void }) {
   const { eu } = useSessao();
   const pode = usePode();
   const nav = useNavigate();
@@ -111,7 +111,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   const [t, setT] = useState('');
   const [sel, setSel] = useState(0);
   const [ativo, setAtivo] = useState<string | null>(null);
-  const [tela, setTela] = useState<null | 'pagar' | 'cliente' | 'desconto' | 'espera' | 'mais' | 'receita' | 'caixa' | 'contas'>(null);
+  const [tela, setTela] = useState<null | 'pagar' | 'cliente' | 'desconto' | 'espera' | 'mais' | 'receita' | 'caixa' | 'contas' | 'vendedor'>(null);
   const [editar, setEditar] = useState<Item | null>(null);
   const [feita, setFeita] = useState<{ id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null; prazo: boolean; aguardando?: boolean; aceita?: boolean; fechado?: boolean } | null>(null);
   const [verCarrinho, setVerCarrinho] = useState(false);
@@ -131,6 +131,8 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   const trava = aceitando;
   const [liberar, setLiberar] = useState(false);
   const [mandando, setMandando] = useState(false);
+  /** Depois de confirmar o vendedor: combinar o pagamento ou mandar direto. */
+  const [combinar, setCombinar] = useState(false);
   const [nao, setNao] = useState(false);
   const ng = useGravar('Venda cancelada. Não entrou no caixa nem saiu do estoque.', () => { setNao(false); tirar(); nav('/aceites'); });
   const lg = useGravar('Edição liberada. A venda voltou para quem vendeu.', () => { setLiberar(false); tirar(); nav('/aceites'); });
@@ -195,7 +197,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
       if (!cx.data?.aberto) return setTela('caixa');
     }
     if (faltaReceita) return setTela('receita');
-    if (envia) return void mandarJa();
+    if (envia) { setCombinar(false); return setTela('vendedor'); }
     setTela('pagar');
   }
   const corpo = () => {
@@ -217,7 +219,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
     try {
       const r = await api('POST', '/vendas', { ...corpo(), pagamentos: [] });
       setFeita({ id: r.id, troco: 0, nota: null, aviso: null, prazo: false, aguardando: true, total, cliente: c.cliente, fechado });
-      tirar(); setVerCarrinho(false); void qc.invalidateQueries();
+      tirar(); setTela(null); setVerCarrinho(false); void qc.invalidateQueries();
     } catch (e) { avisarErro(e); } finally { setMandando(false); }
   }
   async function salvarOrcamento() {
@@ -266,7 +268,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
         const cliente = v.cliente_id ? (await pegar(`/clientes?q=${encodeURIComponent(v.cliente)}&tam=50`)).itens.find((x: Cli) => x.id === v.cliente_id) ?? null : null;
         setC((a) => {
           if (a.itens.length && a.pedido?.id !== v.id) setEspera((e) => [...e, a]);
-          return { ...novo(), itens, cliente, desconto: orc ? v.desconto : 0, frete: orc ? v.frete : 0, obs: orc ? v.obs ?? '' : '', orcamento_id: orc && !ped ? v.id : null,
+          return { ...novo(), itens, cliente, desconto: orc ? v.desconto : 0, frete: orc ? v.frete : 0, obs: orc ? v.obs ?? '' : '', orcamento_id: orc && !ped ? v.id : null, de: orc && !ped ? v.vendedor : undefined,
             ...(ped ? { retirado_por: v.retirado_por ?? '', doc_nota: v.doc_nota ?? '', entrega: v.entrega_status ? { data: v.entrega_data, endereco: v.entrega_endereco ?? '' } : null, pedido: { id: v.id, status: v.status, vendedor: v.vendedor, vendedor_id: v.vendedor_id, pagamentos: v.pedido.pagamentos } } : {}) };
         });
         setReceitas(rs);
@@ -360,7 +362,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
             </div>
             {(desconto > 0 || c.frete > 0) && <div className="linha entre fraco num mini"><span>Subtotal {reais(subtotal)}</span>{desconto > 0 && <span>Desconto −{reais(desconto)}</span>}{c.frete > 0 && <span>Frete +{reais(c.frete)}</span>}</div>}
             <div className="total"><span className="fraco">Total, {c.itens.length} {c.itens.length === 1 ? 'item' : 'itens'}</span><b className="num">{reais(total)}</b></div>
-            {envia && c.itens.length > 0 && <button className="bt p leve" onClick={() => setTela(faltaReceita ? 'receita' : 'pagar')}><CreditCard size={15} />Já combinar o pagamento</button>}
+            {envia && c.itens.length > 0 && <button className="bt p leve" onClick={() => { setCombinar(true); setTela(faltaReceita ? 'receita' : 'vendedor'); }}><CreditCard size={15} />Já combinar o pagamento</button>}
             <button className="bt pri g larga" disabled={!c.itens.length || mandando} onClick={abrirPagamento}>{envia ? <>{c.pedido ? 'Reenviar para o caixa' : 'Enviar para o caixa'} <span className="mini" style={{ opacity: .8 }}>F9</span></> : pode('caixa.operar') ? <>Receber <span className="mini" style={{ opacity: .8 }}>F9</span></> : 'Enviar para o caixa'}</button>
             {trava ? <button className="bt so-celular" onClick={() => setLiberar(true)}>Liberar edição</button> : <button className="bt so-celular" onClick={() => setVerCarrinho(false)}>Adicionar mais produtos</button>}
           </div>
@@ -375,6 +377,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
       {tela === 'cliente' && <EscolherCliente atual={c.cliente} aoFechar={() => setTela(null)} aoEscolher={(cliente) => { setC({ ...c, cliente }); setTela(null); }} />}
       {tela === 'desconto' && <Desconto itens={c.itens.map((i) => { const auto = precoVenda(i.p, i.e, i.quantidade).preco; return { nome: nomeDe(i), bruto: totalDe(i), trava: textoTrava(i.p, reais), folga: folgaDesconto(i.p, { bruto: totalDe(i), cheio: totalItem(Math.max(auto, precoDe(i)), i.quantidade), estoque: paraEstoque(i.e, i.quantidade) }) }; })} subtotal={subtotal} atual={desconto} aoFechar={() => setTela(null)} aoSalvar={(d) => { setC({ ...c, desconto: d }); setTela(null); }} />}
       {tela === 'mais' && <Mais c={c} trava={trava} aoFechar={() => setTela(null)} aoSalvar={(x) => { setC({ ...c, ...x }); setTela(null); }} />}
+      {tela === 'vendedor' && <ConfirmarVendedor atual={c.vendedor_id} padrao={c.pedido?.vendedor ?? c.de ?? eu.nome} indo={mandando} botao={combinar ? 'Confirmar' : 'Confirmar e enviar'} identificar={identificar} aoMudar={(vendedor_id) => setC({ ...c, vendedor_id })} aoFechar={() => setTela(null)} aoConfirmar={() => (combinar ? setTela('pagar') : void mandarJa())} />}
       {tela === 'caixa' && <AbrirCaixa aoFechar={() => setTela(null)} aoAbrir={() => { void cx.refetch(); setTela(null); }} />}
       {tela === 'receita' && <FormReceita itens={comReceita} valores={receitas} cliente={c.cliente} aoFechar={() => setTela(null)} aoSalvar={(r) => { setReceitas(r); setTela(null); avisar('Receita anotada na venda.'); }} />}
       {tela === 'espera' && <Janela titulo="Vendas em espera" aoFechar={() => setTela(null)}><div className="pilha p">{espera.map((e, n) => <div key={e.chave} className="linha fixa"><button className="bt cresce" style={{ justifyContent: 'space-between' }} onClick={() => { setEspera([...espera.filter((x) => x !== e), ...(c.itens.length ? [c] : [])]); setC(e); setReceitas({}); setTela(null); }}><span className="corta">{e.cliente?.nome ?? `Consumidor ${n + 1}`}: {e.itens.map(nomeDe).join(', ')}</span><span className="num">{reais(e.itens.reduce((s, i) => s + totalDe(i), 0))}</span></button><button className="bt leve" aria-label="Descartar" onClick={() => setEspera(espera.filter((x) => x !== e))}><Trash2 size={16} /></button></div>)}{!espera.length && <p className="fraco">Nenhuma venda guardada.</p>}</div></Janela>}
@@ -499,6 +502,19 @@ function Desconto({ subtotal, itens, atual, aoFechar, aoSalvar }: { subtotal: nu
 }
 
 const podeTrocar = (pode: ReturnType<typeof usePode>) => pode('vendas.ver_todas') || pode('vendas.aceitar');
+/** Antes de ir para o caixa: de quem é a venda. Comissão e meta contam para essa pessoa. */
+function ConfirmarVendedor({ atual, padrao, indo, botao, identificar, aoMudar, aoFechar, aoConfirmar }: { atual: number | null; padrao: string; indo: boolean; botao: string; identificar: () => void; aoMudar: (id: number | null) => void; aoFechar: () => void; aoConfirmar: () => void }) {
+  const troca = podeTrocar(usePode());
+  const vs = useDados<{ id: number; nome: string }[]>(troca ? '/vendedores?vende=1' : null).data ?? [];
+  const nome = vs.find((v) => v.id === atual)?.nome ?? padrao;
+  return <JanelaForm titulo="Quem é o vendedor?" aoFechar={aoFechar} gravando={indo} botao={botao} aoGravar={aoConfirmar}>
+    <div className="pilha">
+      <div className="linha fixa" style={{ gap: 14 }}><UserRound size={34} color="var(--verde)" /><div><div style={{ fontSize: 24, fontWeight: 750, lineHeight: 1.2 }}>{nome}</div><span className="fraco">A venda, a meta e a comissão contam para esta pessoa.</span></div></div>
+      {troca ? <div className="jeitos">{vs.map((v) => <button type="button" key={v.id} aria-pressed={v.nome === nome} onClick={() => aoMudar(v.nome === padrao ? null : v.id)}><b>{v.nome}</b></button>)}</div>
+        : <div><button type="button" className="bt" onClick={identificar}>Foi outra pessoa</button><p className="fraco mini" style={{ marginTop: 6 }}>Ela digita o próprio código e a senha.</p></div>}
+    </div>
+  </JanelaForm>;
+}
 function Mais({ c, trava, aoFechar, aoSalvar }: { c: Carrinho; trava: boolean; aoFechar: () => void; aoSalvar: (x: Partial<Carrinho>) => void }) {
   const vs = useDados<{ id: number; nome: string }[]>(podeTrocar(usePode()) ? '/vendedores' : null);
   const { eu } = useSessao();

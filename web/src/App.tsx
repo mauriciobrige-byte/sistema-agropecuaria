@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftRight, BarChart3, Bell, Boxes, CalendarCheck, CheckCheck, ClipboardCheck, ClipboardList, FileInput, FileSpreadsheet, FileText, History, Home, LogOut, Menu, Package, Percent, Receipt, ScanBarcode, ScrollText, Search, Settings, ShieldCheck, ShoppingBasket, Smartphone, Truck, UserCog, Users, Wallet, Warehouse, XCircle, Gauge, Landmark, TrendingDown, ListOrdered, Activity, CalendarRange, Scale } from 'lucide-react';
+import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, BarChart3, Bell, Boxes, CalendarCheck, CheckCheck, ClipboardCheck, ClipboardList, FileInput, FileSpreadsheet, FileText, History, Home, LogOut, Menu, Package, Percent, Receipt, ScanBarcode, ScrollText, Search, Settings, ShieldCheck, ShoppingBasket, Smartphone, Truck, UserCog, Users, Wallet, Warehouse, XCircle, Gauge, Landmark, TrendingDown, ListOrdered, Activity, CalendarRange, Scale } from 'lucide-react';
 import { type ComponentType, type ReactNode, useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
 import type { Permissao } from '../../shared/permissoes.ts';
@@ -22,7 +22,7 @@ import { Entrar, PrimeiroAcesso, TrocarSenha } from './paginas/Entrada.tsx';
 import { Estoque } from './paginas/Estoque.tsx';
 import { FechamentoDia } from './paginas/Fechamento.tsx';
 import { Saude } from './paginas/Saude.tsx';
-import { Caixas, Financeiro, PaginaPrevisao, PaginaResultado } from './paginas/Financeiro.tsx';
+import { Caixas, PaginaContas, PaginaMovimento, PaginaPrevisao, PaginaResultado } from './paginas/Financeiro.tsx';
 import { CurvaAbc } from './paginas/Abc.tsx';
 import { AvisosPreco } from './paginas/Avisos.tsx';
 import { PaginaIA } from './paginas/ChaveIA.tsx';
@@ -75,11 +75,15 @@ const MENU: { nome: string; icone: Item['icone']; abas: Item[] }[] = [
     { para: '/compras', nome: 'Notas de entrada', icone: FileInput, perm: 'compras.gerir', selo: 'notas_autorizar' },
     { para: '/fornecedores', nome: 'Fornecedores', icone: Warehouse, perm: 'compras.gerir' },
   ] },
+  { nome: 'Contas', icone: Receipt, abas: [
+    { para: '/contas-a-pagar', nome: 'Contas a pagar', icone: ArrowUpFromLine, perm: 'financeiro.ver' },
+    { para: '/contas-a-receber', nome: 'Contas a receber', icone: ArrowDownToLine, perm: 'financeiro.ver' },
+    { para: '/movimento', nome: 'Entradas e saídas', icone: ArrowLeftRight, perm: 'financeiro.ver' },
+  ] },
   { nome: 'Gestão', icone: Activity, abas: [
     { para: '/como-vai', nome: 'Como vai a loja', icone: Activity, perm: 'financeiro.ver' },
     { para: '/resultado', nome: 'Resultado do mês', icone: Scale, perm: 'financeiro.ver' },
     { para: '/previsao', nome: 'Previsão de dinheiro', icone: CalendarRange, perm: 'financeiro.ver' },
-    { para: '/financeiro', nome: 'Contas', icone: ArrowLeftRight, perm: 'financeiro.ver' },
     { para: '/conciliacao', nome: 'Conciliação bancária', icone: Landmark, perm: 'financeiro.ver' },
   ] },
   { nome: 'Relatórios', icone: ClipboardList, abas: [
@@ -196,7 +200,7 @@ function Casca() {
             {R('/pagar', 'contas.boletos', <BoletosPagar />)}{R('/clientes', 'clientes.ver', <Clientes />)}{R('/clientes/importar', 'clientes.editar', <Dados fixo="clientes" />)}{R('/clientes/:id', 'clientes.ver', <FichaCliente />)}{R('/boletos', 'clientes.receber', <Boletos />)}{R('/lembretes', 'clientes.ver', <Lembretes />)}
             {R('/produtos', 'produtos.ver', <Produtos />)}{R('/produtos/novo', 'produtos.editar', <FormProduto />)}{R('/produtos/importar', 'produtos.editar', <Dados fixo="produtos" />)}{R('/produtos/repetidos', 'produtos.editar', <Repetidos />)}{R('/produtos/juntar', 'produtos.editar', <Juntar />)}{R('/produtos/:id', 'produtos.ver', <FichaProduto />)}{R('/produtos/:id/movimentacao', 'produtos.ver', <MovimentacaoProduto />)}{R('/produtos/:id/editar', 'produtos.editar', <FormProduto />)}
             {R('/estoque', ['produtos.ver', 'estoque.inventario', 'estoque.divergencias'], <Estoque />)}{R('/contagem', ['estoque.inventario', 'estoque.divergencias'], <ContagemDia />)}{R('/compras', 'compras.gerir', <Compras />)}{R('/compras/nova', 'compras.gerir', <NovaCompra />)}{R('/compras/despesa', 'compras.gerir', <NovaDespesa />)}{R('/fornecedores', 'compras.gerir', <Fornecedores />)}{R('/avisos-preco', 'produtos.ver_custo', <AvisosPreco />)}{R('/promocoes', 'produtos.editar', <Promocoes />)}
-            {R('/financeiro', 'financeiro.ver', <Financeiro />)}{R('/como-vai', 'financeiro.ver', <Saude />)}{R('/resultado', 'financeiro.ver', <PaginaResultado />)}{R('/previsao', 'financeiro.ver', <PaginaPrevisao />)}{R('/conciliacao', 'financeiro.ver', <Conciliacao />)}{R('/credito', 'clientes.limite', <Credito />)}{R('/notas', 'fiscal.emitir', <Notas />)}{R('/notas/nova', 'fiscal.emitir', <EmitirNota />)}{R('/comparar', 'relatorios.ver', <Comparar />)}{R('/abc', 'relatorios.ver', <CurvaAbc />)}{R('/comissoes', 'relatorios.ver', <Comissoes />)}{R('/metas', 'relatorios.ver', <PaginaMetas />)}{R('/receituario', 'receitas.ver', <Relatorio fixo="controlados" />)}{R('/relatorios', 'relatorios.ver', <Relatorios />)}{R('/relatorios/:nome', ['relatorios.ver', 'auditoria.ver'], <Relatorio />)}
+            {R('/contas-a-pagar', 'financeiro.ver', <PaginaContas key="pagar" tipo="pagar" />)}{R('/contas-a-receber', 'financeiro.ver', <PaginaContas key="receber" tipo="receber" />)}{R('/movimento', 'financeiro.ver', <PaginaMovimento />)}<Route path="/financeiro" element={<Navigate to="/contas-a-pagar" replace />} />{R('/como-vai', 'financeiro.ver', <Saude />)}{R('/resultado', 'financeiro.ver', <PaginaResultado />)}{R('/previsao', 'financeiro.ver', <PaginaPrevisao />)}{R('/conciliacao', 'financeiro.ver', <Conciliacao />)}{R('/credito', 'clientes.limite', <Credito />)}{R('/notas', 'fiscal.emitir', <Notas />)}{R('/notas/nova', 'fiscal.emitir', <EmitirNota />)}{R('/comparar', 'relatorios.ver', <Comparar />)}{R('/abc', 'relatorios.ver', <CurvaAbc />)}{R('/comissoes', 'relatorios.ver', <Comissoes />)}{R('/metas', 'relatorios.ver', <PaginaMetas />)}{R('/receituario', 'receitas.ver', <Relatorio fixo="controlados" />)}{R('/relatorios', 'relatorios.ver', <Relatorios />)}{R('/relatorios/:nome', ['relatorios.ver', 'auditoria.ver'], <Relatorio />)}
             {R('/ia', 'config.gerir', <PaginaIA />)}{R('/usuarios', 'usuarios.gerir', <Usuarios />)}{R('/seguranca', ['auditoria.ver', 'relatorios.ver'], <Seguranca />)}<Route path="/conectar" element={<Conectar />} />{R('/auditoria', 'auditoria.ver', <Auditoria />)}{R('/configuracoes', ['config.gerir', 'config.backup'], <Configuracoes />)}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

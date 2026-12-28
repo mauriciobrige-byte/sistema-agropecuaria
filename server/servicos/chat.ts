@@ -1,3 +1,4 @@
+import { lembreteBoletos } from './lembrete.ts';
 import type { Linha } from '../banco.ts';
 import { montarUsuario, SQL_USUARIO } from '../autenticacao.ts';
 import { agora, hoje, type Contexto, Erro, naoAchou, type Usuario } from '../nucleo.ts';
@@ -27,7 +28,7 @@ export function avisos(c: Contexto) {
   const lado = ladoDe(c.usuario);
   const diretas = c.bd.todos(`SELECT m.de_id AS pessoa_id, u.nome AS autor, COUNT(*) AS n, MAX(m.id) AS ultima FROM recados m JOIN usuarios u ON u.id = m.de_id WHERE m.respondida = 0 AND m.para_id = ? AND u.ativo = 1 GROUP BY m.de_id ORDER BY ultima`, c.usuario.id)
     .map((p) => ({ ...p, ...c.bd.um('SELECT texto, quando FROM recados WHERE id = ?', p.ultima) })) as Linha[];
-  if (!lado) return { lado, destaque: false, pendentes: [], diretas, a_aceitar: 0, voltaram: 0, esquecidas: 0 };
+  if (!lado) return { lado, destaque: false, pendentes: [], diretas, a_aceitar: 0, voltaram: 0, esquecidas: 0, boletos: lembreteBoletos(c) };
   const pendentes = c.bd.todos(`SELECT m.vendedor_id, v.nome AS vendedor, COUNT(*) AS n, MAX(m.id) AS ultima FROM mensagens m JOIN usuarios v ON v.id = m.vendedor_id WHERE m.respondida = 0 AND m.do_caixa = ? AND v.ativo = 1 ${lado === 'vendedor' ? `AND m.vendedor_id = ${c.usuario.id}` : ''} GROUP BY m.vendedor_id ORDER BY ultima`, daVez(lado))
     .map((p) => ({ ...p, ...c.bd.um('SELECT m.texto, m.quando, m.venda_id, (SELECT status FROM vendas WHERE id = m.venda_id) AS venda_status, a.nome AS autor FROM mensagens m JOIN usuarios a ON a.id = m.autor_id WHERE m.id = ?', p.ultima) })) as Linha[];
   // Quem está com o caixa aberto é avisado em destaque; o dono, na sala dele, só vê o contador. Sem caixa aberto, avisa todos deste lado.
@@ -36,7 +37,7 @@ export function avisos(c: Contexto) {
     lado, destaque: !abertos.length || abertos.includes(c.usuario.id), pendentes, diretas,
     a_aceitar: lado === 'caixa' ? c.bd.valor(`SELECT COUNT(*) FROM vendas WHERE status = 'aguardando'`) : 0,
     voltaram: lado === 'vendedor' ? c.bd.valor(`SELECT COUNT(*) FROM vendas WHERE status = 'recusada' AND vendedor_id = ?`, c.usuario.id) : 0,
-    esquecidas: esquecidas(c, lado),
+    esquecidas: esquecidas(c, lado), boletos: lembreteBoletos(c),
   };
 }
 

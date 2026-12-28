@@ -1,14 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, MessageCircle, SendHorizontal, ShoppingBasket, X } from 'lucide-react';
+import { ChevronLeft, MessageCircle, ScanBarcode, SendHorizontal, ShoppingBasket, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
-import { dataHoraBr } from '../../../shared/numeros.ts';
+import { dataHoraBr, reais } from '../../../shared/numeros.ts';
 import { api } from '../lib/api.ts';
+import { EnviarBoletos } from '../paginas/Pagar.tsx';
 import { avisarErro, Janela, useDados, Vazio } from './base.tsx';
 
 type Pendente = { vendedor_id: number; vendedor: string; autor: string; n: number; ultima: number; texto: string; quando: string; venda_id: number | null; venda_status: string | null };
 type Direta = { pessoa_id: number; autor: string; n: number; ultima: number; texto: string; quando: string };
-export type DadosAvisos = { lado: 'caixa' | 'vendedor' | null; destaque: boolean; pendentes: Pendente[]; diretas: Direta[]; a_aceitar: number; voltaram: number; esquecidas: number };
+export type DadosAvisos = { lado: 'caixa' | 'vendedor' | null; destaque: boolean; pendentes: Pendente[]; diretas: Direta[]; a_aceitar: number; voltaram: number; esquecidas: number; boletos: { hora: string; n: number; total: number } | null };
 /** `lista`: escolher com quem falar. `pessoa_id`: conversa direta. Sem os dois: a conversa com o caixa. */
 type Alvo = { vendedor_id?: number | null; venda_id?: number | null; pessoa_id?: number; lista?: boolean };
 
@@ -64,8 +65,10 @@ export function Chat() {
   }, [d, ultima, espera, direta]);
   const [naTela, setNaTela] = useState<number | null>(null);
   useEffect(() => { ouvirVenda = setNaTela; return () => { ouvirVenda = null; }; }, []);
+  const boletos = !!d?.boletos;
+  useEffect(() => { if (boletos) tocar(); }, [boletos]);
   // Quem está em outra aba ou programa vê o número no título da janela.
-  useEffect(() => { const t = document.title.replace(/^\(\d+\) /, ''); document.title = total + espera ? `(${total + espera}) ${t}` : t; }, [total, espera, pathname]);
+  useEffect(() => { const t = document.title.replace(/^\(\d+\) /, ''); const n = total + espera + (boletos ? 1 : 0); document.title = n ? `(${n}) ${t}` : t; }, [total, espera, boletos, pathname]);
   if (!d || pathname.startsWith('/imprimir')) return null;
   const atualizar = () => { void qc.invalidateQueries({ predicate: (q) => /^\/(avisos|chat)/.test(String(q.queryKey[0])) }); };
   const adiar = (p: Pendente) => { setAdiados((a) => ({ ...a, [p.vendedor_id]: p.ultima })); setTimeout(() => setAdiados((a) => { const { [p.vendedor_id]: _, ...r } = a; return r; }), 120_000); };
@@ -76,7 +79,8 @@ export function Chat() {
   const pilula = d.lado === 'caixa' && d.destaque && espera > vistas && pathname !== '/aceites' && !search.includes('pedido=');
   return (
     <>
-      {(cartoes.length > 0 || diretas.length > 0 || pilula) && <div className={`flutua ${pathname === '/vender' ? 'na-venda' : ''}`}>
+      {(cartoes.length > 0 || diretas.length > 0 || pilula || d.boletos) && <div className={`flutua ${pathname === '/vender' ? 'na-venda' : ''}`}>
+        {d.boletos && <CartaoBoletos b={d.boletos} aoMudar={atualizar} />}
         {pilula && <div className="espera"><ShoppingBasket size={20} /><Link to="/aceites" className="cresce">{espera} {espera === 1 ? 'venda esperando' : 'vendas esperando'} você aceitar{d.esquecidas > 0 && `, ${d.esquecidas} de outro dia`}</Link><button className="bt leve p" aria-label="Lembrar depois" onClick={() => setVistas(espera)}><X size={16} /></button></div>}
         {diretas.slice(0, 3).map((p) => <CartaoChat key={`d${p.pessoa_id}`} p={{ ...p, vendedor_id: 0, vendedor: p.autor, venda_id: null, venda_status: null }} pessoa={p.pessoa_id} lado="caixa" aoMudar={atualizar} aoAdiar={() => adiarDireta(p)} />)}
         {cartoes.slice(0, 3).map((p) => <CartaoChat key={p.vendedor_id} p={p} lado={d.lado!} aoMudar={atualizar} aoAdiar={() => adiar(p)} />)}
@@ -174,4 +178,15 @@ function Conversa({ lado, alvo, aoFechar, aoMudar, voltar, pendente }: { lado: '
       </div>
     </Janela>
   );
+}
+
+/** O lembrete que a própria pessoa marcou em Boletos a pagar. Só sai quando ela responde. */
+function CartaoBoletos({ b, aoMudar }: { b: { hora: string; n: number; total: number }; aoMudar: () => void }) {
+  const [indo, setIndo] = useState(false);
+  const responder = async (adiar?: number) => { setIndo(true); try { await api('POST', '/pagar/lembrete/responder', { adiar }); aoMudar(); } catch (e) { avisarErro(e); } finally { setIndo(false); } };
+  return <section className="recado" aria-label="Lembrete dos boletos" onKeyDown={(e) => e.stopPropagation()}>
+    <header><ScanBarcode size={18} /><b className="cresce">Enviar os boletos do dia</b><span className="num mini">{b.hora}</span></header>
+    <p role="alert">{b.n === 1 ? 'Há 1 boleto' : `Há ${b.n} boletos`} para pagar hoje, no total de <b className="num">{reais(b.total)}</b>.</p>
+    <div className="linha"><Link className="bt p pri" to="/pagar">Ver boletos</Link><EnviarBoletos p="p" /><button className="bt p" disabled={indo} onClick={() => void responder()}>Já enviei</button><button className="bt p leve" disabled={indo} onClick={() => void responder(10)}>Lembrar em 10 min</button></div>
+  </section>;
 }

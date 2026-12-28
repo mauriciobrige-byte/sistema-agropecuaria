@@ -323,6 +323,18 @@ export function listaPedidos(c: Contexto, fechados = false) {
     LEFT JOIN fornecedores f ON f.id = (SELECT fp.fornecedor_id FROM fornecedor_produtos fp WHERE fp.produto_id = p.id ORDER BY fp.ultima_compra DESC LIMIT 1)
     WHERE x.status ${fechados ? `IN ('recebido','cancelado') ORDER BY x.fechado_em DESC LIMIT 200` : `IN ('sinalizado','pedido') ORDER BY x.urgente DESC, x.id`}`);
 }
+/** A caixinha na frente do produto: marcado, já foi pedido ao fornecedor. Se ainda não estava na lista, entra. */
+export function marcarPedido(c: Contexto, d: { produto_id: number; quantidade: number; pedido: boolean }) {
+  c.exigir('compras.gerir');
+  c.bd.transacao(() => {
+    const x = c.bd.um(`SELECT id, status FROM pedidos_estoque WHERE produto_id = ? AND status IN ('sinalizado','pedido')`, d.produto_id);
+    if (!d.pedido) { if (x?.status === 'pedido') mudarPedido(c, [x.id], 'sinalizado'); return; }
+    if (x?.status === 'pedido') return;
+    if (!d.quantidade) throw new Erro('Informe a quantidade pedida.');
+    if (x) c.bd.atualizar('pedidos_estoque', x.id, { quantidade: d.quantidade });
+    mudarPedido(c, [x ? x.id : sinalizar(c, d)], 'pedido');
+  });
+}
 export function mudarPedido(c: Contexto, ids: number[], status: 'sinalizado' | 'pedido' | 'cancelado') {
   if (status === 'cancelado' && !c.pode('compras.gerir')) c.exigir('estoque.ajustar');
   if (status !== 'cancelado') c.exigir('compras.gerir');

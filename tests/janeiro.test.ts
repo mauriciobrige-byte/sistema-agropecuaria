@@ -1,3 +1,5 @@
+import { somaDias } from '../shared/numeros.ts';
+import { lembreteBoletos, marcarHora, responderLembrete } from '../server/servicos/lembrete.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { precoVenda, quantidadePorValor } from '../shared/regras.ts';
@@ -673,4 +675,94 @@ test('com o caixa fechado dá para vender, mas só recebe depois de abrir', asyn
   assert.equal((await recebe()).status, 200);
   assert.deepEqual([l.p(p).estoque, l.bd.valor('SELECT caixa_id FROM vendas WHERE id = ?', v.id)], [7000, cx]);
   l.conferir();
+});
+
+test('confirmação do vendedor: a lista só traz quem vende, e a venda enviada fica no nome escolhido', async () => {
+  const l = loja();
+  const p = l.prod({ preco: 1000 }, 9000, 500);
+  const bruno = usuario(l.bd, 'Bruno', 'Vendedor'), fin = usuario(l.bd, 'Fábio', 'Financeiro');
+  const a = await api(l.bd), c = await a.entrar(usuario(l.bd, 'Ana', 'Caixa').codigo), b = await a.entrar(bruno.codigo);
+  const nomes = (await a.chamar('GET', '/vendedores?vende=1', undefined, c)).j.map((x: Linha) => x.nome);
+  assert.deepEqual(nomes, ['Ana', 'Bruno', 'Dono']);
+  assert.equal((await a.chamar('GET', '/vendedores?vende=1', undefined, b)).status, 403);
+  const corpo = { itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [] };
+  const v = (await a.chamar('POST', '/vendas', { ...corpo, vendedor_id: bruno.id }, c)).j.id;
+  assert.equal(l.bd.valor('SELECT vendedor_id FROM vendas WHERE id = ?', v), bruno.id);
+  // O vendedor não lança no nome de outro sem a senha dele.
+  assert.equal((await a.chamar('POST', '/vendas', { ...corpo, vendedor_id: fin.id }, b)).status, 403);
+});
+
+test('lembrete dos boletos: na hora de cada um, só com boleto em aberto, adia e para quando já enviou', async () => {
+  const l = loja();
+  const ana = new Contexto(l.bd, usuario(l.bd, 'Ana', 'Caixa'));
+  const as = (h: string) => lembreteBoletos(ana, `${hoje()} ${h}:00`);
+  marcarHora(ana, '15:00');
+  assert.equal(as('15:30'), null); // sem boleto, não incomoda
+  const forn = l.bd.inserir('fornecedores', { nome: 'Nutri', busca: 'nutri', criado_em: hoje() });
+  const t = l.bd.inserir('titulos', { tipo: 'pagar', descricao: 'Boleto Nutri', fornecedor_id: forn, valor: 25_000, vencimento: hoje(), emissao: hoje(), criado_em: hoje() });
+  assert.equal(as('14:59'), null);
+  assert.deepEqual(as('15:00'), { hora: '15:00', n: 1, total: 25_000 });
+  assert.equal(lembreteBoletos(l.dono, `${hoje()} 16:00:00`), null); // cada pessoa marca o seu
+  assert.throws(() => marcarHora(ana, '25:00'), /hora/);
+  responderLembrete(ana);
+  assert.equal(as('18:00'), null);
+  marcarHora(ana, '15:00'); // marcar de novo religa
+  l.bd.exec('UPDATE lembretes_boletos SET adiado_ate = ?', `${hoje()} 15:10:00`);
+  assert.deepEqual([as('15:09'), as('15:10')?.n], [null, 1]);
+  l.bd.exec(`UPDATE titulos SET status = 'pago', pago = valor WHERE id = ?`, t);
+  assert.equal(as('16:00'), null);
+  const a = await api(l.bd), v = await a.entrar(usuario(l.bd, 'Bruno', 'Vendedor').codigo);
+  assert.equal((await a.chamar('PUT', '/pagar/lembrete', { hora: '10:00' }, v)).status, 403);
+  assert.equal((await a.chamar('GET', '/avisos', undefined, v)).j.boletos, null);
+});
+
+test('caixinha do que já foi pedido: marca, desmarca, guarda urgência e recado, e só quem compra mexe', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Sal' }, 0, 500), q = l.prod({ nome: 'Milho' }, 0, 500);
+  const vivo = (id: number) => l.bd.um(`SELECT status, quantidade, urgente, obs, pedido_por FROM pedidos_estoque WHERE produto_id = ? AND status IN ('sinalizado','pedido')`, id);
+  estoque.sinalizar(l.dono, { produto_id: p, quantidade: 5000, urgente: true, obs: 'cliente esperando' });
+  estoque.marcarPedido(l.dono, { produto_id: p, quantidade: 5000, pedido: true });
+  assert.deepEqual({ ...vivo(p) }, { status: 'pedido', quantidade: 5000, urgente: 1, obs: 'cliente esperando', pedido_por: l.dono.usuario.id });
+  estoque.marcarPedido(l.dono, { produto_id: p, quantidade: 5000, pedido: false });
+  assert.deepEqual([vivo(p)!.status, vivo(p)!.pedido_por], ['sinalizado', null]);
+  // Direto do estoque baixo, sem ter sinalizado antes.
+  estoque.marcarPedido(l.dono, { produto_id: q, quantidade: 8000, pedido: true });
+  assert.deepEqual([vivo(q)!.status, vivo(q)!.quantidade], ['pedido', 8000]);
+  assert.throws(() => estoque.marcarPedido(new Contexto(l.bd, usuario(l.bd, 'Bruno', 'Vendedor')), { produto_id: q, quantidade: 1, pedido: false }));
+});
+
+test('contas: cadastrar a pagar e a receber, com empresa nova, parcelas, boleto do cliente, alterar e excluir', async () => {
+  const l = loja();
+  const a = await api(l.bd), d = await a.entrar(l.dono.usuario.codigo), v = await a.entrar(usuario(l.bd, 'Bruno', 'Vendedor').codigo);
+  const cat = (n: string) => l.bd.valor('SELECT id FROM categorias_fin WHERE nome = ?', n);
+  const nova = (x: object) => a.chamar('POST', '/titulos', { vencimento: somaDias(hoje(), 10), valor: 10_000, ...x }, d);
+  const conta = (id: number) => l.bd.um('SELECT * FROM titulos WHERE id = ?', id)!;
+  const pagar = { tipo: 'pagar', descricao: 'Conta de luz', categoria_id: cat('Energia, água e internet') };
+  assert.equal((await a.chamar('POST', '/titulos', { ...pagar, vencimento: hoje(), valor: 1 }, v)).status, 403);
+  // Empresa nova nasce uma vez só, mesmo escrita diferente.
+  const p1 = (await nova({ ...pagar, empresa: 'Celpe Energia', recorrente: true })).j.id, p2 = (await nova({ ...pagar, empresa: ' celpe energia' })).j.id;
+  assert.ok(conta(p1).fornecedor_id); assert.equal(conta(p1).fornecedor_id, conta(p2).fornecedor_id);
+  assert.notEqual((await nova({ ...pagar, categoria_id: cat('Outras receitas') })).status, 200);
+  // Conta mensal: desfazer e pagar de novo não cria duas do mês seguinte.
+  const quita = { principal: 10_000, forma: 'pix', data: hoje() };
+  const mensais = () => l.bd.valor(`SELECT COUNT(*) FROM titulos WHERE recorrente = 1 AND fornecedor_id = ?`, conta(p1).fornecedor_id);
+  for (const u of ['baixar', 'estornar', 'baixar']) assert.equal((await a.chamar('POST', `/titulos/${p1}/${u}`, u === 'baixar' ? quita : {}, d)).status, 200);
+  assert.equal(mensais(), 2);
+  // A receber de cliente, em parcelas, com um boleto para cada.
+  const cli = l.bd.inserir('clientes', { nome: 'José', busca: 'jose', doc: '52998224725', criado_em: hoje() }), sem = l.bd.inserir('clientes', { nome: 'Sem doc', busca: 'sem doc', criado_em: hoje() });
+  const receber = { tipo: 'receber', descricao: 'Aluguel do pulverizador', categoria_id: cat('Outras receitas'), boleto: true };
+  const antes = l.bd.valor('SELECT COUNT(*) FROM titulos');
+  const ruim = await nova({ ...receber, cliente_id: sem, parcelas: 2 });
+  assert.match(ruim.j.erro, /CPF/); assert.equal(l.bd.valor('SELECT COUNT(*) FROM titulos'), antes); // sem CPF, nada fica pela metade
+  const r = (await nova({ ...receber, cliente_id: cli, parcelas: 3 })).j;
+  assert.equal(r.boletos.length, 3);
+  await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(l.bd.valor(`SELECT COUNT(*) FROM boletos WHERE cliente_id = ? AND status = 'registrado'`, cli), 3);
+  assert.match((await a.chamar('PUT', `/titulos/${r.id}`, { valor: 5_000 }, d)).j.erro, /boleto/);
+  assert.equal((await a.chamar('PUT', `/titulos/${r.id}`, { descricao: 'Aluguel do trator' }, d)).status, 200);
+  assert.equal((await a.chamar('PUT', `/titulos/${p2}`, { valor: 12_345, vencimento: hoje() }, d)).status, 200);
+  assert.deepEqual([conta(r.id).descricao, conta(p2).valor, conta(p2).vencimento], ['Aluguel do trator', 12_345, hoje()]);
+  assert.equal((await a.chamar('POST', `/titulos/${r.id}/cancelar`, {}, d)).status, 200);
+  await a.chamar('GET', '/boletos', undefined, d);
+  assert.equal(l.bd.valor('SELECT status FROM boletos WHERE titulo_id = ?', r.id) as unknown, 'cancelando');
 });

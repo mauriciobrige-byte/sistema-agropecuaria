@@ -11,8 +11,8 @@ import { usePode } from '../lib/sessao.tsx';
 const REGRAS: Record<TipoDado, { ver: Permissao; editar: Permissao; importa: string; exporta: string; volta: string }> = {
   clientes: { ver: 'clientes.ver', editar: 'clientes.editar', volta: '/clientes', importa: 'Quem já está cadastrado (mesmo CPF ou CNPJ, ou mesmo nome e telefone) fica como está.', exporta: 'Cadastro completo. O que cada cliente deve sai em Contas a receber.' },
   produtos: { ver: 'produtos.ver', editar: 'produtos.editar', volta: '/produtos', importa: 'Produto que já existe (mesmo código ou código de barras) é atualizado, sem mexer no estoque nem nas embalagens dele.', exporta: 'Preços, custo, estoque, embalagens e dados fiscais.' },
-  pagar: { ver: 'financeiro.ver', editar: 'financeiro.editar', volta: '/financeiro', importa: 'Entra só o que falta pagar. Conta paga ou repetida é ignorada, e fornecedor novo é cadastrado.', exporta: 'Boletos e contas dos fornecedores, com vencimento e código do boleto.' },
-  receber: { ver: 'financeiro.ver', editar: 'financeiro.editar', volta: '/financeiro', importa: 'Entra só o que falta receber. Importe os clientes antes: a conta é ligada ao cadastro pelo CPF, CNPJ ou nome.', exporta: 'O que os clientes devem, parcela por parcela.' },
+  pagar: { ver: 'financeiro.ver', editar: 'financeiro.editar', volta: '/contas-a-pagar', importa: 'Entra só o que falta pagar. Conta paga ou repetida é ignorada, e fornecedor novo é cadastrado.', exporta: 'Boletos e contas dos fornecedores, com vencimento e código do boleto.' },
+  receber: { ver: 'financeiro.ver', editar: 'financeiro.editar', volta: '/contas-a-receber', importa: 'Entra só o que falta receber. Importe os clientes antes: a conta é ligada ao cadastro pelo CPF, CNPJ ou nome.', exporta: 'O que os clientes devem, parcela por parcela.' },
 };
 const FORMATO: Partial<Record<TipoCel, [number, number]>> = { dinheiro: [100, 2], custo: [10_000, 4], qtd: [1000, 3] };
 const paraTexto = (tipo: TipoCel | undefined, v: unknown) => {

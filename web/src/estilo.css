@@ -313,3 +313,6 @@ body:has(.veu) .flutua .espera { display: none; }
 .abas-grupo a { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 8px 14px; border-radius: 99px; border: 1px solid var(--linha2); background: var(--papel); color: var(--tinta); text-decoration: none; font-size: 14.5px; }
 .abas-grupo a:hover { border-color: var(--verde); } .abas-grupo a.active { background: var(--verde); border-color: var(--verde); color: #fff; font-weight: 600; }
 .lateral a.item { padding: 9px 10px; }
+
+.caixinha { width: 22px; height: 22px; accent-color: var(--verde); cursor: pointer; vertical-align: middle; } .caixinha:disabled { cursor: default; }
+tr.ja-pedido td { background: var(--verde-claro); }

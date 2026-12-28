@@ -75,8 +75,10 @@ export function rotasAcesso({ app, bd, rota, ia }: Rotas) {
     return { passe, id: u.id, nome: u.nome, permissoes: [...u.permissoes], desconto_max: u.desconto_max };
   }, z.object({ codigo: curto.max(60), senha }));
   rota('GET', '/autorizadores/:permissao', null, ({ p }) => ({ permissao: nomePermissao(p.permissao!), usuarios: quemPodeAutorizar(bd, p.permissao!) }));
-  rota('GET', '/vendedores', null, ({ c }) => {
+  /** `vende`: só quem pode vender hoje. */
+  rota('GET', '/vendedores', null, ({ c, q }) => {
     if (!c.pode('relatorios.ver') && !c.pode('vendas.aceitar')) c.exigir('vendas.ver_todas');
+    if (q.vende === '1') return bd.todos(`${SQL_USUARIO} WHERE u.ativo = 1 ORDER BY u.nome`).map(montarUsuario).filter((u) => u.permissoes.has('vendas.criar')).map((u) => ({ id: u.id, nome: u.nome }));
     return bd.todos('SELECT id, nome FROM usuarios WHERE ativo = 1 ORDER BY nome');
   });
 

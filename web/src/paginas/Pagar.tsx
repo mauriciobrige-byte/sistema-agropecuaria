@@ -1,4 +1,4 @@
-import { Check, Copy, Plus } from 'lucide-react';
+import { Bell, Check, Copy, MessageCircle, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { dataBr, reais } from '../../../shared/numeros.ts';
@@ -17,7 +17,8 @@ export function BoletosPagar() {
   const total = q.data?.reduce((s, x) => s + (ver === 'pagos' ? x.valor : x.saldo), 0) ?? 0;
   const atrasados = ver === 'hoje' ? q.data?.filter((x) => x.vencimento < h).length ?? 0 : 0;
   return (
-    <Pagina titulo="Boletos a pagar" sub="Boletos das empresas que a loja compra ou contrata." acoes={<button className="bt pri" onClick={() => setNovo(true)}><Plus size={16} />Cadastrar boleto</button>}>
+    <Pagina titulo="Boletos a pagar" sub="Boletos das empresas que a loja compra ou contrata." acoes={<><EnviarBoletos /><button className="bt pri" onClick={() => setNovo(true)}><Plus size={16} />Cadastrar boleto</button></>}>
+      <Lembrete />
       <div><Segmento valor={ver} aoMudar={(v) => setPs(v === 'hoje' ? {} : { ver: v })} opcoes={[['hoje', 'Para pagar hoje'], ['proximos', 'Próximos'], ['pagos', 'Pagos nos últimos 30 dias']]} /></div>
       {atrasados > 0 && <Faixa tipo="ruim">{atrasados === 1 ? '1 boleto está atrasado' : `${atrasados} boletos estão atrasados`}. Pode ter multa e juros: confira o valor no aplicativo do banco.</Faixa>}
       <Estado q={q}><section className="cartao">{q.data?.length ? <Tabela><table><thead><tr><th>Vencimento</th><th>Empresa</th><th>Boleto</th><th className="dir">Valor</th><th /></tr></thead><tbody>
@@ -57,4 +58,24 @@ function Pago({ x, aoFechar }: { x: any; aoFechar: () => void }) {
         {d.forma === 'dinheiro' && <Marcar valor={d.do_caixa} aoMudar={(do_caixa) => setD({ ...d, do_caixa })} dica="Sai do seu caixa aberto e aparece no fechamento.">O dinheiro saiu da gaveta do caixa</Marcar>}</div>
     </JanelaForm>
   );
+}
+
+/** A lista de hoje pronta no WhatsApp: a pessoa escolhe para quem mandar. */
+export function EnviarBoletos({ p = '' }: { p?: string }) {
+  const l = useDados<any[]>('/pagar/boletos?ver=hoje').data ?? [];
+  if (!l.length) return null;
+  const texto = `Boletos para pagar hoje, ${dataBr(hojeIso())}:\n\n${l.map((x, i) => `${i + 1}. ${x.empresa ?? x.descricao}: ${reais(x.saldo)}${x.vencimento < hojeIso() ? ` (venceu em ${dataBr(x.vencimento)})` : ''}${x.codigo_barras ? `\n${x.codigo_barras}` : ''}`).join('\n\n')}\n\nTotal: ${reais(l.reduce((s, x) => s + x.saldo, 0))}`;
+  return <a className={`bt ${p}`} target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(texto)}`}><MessageCircle size={16} />Enviar os de hoje</a>;
+}
+/** Cada pessoa marca a própria hora. */
+function Lembrete() {
+  const q = useDados<{ hora: string | null }>('/pagar/lembrete');
+  const [h, setH] = useState<string | null>(null);
+  const g = useGravar(null, () => setH(null));
+  if (!q.data) return null;
+  const hora = h ?? q.data.hora ?? '';
+  const salvar = (v: string | null) => g.mutate(['PUT', '/pagar/lembrete', { hora: v }], { onSuccess: () => avisar(v ? `Combinado. Aviso todo dia às ${v}, se houver boleto em aberto.` : 'Lembrete desligado.') });
+  return <section className="cartao dentro linha"><Bell size={20} color="var(--verde)" /><span className="cresce" style={{ minWidth: 220 }}><b>Me lembrar de enviar os boletos do dia</b><div className="mini fraco">{q.data.hora ? `Ligado para as ${q.data.hora}. O aviso aparece em qualquer tela do sistema aberta no seu acesso.` : 'Marque a hora. O aviso aparece na tela, com som, só nos dias em que houver boleto.'}</div></span>
+    <input type="time" className="ent" style={{ width: 130 }} aria-label="Hora do lembrete" value={hora} onChange={(e) => setH(e.target.value)} />
+    <button className="bt pri" disabled={!hora || hora === q.data.hora || g.isPending} onClick={() => salvar(hora)}>Marcar</button>{q.data.hora && <button className="bt leve" disabled={g.isPending} onClick={() => salvar(null)}>Desligar</button>}</section>;
 }

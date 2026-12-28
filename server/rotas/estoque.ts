@@ -39,6 +39,7 @@ export function rotasEstoque({ bd, rota, ia, fiscal }: Rotas) {
   rota('GET', '/pedidos-estoque', 'produtos.ver', ({ c, q }) => estoque.listaPedidos(c, q.fechados === '1'));
   rota('POST', '/pedidos-estoque', null, ({ c, corpo }) => bd.transacao(() => ({ ids: corpo.itens.map((i) => estoque.sinalizar(c, i)) })),
     z.object({ itens: z.array(z.object({ produto_id: int, quantidade: pos, urgente: z.boolean().optional(), obs: curto.nullish() })).min(1).max(500) }));
+  rota('POST', '/pedidos-estoque/marcar', 'compras.gerir', ({ c, corpo }) => estoque.marcarPedido(c, corpo), z.object({ produto_id: int, quantidade: pos, pedido: z.boolean() }));
   rota('PUT', '/pedidos-estoque', null, ({ c, corpo }) => estoque.mudarPedido(c, corpo.ids, corpo.status), z.object({ ids: z.array(int).min(1).max(500), status: z.enum(['sinalizado', 'pedido', 'cancelado']) }));
 
   /* Conferência rotativa */

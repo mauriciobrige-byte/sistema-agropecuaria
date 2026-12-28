@@ -54,7 +54,7 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 | Boletos | Emissão pelo Asaas a partir da venda, da ficha do cliente ou em lote, envio pelo WhatsApp, baixa automática quando o cliente paga, cancelamento automático se ele pagar na loja |
 | Estoque | Um cadastro em KG ou UN vendido solto, em saco, fardo ou caixa, com baixa proporcional, validade, estoque baixo, lista de **produtos a pedir** que o estoquista sinaliza e quem compra envia ao fornecedor (sai sozinha quando a nota entra), custo médio, sugestão de compra com pedido pelo WhatsApp, perdas, **conferência diária às cegas** dos produtos com mais risco de desvio, inventário por categoria no celular |
 | Notas de entrada | Mercadoria pelo XML da nota ou digitada, e notas de despesa que vão direto para contas a pagar. Do XML saem produtos, lote, custo com IPI, ST e frete, conversão de fardo em unidade e parcelas |
-| Financeiro | Contas a pagar e receber, leitura do código de barras dos boletos de fornecedores, contas mensais, entradas e saídas, previsão de caixa, resultado do mês, sangria e suprimento |
+| Financeiro | Menu **Contas**, com **Contas a pagar** e **Contas a receber**: cadastrar, alterar, dar baixa, parcelar, repetir todo mês e enviar o boleto de cobrança ao cliente. Também tem leitura do código de barras dos boletos de fornecedores, contas mensais, entradas e saídas, previsão de caixa, resultado do mês, sangria e suprimento |
 | Fechamento | Abertura com troco, **fechamento parcial** a qualquer hora, fechamento às cegas, relatório do fim do dia por caixa e da loja inteira, relatório de cancelamentos |
 | Fiscal | NFC-e e NF-e de venda, NF-e sem venda (devolução ao fornecedor, brinde, conserto, demonstração), devolução, cancelamento, carta de correção, inutilização, XML do mês para o contador |
 | Gestão | Painel, comparativo de vendas mês a mês e ano a ano em tabela e gráfico, comissões e **meta mensal** por pessoa, relatórios com exportação para Excel, curva ABC, entregas, promoções, atacado |
@@ -95,7 +95,7 @@ Ao concluir a venda, na lista de vendas do caixa e na tela da venda há dois bot
 
 ## Aceite de vendas pelo caixa
 
-A tela **Vender** só **envia** a venda para o caixa, seja quem for: vendedor, caixa ou dono. Ela não sai do estoque, não entra no caixa e não aparece em relatório até o caixa receber. Em **Caixa > Vendas a aceitar**, cada venda tem **Receber**, **Não receber** e **Liberar edição**. Venda sem cliente escolhido sai como **Consumidor**.
+A tela **Vender** só **envia** a venda para o caixa, seja quem for: vendedor, caixa ou dono. Ela não sai do estoque, não entra no caixa e não aparece em relatório até o caixa receber. Em **Caixa > Vendas a aceitar**, cada venda tem **Receber**, **Não receber** e **Liberar edição**. Venda sem cliente escolhido sai como **Consumidor**. Antes de enviar, a tela mostra **Quem é o vendedor?** para confirmar: quem recebe no caixa escolhe na lista; o vendedor confirma o próprio nome, ou a outra pessoa digita o código e a senha dela.
 
 **Um caixa por vez:** com o caixa aberto por uma pessoa, ninguém abre outro. Dono e gerente que receberem uma venda lançam nesse mesmo caixa.
 
@@ -125,7 +125,9 @@ A contagem é às cegas: o valor esperado só aparece depois. Cada conferência 
 
 **Boleto e carteira:** toda venda a prazo gera o boleto de cada parcela e manda para o Asaas. O cliente precisa ter CPF ou CNPJ.
 
-**Boletos das empresas:** em **Boletos a pagar**, quem está no caixa cadastra, vê os do dia e anota o pagamento.
+**Boletos das empresas:** em **Boletos a pagar**, quem está no caixa cadastra, vê os do dia e anota o pagamento. Ali cada pessoa marca a hora em que quer ser lembrada de enviar os boletos do dia: o aviso aparece na tela, com som, em qualquer página do sistema, só nos dias em que houver boleto em aberto. **Enviar os de hoje** abre o WhatsApp com a lista, os valores e os códigos.
+
+**Já pedi:** em **Estoque baixo** e em **Produtos a pedir**, a caixinha na frente de cada produto marca o que já foi pedido ao fornecedor. Quando a mercadoria entra, o item sai da lista sozinho.
 
 **Nota fiscal em 2027 (reforma tributária):** o sistema segue o regime da loja, em Configurações, aba Loja.
 - *Regime normal:* CBS de 10,4% e IBS de 0,1% a partir de 01/01/2027, com 60% de redução nos insumos agropecuários. PIS e Cofins saem zerados. O preço da prateleira é o total que o cliente paga; o imposto é separado de dentro dele.
