@@ -16,7 +16,7 @@ import { conferir, fechar, marcar, relatorioCaixa } from '../server/servicos/fec
 import { Fiscal, Focus, montarNota } from '../server/servicos/fiscal.ts';
 import * as compras from '../server/servicos/compras.ts';
 import * as estoque from '../server/servicos/estoque.ts';
-import { resultado } from '../server/servicos/relatorios.ts';
+import { gerar, resultado } from '../server/servicos/relatorios.ts';
 import { chaveValida } from '../shared/documentos.ts';
 import { classificar, curvaAbc } from '../server/servicos/abc.ts';
 import { diasAbertos, saude } from '../server/servicos/saude.ts';
@@ -493,4 +493,28 @@ test('devolver ao fornecedor pela nota de entrada: limites, lote, impostos, chav
   assert.throws(() => f.devolverCompra(l.dono, s.id ?? s, { itens: [{ item_id: 3, quantidade: 1000 }], motivo: 'não serviu' }), /sem nota fiscal/);
   assert.ok(verificar(l.bd).ok);
   l.conferir();
+});
+
+test('movimentação do produto por período fecha a conta, e toda correção aparece no relatório com quem liberou', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Ração', preco: 1000 }, 10_000, 5000), outro = l.prod({ nome: 'Sal' }, 5000, 5000);
+  l.bd.destravar(() => l.bd.exec('UPDATE movimentos SET quando = ? WHERE produto_id = ?', `${somaDiasIso(-10)} 08:00:00`, p));
+  vendas.finalizar(l.dono, { itens: [{ produto_id: p, quantidade: 3000 }], pagamentos: [{ forma: 'dinheiro', valor: 3000 }] });
+  estoque.corrigirSaldo(l.dono, { produto_id: p, saldo: 9000, motivo: 'achei no fundo' });
+  estoque.corrigirSaldo(l.dono, { produto_id: outro, saldo: 4000, motivo: 'contei de novo' });
+  const m = estoque.movimentacao(l.dono, p, somaDiasIso(-3), hoje());
+  assert.deepEqual([m.inicio, m.entrou, m.saiu, m.corrigido, m.fim, m.linhas.length], [10_000, 0, -3000, 2000, 9000, 2]);
+  const antigo = estoque.movimentacao(l.dono, p, somaDiasIso(-20), somaDiasIso(-5));
+  assert.deepEqual([antigo.inicio, antigo.entrou, antigo.fim], [0, 10_000, 10_000]);
+
+  // Quem não vê relatórios enxerga a movimentação, mas não as mudanças de preço e cadastro.
+  const a = await api(l.bd), c = await a.entrar(usuario(l.bd, 'Zeca Estoque', 'Estoquista').codigo);
+  const semMudancas = await a.chamar('GET', `/produtos/${p}/movimentacao?de=${hoje()}&ate=${hoje()}`, undefined, c);
+  assert.equal(semMudancas.status, 200);
+  assert.equal(semMudancas.j.mudancas, null);
+  const r = gerar(l.dono, 'correcoes_estoque', hoje(), hoje());
+  assert.deepEqual(r.linhas.map((x) => [x.item, x.antes, x.depois, x.valor, x.detalhe]), [['Sal', '5 UN', '4 UN', '-1 UN', 'contei de novo'], ['Ração', '7 UN', '9 UN', '+2 UN', 'achei no fundo']]);
+  assert.ok(r.linhas.every((x) => x.quem));
+  assert.throws(() => l.bd.exec(`DELETE FROM trilha`));
+  assert.throws(() => l.bd.exec(`DELETE FROM movimentos WHERE tipo = 'correcao'`));
 });

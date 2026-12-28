@@ -1,3 +1,4 @@
+import { lerTrilha } from '../servicos/seguranca.ts';
 import * as fila from '../servicos/autorizacao-compra.ts';
 import { explicar, responderNota } from '../servicos/motivos.ts';
 import { lerFoto } from '../servicos/nota-foto.ts';
@@ -20,6 +21,11 @@ export function rotasEstoque({ bd, rota, ia, fiscal }: Rotas) {
     estoque.abrirSaco(c, corpo.produto_id, corpo.sacos);
     c.auditar('estoque.abertura', 'produto', corpo.produto_id, { sacos: corpo.sacos });
   }), z.object({ produto_id: int, sacos: int.min(1).max(1000) }));
+  rota('GET', '/produtos/:id/movimentacao', 'produtos.ver', ({ c, q, id }) => {
+    const { de, ate } = periodo(q);
+    const verTrilha = c.pode('relatorios.ver') || c.pode('auditoria.ver');
+    return { ...estoque.movimentacao(c, id, de, ate), mudancas: verTrilha ? lerTrilha(bd, { area: 'estoque', de, ate, custo: c.pode('produtos.ver_custo'), produto_id: id, semMovimento: true }) : null };
+  });
   rota('GET', '/estoque/movimentos', 'produtos.ver', ({ c, q }) => {
     const { de, ate } = periodo(q);
     return bd.todos(`SELECT m.*, p.nome AS produto, p.unidade, l.lote, u.nome AS usuario FROM movimentos m JOIN produtos p ON p.id = m.produto_id LEFT JOIN lotes l ON l.id = m.lote_id LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.quando BETWEEN ? AND ? ${q.tipo ? 'AND m.tipo = ?' : ''} ORDER BY m.id DESC LIMIT 500`, de, `${ate} 23:59:59`, ...(q.tipo ? [q.tipo] : [])).map((m) => { if (!c.pode('produtos.ver_custo')) delete m.custo4; return m; });

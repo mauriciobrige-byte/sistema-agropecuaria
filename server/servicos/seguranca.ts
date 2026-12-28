@@ -33,12 +33,15 @@ const lista = (l: string[]) => l.map((x) => `'${x}'`).join(',');
 const EXIGE_ATENCAO = `(t.acao IN (${lista(ATENCAO)}) OR (t.acao IN ('caixa.fechamento','caixa.parcial') AND t.valor <> 0))`;
 
 const dia = (t: string | null) => t?.replace(/\d{4}-\d{2}-\d{2}/g, (d) => dataBr(d)) ?? null;
-export type Filtro = { area: Area; de: string; ate: string; usuario?: number | null; atencao?: boolean; limite?: number; custo: boolean };
+export type Filtro = { area: Area; de: string; ate: string; usuario?: number | null; atencao?: boolean; limite?: number; custo: boolean; produto_id?: number; /** Só estas ações. */ acoes?: string[]; /** Tudo menos entrada e saída de mercadoria. */ semMovimento?: boolean };
 export function lerTrilha(bd: Banco, f: Filtro) {
   const onde = ['t.area = ?', 't.quando BETWEEN ? AND ?'];
   const args: (string | number)[] = [f.area, f.de, `${f.ate} 23:59:59`];
   if (f.usuario) { onde.push('(t.usuario_id = ? OR t.autorizador_id = ?)'); args.push(f.usuario, f.usuario); }
   if (f.atencao) onde.push(EXIGE_ATENCAO);
+  if (f.produto_id) { onde.push('t.produto_id = ?'); args.push(f.produto_id); }
+  if (f.acoes) onde.push(`t.acao IN (${lista(f.acoes)})`);
+  if (f.semMovimento) onde.push(`t.acao NOT LIKE 'mov.%'`);
   if (!f.custo) onde.push(`t.acao <> 'produto.custo'`);
   const pessoas = new Map(bd.todos('SELECT id, nome FROM usuarios').map((u) => [u.id as number, u.nome as string]));
   return bd.todos(`SELECT t.*, p.nome AS produto, p.unidade, k.nome AS caixa_de, c.nome AS cliente, ${EXIGE_ATENCAO} AS atencao FROM trilha t LEFT JOIN produtos p ON p.id = t.produto_id

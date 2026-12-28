@@ -210,6 +210,22 @@ export function corrigirSaldo(c: Contexto, d: { produto_id: number; saldo?: numb
   });
 }
 
+/** Tudo o que aconteceu com um produto no período: quanto tinha, o que entrou, saiu e foi corrigido, e quanto ficou. */
+export function movimentacao(c: Contexto, id: number, de: string, ate: string) {
+  const p = c.bd.um('SELECT id, codigo, nome, unidade, estoque FROM produtos WHERE id = ?', id);
+  if (!p) throw naoAchou('Produto');
+  if (de > ate) throw new Erro('A data inicial é maior que a final.');
+  const fim = `${ate} 23:59:59`, verCliente = c.pode('clientes.ver');
+  const linhas = c.bd.todos(`SELECT m.id, m.quando, m.tipo, m.quantidade, m.saldo, m.obs, m.ref_tipo, m.ref_id, l.lote, u.nome AS usuario, k.numero AS nota, f.nome AS fornecedor, x.nome AS cliente
+    FROM movimentos m LEFT JOIN lotes l ON l.id = m.lote_id LEFT JOIN usuarios u ON u.id = m.usuario_id LEFT JOIN compras k ON m.ref_tipo = 'compra' AND k.id = m.ref_id LEFT JOIN fornecedores f ON f.id = k.fornecedor_id
+    LEFT JOIN vendas v ON m.ref_tipo = 'venda' AND v.id = m.ref_id LEFT JOIN clientes x ON x.id = v.cliente_id WHERE m.produto_id = ? AND m.quando BETWEEN ? AND ? ORDER BY m.id DESC`, id, de, fim)
+    .map((m): Linha => ({ ...m, cliente: verCliente ? m.cliente : null, grupo: ['correcao', 'ajuste', 'inventario'].includes(m.tipo) ? 'corrigido' : m.quantidade > 0 ? 'entrou' : 'saiu' }));
+  const soma = (g: string) => linhas.reduce((s, m) => s + (m.grupo === g ? m.quantidade : 0), 0);
+  const inicio = c.bd.valor('SELECT COALESCE(SUM(quantidade), 0) FROM movimentos WHERE produto_id = ? AND quando < ?', id, de) as number;
+  const entrou = soma('entrou'), saiu = soma('saiu'), corrigido = soma('corrigido');
+  return { produto: p, inicio, entrou, saiu, corrigido, fim: inicio + entrou + saiu + corrigido, linhas };
+}
+
 /* ---------- Inventário ---------- */
 export function contarInventario(c: Contexto, inventario_id: number, produto_id: number, contado: number) {
   c.exigir('estoque.inventario');

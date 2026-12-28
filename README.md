@@ -130,7 +130,11 @@ A contagem é às cegas: o valor esperado só aparece depois. Cada conferência 
 - **Com nota fiscal:** pelo XML, pela foto ou digitando. O sistema exige chave de acesso, número, série, data, fornecedor com CNPJ ou CPF, NCM dos produtos novos e o total da nota batendo com os itens. Número, série, mês e CNPJ são conferidos com a chave.
 - **Sem nota fiscal:** só fornecedor, produtos, quantidade e valor. A entrada fica marcada como "Sem nota fiscal".
 - **Devolver ao fornecedor:** em **Notas de entrada > Devolver mercadoria**. Escolha a entrada, a quantidade e o motivo. A nota de devolução sai com a chave da nota de compra, e a mercadoria sai do estoque. Se a nota for cancelada, a mercadoria volta. O boleto do fornecedor não muda sozinho. Confirme CFOP e impostos com o contador antes da primeira nota de verdade.
-- **Corrigir o saldo:** em **Estoque > Ajustar estoque**. Muda só o número do sistema: não conta como entrada, saída nem perda. Pede motivo, aparece no relatório de alterações e precisa da permissão de quem confere as diferenças.
+- **Corrigir o saldo:** em **Estoque > Ajustar estoque**. Muda só o número do sistema: não conta como entrada, saída nem perda. Pede motivo, aparece em **Relatórios > Correções do estoque** (quanto era, quanto ficou, motivo, quem fez e quem liberou) e precisa da permissão de quem confere as diferenças.
+
+## Movimentação de um produto
+
+Na ficha do produto, botão **Movimentação** (ou em **Estoque > Movimentação**, pela busca). Escolha o período e veja quanto tinha, o que entrou, saiu e foi corrigido, e quanto ficou, com data, pessoa, venda ou nota. Mostra também as mudanças de preço e cadastro. Dá para imprimir e abrir no Excel.
 
 ## Entrada de mercadoria com autorização
 

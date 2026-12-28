@@ -25,7 +25,7 @@ const planilha = (c: Col, l: any) => { const v = l[c.chave]; if (v === null || v
 export function Relatorio({ fixo }: { fixo?: string }) {
   const { nome } = useParams();
   const id = fixo ?? nome!;
-  const [p, setP] = useState(periodoPadrao(id === 'cancelamentos' || id.startsWith('alteracoes_') ? 'hoje' : 'mes'));
+  const [p, setP] = useState(periodoPadrao(id === 'cancelamentos' || id.startsWith('alteracoes_') ? 'hoje' : id === 'correcoes_estoque' ? '30d' : 'mes'));
   const q = useDados<any>(`/relatorios/${id}${consulta(p)}`);
   const d = q.data?.id === id ? q.data : null;
   const dir = (c: Col) => (['texto', 'data', 'venda', 'formas'].includes(c.tipo) ? '' : 'dir num');

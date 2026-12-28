@@ -1,6 +1,6 @@
-import { Check, ClipboardCheck, Flag, MessageCircle, Printer, X } from 'lucide-react';
+import { Check, ClipboardCheck, FileText, Flag, MessageCircle, Printer, X } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formataFone, linkWhats } from '../../../shared/documentos.ts';
 import { custoTotal, dataBr, dataHoraBr, qtd, reais, totalItem } from '../../../shared/numeros.ts';
 import { Abas, avisar, avisarErro, Campo, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, JanelaForm, Lista, Marcar, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
@@ -8,6 +8,7 @@ import { baixarArquivo, consulta, imprimir, paraCsv } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
 import { QtdEstoque } from '../componentes/embalagens.tsx';
 import { Conferencia } from './Conferencia.tsx';
+import { NOME_MOV } from './Movimentacao.tsx';
 
 type Aba = 'conferencia' | 'baixo' | 'pedidos' | 'validade' | 'comprar' | 'movimento' | 'inventario';
 export function Estoque() {
@@ -170,9 +171,12 @@ const TIPOS = [['venda', 'Vendas'], ['compra', 'Compras'], ['abertura', 'Abertur
 function Movimento() {
   const [p, setP] = useState(periodoPadrao('hoje'));
   const [tipo, setTipo] = useState('');
+  const nav = useNavigate();
+  const pode = usePode();
   const q = useDados<any[]>(`/estoque/movimentos${consulta({ ...p, tipo })}`);
-  return <><div className="linha"><Periodo valor={p} aoMudar={setP} /><div style={{ width: 200 }}><Lista aria-label="Tipo" vazio="Todos os tipos" valor={tipo} aoMudar={setTipo} opcoes={TIPOS} /></div></div>
-    <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Quando</th><th>Produto</th><th>Tipo</th><th>Lote</th><th>Quem</th><th className="dir">Quantidade</th><th className="dir">Saldo</th></tr></thead><tbody>{q.data.map((m) => <tr key={m.id}><td className="num">{dataHoraBr(m.quando)}</td><td><Link to={`/produtos/${m.produto_id}`}>{m.produto}</Link>{m.obs && <div className="mini fraco">{m.obs}</div>}</td><td>{TIPOS.find((t) => t[0] === m.tipo)?.[1] ?? m.tipo}</td><td>{m.lote}</td><td>{m.usuario}</td><td className={`dir num ${m.quantidade > 0 ? 'bom' : ''}`}>{m.quantidade > 0 && '+'}{qtd(m.quantidade)} {m.unidade}</td><td className="dir num">{qtd(m.saldo)}</td></tr>)}</tbody></table> : <Vazio>Sem movimentação neste período.</Vazio>}</section></Estado></>;
+  return <><div className="linha"><div style={{ width: 340, maxWidth: '100%' }}><Escolher url="/produtos" placeholder="Ver um produto: digite o nome" aoEscolher={(x) => x && nav(`/produtos/${x.id}/movimentacao`)} /></div>{(pode('relatorios.ver') || pode('auditoria.ver')) && <Link className="bt" to="/relatorios/correcoes_estoque"><FileText size={16} />Relatório de correções</Link>}</div>
+    <div className="linha"><Periodo valor={p} aoMudar={setP} /><div style={{ width: 200 }}><Lista aria-label="Tipo" vazio="Todos os tipos" valor={tipo} aoMudar={setTipo} opcoes={TIPOS} /></div></div>
+    <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Quando</th><th>Produto</th><th>Tipo</th><th>Lote</th><th>Quem</th><th className="dir">Quantidade</th><th className="dir">Saldo</th></tr></thead><tbody>{q.data.map((m) => <tr key={m.id}><td className="num">{dataHoraBr(m.quando)}</td><td><Link to={`/produtos/${m.produto_id}/movimentacao`}>{m.produto}</Link>{m.obs && <div className="mini fraco">{m.obs}</div>}</td><td>{NOME_MOV[m.tipo] ?? m.tipo}</td><td>{m.lote}</td><td>{m.usuario}</td><td className={`dir num ${m.quantidade > 0 ? 'bom' : ''}`}>{m.quantidade > 0 && '+'}{qtd(m.quantidade)} {m.unidade}</td><td className="dir num">{qtd(m.saldo)}</td></tr>)}</tbody></table> : <Vazio>Sem movimentação neste período.</Vazio>}</section></Estado></>;
 }
 
 function Inventarios() {
