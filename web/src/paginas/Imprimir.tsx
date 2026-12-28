@@ -18,6 +18,44 @@ function Topo() {
   const e = useSessao().eu.config.empresa;
   return <div className="c"><h1>{e.nome}</h1>{e.razao && <div>{e.razao}</div>}{e.cnpj && <div>CNPJ {formataDoc(e.cnpj)}{e.ie && ` IE ${e.ie}`}</div>}{e.logradouro && <div>{e.logradouro}, {e.numero}, {e.bairro}, {e.municipio}/{e.uf}</div>}{e.telefone && <div>{formataFone(e.telefone)}</div>}</div>;
 }
+/** Cabeçalho das folhas grandes: logomarca, dados da loja e, à direita, que documento é. */
+function TopoFolha({ titulo, numero, data, extra }: { titulo: string; numero?: ReactNode; data?: ReactNode; extra?: ReactNode }) {
+  const e = useSessao().eu.config.empresa;
+  const logo = useDados<{ imagem: string | null }>('/logo').data?.imagem;
+  return <header className="folha-topo">
+    {logo && <img src={logo} alt="" />}
+    <div className="loja"><b>{e.nome}</b>{e.razao && e.razao !== e.nome && <div>{e.razao}</div>}{e.cnpj && <div>CNPJ {formataDoc(e.cnpj)}{e.ie && `, IE ${e.ie}`}</div>}{e.logradouro && <div>{e.logradouro}, {e.numero}, {e.bairro}. {e.municipio}/{e.uf}</div>}{e.telefone && <div>Telefone {formataFone(e.telefone)}</div>}</div>
+    <div className="doc"><span>{titulo}</span>{numero && <b className="num">{numero}</b>}{data && <div className="num">{data}</div>}{extra}</div>
+  </header>;
+}
+/** A folha espera a logomarca chegar antes de chamar a impressora. */
+const useLogoPronta = () => !!useDados('/logo').data;
+const endereco = (x: any) => [[x?.logradouro, x?.numero, x?.complemento].filter(Boolean).join(', '), x?.bairro, x?.municipio && `${x.municipio}/${x.uf}`, x?.cep && `CEP ${x.cep}`].filter(Boolean).join('. ');
+
+/** A venda em folha A4, com a cara da loja. O cupom continua sendo o da bobina. */
+function VendaFolha() {
+  const { id } = useParams();
+  const { eu } = useSessao();
+  const v = useDados<any>(`/vendas/${id}`).data;
+  const logo = useLogoPronta();
+  const n = v?.notas.find((x: any) => x.finalidade === 'venda' && x.status === 'autorizada');
+  const oficial = n?.ambiente === 'producao';
+  const troco = v?.pagamentos.reduce((s: number, p: any) => s + p.troco, 0) ?? 0;
+  const cad = v?.cliente_cadastro;
+  return <Folha pronto={!!v && logo} tipo="a4">{v && <div className="venda-folha">
+    <TopoFolha titulo="Venda" numero={v.id} data={dataHoraBr(v.concluida_em ?? v.criado_em)} extra={<div>Vendedor: {v.vendedor}</div>} />
+    {v.status === 'cancelada' && <div className="aviso-folha">VENDA CANCELADA</div>}
+    <section className="quadro"><h2>Cliente</h2>{v.cliente ? <><b>{v.cliente}</b><div>{[v.cliente_doc && `CPF/CNPJ ${formataDoc(v.cliente_doc)}`, cad?.ie && `IE ${cad.ie}`, v.cliente_fone && `Telefone ${formataFone(v.cliente_fone)}`].filter(Boolean).join('  |  ')}</div>{(cad?.propriedade || endereco(cad)) && <div>{[cad?.propriedade, endereco(cad)].filter(Boolean).join('. ')}</div>}</> : <div>Consumidor não identificado</div>}{v.entrega_endereco && <div><b>Entregar em:</b> {v.entrega_endereco}{v.entrega_data && `, em ${dataBr(v.entrega_data)}`}</div>}{v.retirado_por && <div><b>Retirado por:</b> {v.retirado_por}</div>}</section>
+    <table><thead><tr><th>Código</th><th>Produto</th><th className="dir">Quantidade</th><th className="dir">Preço</th><th className="dir">Total</th></tr></thead><tbody>{v.itens.map((i: any) => { const c = comoVendido(i); return <tr key={i.id}><td className="num">{i.codigo}</td><td>{c.nome}{i.lotes && <div className="mini">Lote {i.lotes}</div>}</td><td className="dir num">{qtd(c.quantidade)} {c.unidade}</td><td className="dir num">{reais(i.preco)}</td><td className="dir num">{reais(i.bruto)}</td></tr>; })}</tbody></table>
+    <div className="fim">
+      <section className="quadro"><h2>Pagamento</h2>{v.pagamentos.map((p: any) => <Par key={p.id} a={nomeForma(p.forma)} b={reais(p.valor + p.troco)} />)}{troco > 0 && <Par a="Troco" b={reais(troco)} />}{v.titulos.filter((t: any) => t.status !== 'cancelado').map((t: any) => <Par key={t.id} a={`Vence em ${dataBr(t.vencimento)}`} b={reais(t.valor)} />)}</section>
+      <section className="totais"><Par a="Subtotal" b={reais(v.subtotal)} />{v.desconto > 0 && <Par a="Desconto" b={`−${reais(v.desconto)}`} />}{v.frete > 0 && <Par a="Frete" b={reais(v.frete)} />}<Par c="tot" a="Total" b={reais(v.total)} />{v.devolvido > 0 && <Par a="Já devolvido" b={`−${reais(v.devolvido)}`} />}</section>
+    </div>
+    {v.obs && <section className="quadro"><h2>Observação</h2>{v.obs}</section>}
+    {v.titulos.length > 0 && v.status !== 'cancelada' && <div className="assina"><span>{v.retirado_por || v.cliente}<br />Reconheço e pagarei esta dívida</span></div>}
+    <footer>{eu.config.vendas.mensagem_cupom && <b>{eu.config.vendas.mensagem_cupom}</b>}<div>{n ? <>{n.modelo === '65' ? 'NFC-e' : 'NF-e'} {n.numero}, série {n.serie}{!oficial && ' (teste, sem valor fiscal)'}. Chave <span className="num">{n.chave?.replace(/(.{4})/g, '$1 ')}</span><br /></> : null}Este documento não substitui a nota fiscal.</div></footer>
+  </div>}</Folha>;
+}
 const Itens = ({ v }: { v: any }) => <table><tbody>{v.itens.map((i: any) => <tr key={i.id}><td style={{ width: '100%' }}>{i.codigo} {comoVendido(i).nome}<div className="num">{qtd(comoVendido(i).quantidade)} {comoVendido(i).unidade}{!v.so_entrega && ` x ${numero2(i.preco)}`}</div>{i.lotes && <div>Lote {i.lotes}</div>}</td><td className="dir num" style={{ verticalAlign: 'bottom' }}>{!v.so_entrega && numero2(i.bruto)}</td></tr>)}</tbody></table>;
 const Par = ({ a, b, c = '' }: { a: ReactNode; b: ReactNode; c?: string }) => <div className={`linha fixa entre num ${c}`} style={{ gap: 6 }}><span>{a}</span><span>{b}</span></div>;
 
@@ -47,7 +85,8 @@ function Cupom({ entrega }: { entrega?: boolean }) {
 function Orcamento() {
   const { id } = useParams();
   const v = useDados<any>(`/vendas/${id}`).data;
-  return <Folha pronto={!!v} tipo="a4">{v && <div className="pilha"><Topo /><div className="linha entre"><h2>Orçamento {v.id}</h2><span>{dataBr(v.criado_em)}, válido até {dataBr(v.valido_ate)}</span></div>{v.cliente && <div>Cliente: <b>{v.cliente}</b> {formataDoc(v.cliente_doc)} {formataFone(v.cliente_fone)}</div>}<table><thead><tr><th>Código</th><th>Produto</th><th className="dir">Quantidade</th><th className="dir">Preço</th><th className="dir">Total</th></tr></thead><tbody>{v.itens.map((i: any) => <tr key={i.id}><td>{i.codigo}</td><td>{comoVendido(i).nome}</td><td className="dir num">{qtd(comoVendido(i).quantidade)} {comoVendido(i).unidade}</td><td className="dir num">{reais(i.preco)}</td><td className="dir num">{reais(i.bruto)}</td></tr>)}</tbody></table><div className="lista-def num" style={{ marginLeft: 'auto', width: 260 }}>{v.desconto > 0 && <div><span>Desconto</span><span>−{reais(v.desconto)}</span></div>}{v.frete > 0 && <div><span>Frete</span><span>{reais(v.frete)}</span></div>}<div className="total"><span>Total</span><span>{reais(v.total)}</span></div></div>{v.obs && <p>{v.obs}</p>}<p>Atendimento: {v.vendedor}</p></div>}</Folha>;
+  const logo = useLogoPronta();
+  return <Folha pronto={!!v && logo} tipo="a4">{v && <div className="pilha"><TopoFolha titulo="Orçamento" numero={v.id} data={dataBr(v.criado_em)} extra={<div>Válido até {dataBr(v.valido_ate)}</div>} />{v.cliente && <div>Cliente: <b>{v.cliente}</b> {formataDoc(v.cliente_doc)} {formataFone(v.cliente_fone)}</div>}<table><thead><tr><th>Código</th><th>Produto</th><th className="dir">Quantidade</th><th className="dir">Preço</th><th className="dir">Total</th></tr></thead><tbody>{v.itens.map((i: any) => <tr key={i.id}><td>{i.codigo}</td><td>{comoVendido(i).nome}</td><td className="dir num">{qtd(comoVendido(i).quantidade)} {comoVendido(i).unidade}</td><td className="dir num">{reais(i.preco)}</td><td className="dir num">{reais(i.bruto)}</td></tr>)}</tbody></table><div className="lista-def num" style={{ marginLeft: 'auto', width: 260 }}>{v.desconto > 0 && <div><span>Desconto</span><span>−{reais(v.desconto)}</span></div>}{v.frete > 0 && <div><span>Frete</span><span>{reais(v.frete)}</span></div>}<div className="total"><span>Total</span><span>{reais(v.total)}</span></div></div>{v.obs && <p>{v.obs}</p>}<p>Atendimento: {v.vendedor}</p></div>}</Folha>;
 }
 
 function Recibo() {
@@ -136,5 +175,5 @@ function Etiqueta({ id, w, h }: { id: string; w: number; h: number }) {
 }
 
 export function Imprimir() {
-  return <Routes><Route path="venda/:id" element={<Cupom />} /><Route path="entrega/:id" element={<Cupom entrega />} /><Route path="orcamento/:id" element={<Orcamento />} /><Route path="recibo/:id" element={<Recibo />} /><Route path="boleto/:id" element={<BoletoTeste />} /><Route path="extrato/:id" element={<Extrato />} /><Route path="caixa/:id" element={<CaixaImp />} /><Route path="fechamento/:id" element={<FechamentoImp />} /><Route path="dia/:id" element={<FechamentoImp dia />} /><Route path="contagem/:id" element={<ContagemImp />} /><Route path="conferencia" element={<ConferenciaImp />} /><Route path="etiquetas" element={<Etiquetas />} /></Routes>;
+  return <Routes><Route path="venda/:id" element={<Cupom />} /><Route path="folha/:id" element={<VendaFolha />} /><Route path="entrega/:id" element={<Cupom entrega />} /><Route path="orcamento/:id" element={<Orcamento />} /><Route path="recibo/:id" element={<Recibo />} /><Route path="boleto/:id" element={<BoletoTeste />} /><Route path="extrato/:id" element={<Extrato />} /><Route path="caixa/:id" element={<CaixaImp />} /><Route path="fechamento/:id" element={<FechamentoImp />} /><Route path="dia/:id" element={<FechamentoImp dia />} /><Route path="contagem/:id" element={<ContagemImp />} /><Route path="conferencia" element={<ConferenciaImp />} /><Route path="etiquetas" element={<Etiquetas />} /></Routes>;
 }

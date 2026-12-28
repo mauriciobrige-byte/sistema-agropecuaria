@@ -1,11 +1,11 @@
 import { ArrowLeft, Download, Printer } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { useState } from 'react';
+import { Link } from 'react-router';
 import { dataBr, dataHoraBr, pct, reais } from '../../../shared/numeros.ts';
-import { Abas, Campo, Cartao, Estado, hojeIso, JanelaForm, Lista, Numero, Pagina, type Per, Periodo, periodoPadrao, Segmento, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { Campo, Cartao, Estado, hojeIso, JanelaForm, Lista, Numero, Pagina, type Per, Periodo, periodoPadrao, Segmento, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { Colunas } from '../componentes/graficos-comparar.tsx';
 import { baixarArquivo, consulta, paraCsv } from '../lib/api.ts';
-import { usePode, useSessao } from '../lib/sessao.tsx';
+import { usePode } from '../lib/sessao.tsx';
 
 const MES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -92,7 +92,6 @@ export function Comparar() {
 
 export const Medidor = ({ pct: p }: { pct: number }) => <div className="medidor" role="img" aria-label={`${Math.round(p / 100)}% da meta`}><i className={p >= 10_000 ? 'cheio' : ''} style={{ width: `${Math.min(100, p / 100)}%` }} /></div>;
 export const situacaoMeta = (x: { meta: number; falta: number; por_dia: number }) => (!x.meta ? 'Sem meta definida' : !x.falta ? 'Meta batida' : `Faltam ${reais(x.falta)}${x.por_dia ? `, ou ${reais(x.por_dia)} por dia` : ''}`);
-export const CartaoMeta = ({ x, titulo }: { x: any; titulo: string }) => <section className="cartao dentro pilha p"><div className="linha entre"><h2>{titulo}</h2><span className="num forte">{reais(x.vendido)}{!!x.meta && ` de ${reais(x.meta)}`}</span></div>{!!x.meta && <Medidor pct={x.pct} />}<span className={x.meta && !x.falta ? 'bom forte' : 'fraco num'}>{situacaoMeta(x)}</span></section>;
 function Metas() {
   const pode = usePode();
   const [mes, setMes] = useState(hojeIso().slice(0, 7));
@@ -104,7 +103,7 @@ function Metas() {
   const soma = (k: string) => (d?.linhas ?? []).filter((x: any) => x.meta).reduce((a: number, x: any) => a + x[k], 0);
   return <>
     <div className="linha"><Campo rotulo="Mês"><Texto type="month" valor={mes} aoMudar={(v) => v && setMes(v)} /></Campo></div>
-    <Estado q={q}>{d && !d.todos && d.linhas.map((x: any) => <CartaoMeta key={x.id} x={x} titulo={x.meta ? 'Sua meta' : 'Suas vendas'} />)}{d?.todos && <section className="cartao rolagem">{d.linhas.length ? <table><thead><tr><th>Vendedor</th><th className="dir">Meta</th><th className="dir">Vendeu</th><th style={{ minWidth: 150 }}>Andamento</th><th>Situação</th>{define && <th />}</tr></thead><tbody>
+    <Estado q={q}>{d?.todos && <section className="cartao rolagem">{d.linhas.length ? <table><thead><tr><th>Vendedor</th><th className="dir">Meta</th><th className="dir">Vendeu</th><th style={{ minWidth: 150 }}>Andamento</th><th>Situação</th>{define && <th />}</tr></thead><tbody>
       {d.linhas.map((x: any) => <tr key={x.id}><td className="forte">{x.nome}</td><td className="dir num">{x.meta ? reais(x.meta) : ''}</td><td className="dir num">{reais(x.vendido)}</td><td>{!!x.meta && <div className="linha fixa" style={{ gap: 8 }}><Medidor pct={x.pct} /><span className="num">{Math.floor(x.pct / 100)}%</span></div>}</td><td className={x.meta && !x.falta ? 'bom forte' : x.meta ? '' : 'fraco'}>{situacaoMeta(x)}</td>{define && <td className="dir"><button className="bt p" onClick={() => setM(x)}>{x.meta ? 'Mudar meta' : 'Definir meta'}</button></td>}</tr>)}
     </tbody>{d.todos && soma('meta') > 0 && <tfoot><tr><td>Quem tem meta</td><td className="dir num">{reais(soma('meta'))}</td><td className="dir num">{reais(soma('vendido'))}</td><td className="num">{Math.floor((soma('vendido') / soma('meta')) * 100)}%</td><td />{define && <td />}</tr></tfoot>}</table> : <Vazio>Nenhuma meta para mostrar.</Vazio>}</section>}</Estado>
     <p className="fraco mini">Conta igual à comissão: total da venda, sem frete e sem o que foi devolvido. O valor por dia considera os dias que restam, de segunda a sábado.</p>
@@ -112,27 +111,19 @@ function Metas() {
   </>;
 }
 
-/** Comissões e metas na mesma tela: a pergunta é uma só, "como cada um está indo". */
+/** Para definir as metas. O andamento, em gráfico, fica no Relatório individual. */
+export const PaginaMetas = () => <Pagina titulo="Metas da equipe" acoes={<Link className="bt" to="/relatorio-individual">Voltar</Link>}><Metas /></Pagina>;
+/** Só para quem paga. O funcionário não vê o valor, nem o dele. */
 export function Comissoes() {
-  const [ps, setPs] = useSearchParams();
-  const { eu } = useSessao();
-  const aba = ps.get('aba') === 'metas' ? 'metas' : 'comissoes';
-  const abas = <div className="nao-imprime"><Abas valor={aba} aoMudar={(v) => setPs(v === 'metas' ? { aba: v } : {})} opcoes={eu.permissoes.includes('relatorios.ver') ? [['comissoes', 'Comissões'], ['metas', 'Metas']] : [['comissoes', 'Minha comissão'], ['metas', 'Minha meta']]} /></div>;
-  return aba === 'metas' ? <Pagina titulo="Comissões e metas">{abas}<Metas /></Pagina> : <ListaComissoes abas={abas} />;
-}
-function ListaComissoes({ abas }: { abas: ReactNode }) {
-  const { eu } = useSessao();
   const [p, setP] = useState<Per>(periodoPadrao('mes'));
-  const q = useDados<{ todos: boolean; linhas: any[] }>(`/comissoes${consulta(p)}`);
+  const q = useDados<{ linhas: any[] }>(`/comissoes${consulta(p)}`);
   const [ver, setVer] = useState<number | null>(null);
   const d = q.data;
   const s = (k: string) => (d?.linhas ?? []).reduce((a, x) => a + x[k], 0);
   return (
-    <Pagina titulo="Comissões e metas" sub={`De ${dataBr(p.de)} a ${dataBr(p.ate)}`} acoes={!ver && d?.todos && d.linhas.length > 0 && <Acoes aoBaixar={() => baixarArquivo(`comissoes-${p.de}-${p.ate}.csv`, paraCsv([['Vendedor', 'Vendas', 'Total vendido', 'A receber dos clientes', 'Comissão média (%)', 'Comissão'], ...d.linhas.map((x) => [x.nome, x.n, planilha(x.total), planilha(x.em_aberto), planilha(x.pct), planilha(x.comissao)])]))} />}>
-      {abas}
+    <Pagina titulo="Comissões" sub={`De ${dataBr(p.de)} a ${dataBr(p.ate)}`} acoes={!ver && d && d.linhas.length > 0 && <Acoes aoBaixar={() => baixarArquivo(`comissoes-${p.de}-${p.ate}.csv`, paraCsv([['Vendedor', 'Vendas', 'Total vendido', 'A receber dos clientes', 'Comissão média (%)', 'Comissão'], ...d.linhas.map((x) => [x.nome, x.n, planilha(x.total), planilha(x.em_aberto), planilha(x.pct), planilha(x.comissao)])]))} />}>
       <div className="nao-imprime linha">{ver && <button className="bt" onClick={() => setVer(null)}><ArrowLeft size={16} />Todos</button>}<Periodo valor={p} aoMudar={setP} /></div>
-      <Estado q={q}>{d && (ver ? <Detalhe id={ver} p={p} /> : d.todos ? <section className="cartao rolagem">{d.linhas.length ? <table><thead><tr><th>Vendedor</th><th className="dir">Vendas</th><th className="dir">Total vendido</th><th className="dir">A receber dos clientes</th><th className="dir">Comissão</th><th className="dir">A pagar</th></tr></thead><tbody>{d.linhas.map((x) => <tr key={x.id} className="toca" onClick={() => setVer(x.id)}><td><button className="bt leve p" style={{ margin: '-4px -10px', color: 'var(--verde)' }} onClick={(e) => { e.stopPropagation(); setVer(x.id); }}>{x.nome}</button></td><td className="dir num">{x.n}</td><td className="dir num">{reais(x.total)}</td><td className="dir num">{x.em_aberto ? reais(x.em_aberto) : ''}</td><td className="dir num">{pct(Math.round(x.pct / 10) * 10)}</td><td className="dir num forte">{reais(x.comissao)}</td></tr>)}</tbody><tfoot><tr><td>Total</td><td className="dir num">{s('n')}</td><td className="dir num">{reais(s('total'))}</td><td className="dir num">{reais(s('em_aberto'))}</td><td /><td className="dir num">{reais(s('comissao'))}</td></tr></tfoot></table> : <Vazio>Nenhuma venda neste período.</Vazio>}</section>
-        : <Detalhe id={eu.id} p={p} />)}</Estado>
+      <Estado q={q}>{d && (ver ? <Detalhe id={ver} p={p} /> : <section className="cartao rolagem">{d.linhas.length ? <table><thead><tr><th>Vendedor</th><th className="dir">Vendas</th><th className="dir">Total vendido</th><th className="dir">A receber dos clientes</th><th className="dir">Comissão</th><th className="dir">A pagar</th></tr></thead><tbody>{d.linhas.map((x) => <tr key={x.id} className="toca" onClick={() => setVer(x.id)}><td><button className="bt leve p" style={{ margin: '-4px -10px', color: 'var(--verde)' }} onClick={(e) => { e.stopPropagation(); setVer(x.id); }}>{x.nome}</button></td><td className="dir num">{x.n}</td><td className="dir num">{reais(x.total)}</td><td className="dir num">{x.em_aberto ? reais(x.em_aberto) : ''}</td><td className="dir num">{pct(Math.round(x.pct / 10) * 10)}</td><td className="dir num forte">{reais(x.comissao)}</td></tr>)}</tbody><tfoot><tr><td>Total</td><td className="dir num">{s('n')}</td><td className="dir num">{reais(s('total'))}</td><td className="dir num">{reais(s('em_aberto'))}</td><td /><td className="dir num">{reais(s('comissao'))}</td></tr></tfoot></table> : <Vazio>Nenhuma venda neste período.</Vazio>}</section>)}</Estado>
       <p className="fraco mini">Conta sobre o total da venda, sem frete e sem o que foi devolvido. O percentual é o que a pessoa tinha no dia da venda: mudar em Usuários só vale para as próximas. A coluna “A receber” mostra quanto dessas vendas o cliente ainda não pagou.</p>
     </Pagina>
   );

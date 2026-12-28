@@ -145,9 +145,9 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
   rota('GET', '/como-vai', 'financeiro.ver', ({ c, q }) => { const h = hoje().slice(0, 7), m = q.mes ?? h; return saude(c, /^\d{4}-(0[1-9]|1[0-2])$/.test(m) && m <= h ? m : h); });
   rota('GET', '/abc', 'relatorios.ver', ({ c, q }) => { const p = periodo(q); return curvaAbc(c, { ...p, por: z.enum(Object.keys(CRITERIOS) as [Criterio, ...Criterio[]]).catch('faturamento').parse(q.por), categoria_id: Number(q.categoria) || null }); });
   rota('GET', '/relatorios/comparar', 'relatorios.ver', ({ c, q }) => compararVendas(c, { vendedor_id: Number(q.vendedor) || null, categoria_id: Number(q.categoria) || null }));
-  /** Quem não vê relatórios da loja enxerga só a própria comissão. */
-  rota('GET', '/comissoes', 'vendas.criar', ({ c, q }) => { const p = periodo(q); return comissoes(c, p.de, p.ate); });
-  rota('GET', '/comissoes/:id', 'vendas.criar', ({ c, id, q }) => { const p = periodo(q); return comissoesDe(c, id, p.de, p.ate); });
+  /** O valor da comissão é só para quem paga: o funcionário não vê, nem o dele. */
+  rota('GET', '/comissoes', 'relatorios.ver', ({ c, q }) => { const p = periodo(q); return comissoes(c, p.de, p.ate); });
+  rota('GET', '/comissoes/:id', 'relatorios.ver', ({ c, id, q }) => { const p = periodo(q); return comissoesDe(c, id, p.de, p.ate); });
   /** Cada pessoa vê só a própria meta; quem vê relatórios acompanha a de todos. */
   rota('GET', '/metas', 'vendas.criar', ({ c, q }) => metas(c, /^\d{4}-(0[1-9]|1[0-2])$/.test(q.mes ?? '') ? q.mes! : hoje().slice(0, 7)));
   rota('PUT', '/metas/:id', 'usuarios.gerir', ({ c, id, corpo }) => definirMeta(c, id, corpo.valor, corpo.mes), z.object({ valor: pos, mes: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'mês inválido') }));

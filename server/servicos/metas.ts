@@ -28,8 +28,8 @@ export function metas(c: Contexto, mes = mesAtual()) {
   const ate = somaDias(somaMeses(de, 1), -1);
   const vendido = new Map(porVendedor(c.bd, de, ate, todos ? null : c.usuario.id).map((x) => [x.id, x.total as number]));
   // Dias de loja aberta que ainda restam, contando hoje: segunda a sábado.
-  let dias = 0;
-  for (let d = hoje() > de ? hoje() : de; d <= ate; d = somaDias(d, 1)) if (new Date(`${d}T12:00:00Z`).getUTCDay() !== 0) dias++;
+  let dias = 0, uteis = 0;
+  for (let d = de; d <= ate; d = somaDias(d, 1)) if (new Date(`${d}T12:00:00Z`).getUTCDay() !== 0) { uteis++; if (d >= hoje()) dias++; }
   const linhas = c.bd.todos(`${SQL_USUARIO} ${todos ? '' : 'WHERE u.id = ?'} ORDER BY u.nome`, ...(todos ? [] : [c.usuario.id])).flatMap((l) => {
     const u = montarUsuario(l);
     const meta = metaDe(c.bd, u.id, mes);
@@ -38,5 +38,6 @@ export function metas(c: Contexto, mes = mesAtual()) {
     const falta = Math.max(0, meta - total);
     return [{ id: u.id, nome: u.nome, meta, vendido: total, falta, pct: meta ? Math.round((total / meta) * 10_000) : 0, por_dia: falta && dias ? Math.ceil(falta / dias) : 0 }];
   });
-  return { todos, mes, dias, linhas: linhas.sort((a, b) => b.pct - a.pct || b.vendido - a.vendido) };
+  // Quanto da meta já deveria estar feito até ontem, em centésimos de %.
+  return { todos, mes, dias, ritmo: Math.round(((uteis - dias) / uteis) * 10_000), linhas: linhas.sort((a, b) => b.pct - a.pct || b.vendido - a.vendido) };
 }

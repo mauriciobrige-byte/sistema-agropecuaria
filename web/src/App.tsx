@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftRight, BarChart3, Bell, Boxes, CalendarCheck, CheckCheck, ClipboardCheck, ClipboardList, FileInput, FileSpreadsheet, FileText, HandCoins, History, Home, LogOut, Menu, Package, Percent, Receipt, ScanBarcode, ScrollText, Search, Settings, ShieldCheck, ShoppingBasket, Smartphone, Truck, UserCog, Users, Wallet, Warehouse, XCircle, Gauge, Landmark, Sparkles, TrendingDown, ListOrdered, Activity, CalendarRange, Scale } from 'lucide-react';
+import { ArrowLeftRight, BarChart3, Bell, Boxes, CalendarCheck, CheckCheck, ClipboardCheck, ClipboardList, FileInput, FileSpreadsheet, FileText, History, Home, LogOut, Menu, Package, Percent, Receipt, ScanBarcode, ScrollText, Search, Settings, ShieldCheck, ShoppingBasket, Smartphone, Truck, UserCog, Users, Wallet, Warehouse, XCircle, Gauge, Landmark, Sparkles, TrendingDown, ListOrdered, Activity, CalendarRange, Scale } from 'lucide-react';
 import { type ComponentType, type ReactNode, useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
 import type { Permissao } from '../../shared/permissoes.ts';
@@ -11,7 +11,7 @@ import { type Eu, SessaoCtx, usePode, useSessao } from './lib/sessao.tsx';
 import { Auditoria, Configuracoes, Usuarios } from './paginas/Administracao.tsx';
 import { Boletos } from './paginas/Boletos.tsx';
 import { Clientes, FichaCliente, Fornecedores, Lembretes } from './paginas/Clientes.tsx';
-import { Comissoes, Comparar } from './paginas/Comparar.tsx';
+import { Comissoes, Comparar, PaginaMetas } from './paginas/Comparar.tsx';
 import { Compras, NovaCompra, NovaDespesa } from './paginas/Compras.tsx';
 import { Conectar } from './paginas/Conectar.tsx';
 import { Seguranca } from './paginas/Seguranca.tsx';
@@ -44,9 +44,8 @@ type Item = { para: string; nome: string; icone: ComponentType<{ size?: number }
 const MENU: { grupo?: string; itens: Item[] }[] = [
   { itens: [{ para: '/', nome: 'Início', icone: Home }, { para: '/relatorio-individual', nome: 'Relatório individual', icone: BarChart3, selo: 'atencao' }] },
   { grupo: 'Vendas', itens: [
-    { para: '/vendas', nome: 'Vendas', icone: ShoppingBasket, perm: 'vendas.criar' }, { para: '/aceites', nome: 'Aceite do caixa', icone: CheckCheck, perm: 'vendas.criar', selo: 'aceites' }, { para: '/orcamentos', nome: 'Orçamentos', icone: ClipboardList, perm: 'vendas.criar' },
+    { para: '/vendas', nome: 'Vendas', icone: ShoppingBasket, perm: 'vendas.criar', selo: 'voltaram' }, { para: '/aceites', nome: 'Aceite do caixa', icone: CheckCheck, perm: 'vendas.aceitar', selo: 'aceites' }, { para: '/orcamentos', nome: 'Orçamentos', icone: ClipboardList, perm: 'vendas.criar' },
     { para: '/entregas', nome: 'Entregas', icone: Truck, perm: 'entregas.gerir', selo: 'entregas' }, { para: '/caixas', nome: 'Caixa', icone: Wallet, perm: ['caixa.operar', 'caixa.ver_todos'] }, { para: '/pagar', nome: 'Boletos a pagar', icone: ScanBarcode, perm: 'contas.boletos', selo: 'boletos_hoje' }, { para: '/fechamento', nome: 'Fechamento do dia', icone: CalendarCheck, perm: ['caixa.ver_todos', 'relatorios.ver'] }, { para: '/cancelamentos', nome: 'Cancelamentos', icone: XCircle, perm: ['vendas.cancelar', 'relatorios.ver'] },
-    { para: '/comissoes', nome: 'Comissões e metas', icone: HandCoins, perm: 'vendas.criar' },
   ] },
   { grupo: 'Clientes', itens: [{ para: '/clientes', nome: 'Clientes', icone: Users, perm: 'clientes.ver' }, { para: '/credito', nome: 'Limite de crédito', icone: Gauge, perm: 'clientes.limite' }, { para: '/boletos', nome: 'Boletos de clientes', icone: ScanBarcode, perm: 'clientes.receber', selo: 'boletos_problema' }, { para: '/lembretes', nome: 'Pós-venda', icone: Bell, perm: 'clientes.ver', selo: 'lembretes' }] },
   { grupo: 'Mercadoria', itens: [
@@ -108,7 +107,7 @@ function Casca() {
   const [senha, setSenha] = useState(false);
   const painel = useDados<any>('/painel', { cada: 60_000 });
   const av = useAvisos();
-  const selos: Record<string, number> = { ...painel.data, atencao: painel.data ? contarAtencao(painel.data) : 0, aceites: av?.lado === 'caixa' ? av.a_aceitar : av?.voltaram };
+  const selos: Record<string, number> = { ...painel.data, atencao: painel.data ? contarAtencao(painel.data) : 0, aceites: av?.lado === 'caixa' ? av.a_aceitar : 0, voltaram: av?.lado === 'vendedor' ? av.voltaram : 0 };
   useEffect(() => { setMenu(false); document.querySelector('.conteudo')?.scrollTo(0, 0); }, [local.pathname]);
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
@@ -118,6 +117,8 @@ function Casca() {
     addEventListener('keydown', f);
     return () => removeEventListener('keydown', f);
   });
+  // Com o aceite ligado, quem só envia a venda não tem gaveta: o caixa não aparece para ele.
+  const veCaixa = pode('caixa.ver_todos') || pode('vendas.aceitar') || (pode('caixa.operar') && !eu.config.vendas.aceite_caixa);
   const R = (p: string, perm: Permissao | Permissao[], el: ReactNode) => <Route path={p} element={<Exige perm={perm}>{el}</Exige>} />;
   return (
     <div className="app">
@@ -126,7 +127,7 @@ function Casca() {
         <div className="marca"><img src="/icone.svg" alt="" />{eu.config.empresa.nome || 'Minha loja'}</div>
         <Link to="/vender" className="vender"><Receipt size={18} />Vender <span className="mini" style={{ opacity: .75 }}>F2</span></Link>
         {MENU.map((g, i) => {
-          const itens = g.itens.filter((x) => (x.para !== '/aceites' || eu.config.vendas.aceite_caixa || selos.aceites! > 0) && (!x.perm || [x.perm].flat().some(pode)));
+          const itens = g.itens.filter((x) => (x.para !== '/aceites' || eu.config.vendas.aceite_caixa || selos.aceites! > 0) && (x.para !== '/caixas' || veCaixa) && (!x.perm || [x.perm].flat().some(pode)));
           return itens.length ? (
             <div key={i}>{g.grupo && <div className="grupo">{g.grupo}</div>}
               {itens.map((x) => <NavLink key={x.para} to={x.para} end={x.para === '/'} className="item"><x.icone size={17} />{x.nome}{x.selo && selos[x.selo]! > 0 && <span className="selo alerta">{selos[x.selo]}</span>}</NavLink>)}
@@ -147,11 +148,11 @@ function Casca() {
         <main className="conteudo">
           <Routes>
             <Route path="/" element={<Inicio />} /><Route path="/relatorio-individual" element={<Painel />} />
-            {R('/vendas', 'vendas.criar', <Vendas />)}{R('/vendas/:id', 'vendas.criar', <Venda />)}{R('/aceites', 'vendas.criar', <Aceites />)}{R('/fechamento', ['caixa.ver_todos', 'relatorios.ver'], <FechamentoDia />)}{R('/cancelamentos', ['vendas.cancelar', 'relatorios.ver'], <Relatorio fixo="cancelamentos" />)}{R('/dados', ['dados.exportar', 'produtos.editar', 'clientes.editar', 'financeiro.editar'], <Dados />)}{R('/orcamentos', 'vendas.criar', <Orcamentos />)}{R('/entregas', ['entregas.gerir', 'vendas.criar'], <Entregas />)}{R('/caixas', ['caixa.operar', 'caixa.ver_todos'], <Caixas />)}
+            {R('/vendas', 'vendas.criar', <Vendas />)}{R('/vendas/:id', 'vendas.criar', <Venda />)}{R('/aceites', 'vendas.criar', pode('vendas.aceitar') ? <Aceites /> : <Navigate to="/vendas" replace />)}{R('/fechamento', ['caixa.ver_todos', 'relatorios.ver'], <FechamentoDia />)}{R('/cancelamentos', ['vendas.cancelar', 'relatorios.ver'], <Relatorio fixo="cancelamentos" />)}{R('/dados', ['dados.exportar', 'produtos.editar', 'clientes.editar', 'financeiro.editar'], <Dados />)}{R('/orcamentos', 'vendas.criar', <Orcamentos />)}{R('/entregas', ['entregas.gerir', 'vendas.criar'], <Entregas />)}{R('/caixas', ['caixa.operar', 'caixa.ver_todos'], veCaixa ? <Caixas /> : <Navigate to="/" replace />)}
             {R('/pagar', 'contas.boletos', <BoletosPagar />)}{R('/clientes', 'clientes.ver', <Clientes />)}{R('/clientes/importar', 'clientes.editar', <Dados fixo="clientes" />)}{R('/clientes/:id', 'clientes.ver', <FichaCliente />)}{R('/boletos', 'clientes.receber', <Boletos />)}{R('/lembretes', 'clientes.ver', <Lembretes />)}
             {R('/produtos', 'produtos.ver', <Produtos />)}{R('/produtos/novo', 'produtos.editar', <FormProduto />)}{R('/produtos/importar', 'produtos.editar', <Dados fixo="produtos" />)}{R('/produtos/repetidos', 'produtos.editar', <Repetidos />)}{R('/produtos/juntar', 'produtos.editar', <Juntar />)}{R('/produtos/:id', 'produtos.ver', <FichaProduto />)}{R('/produtos/:id/movimentacao', 'produtos.ver', <MovimentacaoProduto />)}{R('/produtos/:id/editar', 'produtos.editar', <FormProduto />)}
             {R('/estoque', ['produtos.ver', 'estoque.inventario', 'estoque.divergencias'], <Estoque />)}{R('/contagem', ['estoque.inventario', 'estoque.divergencias'], <ContagemDia />)}{R('/compras', 'compras.gerir', <Compras />)}{R('/compras/nova', 'compras.gerir', <NovaCompra />)}{R('/compras/despesa', 'compras.gerir', <NovaDespesa />)}{R('/fornecedores', 'compras.gerir', <Fornecedores />)}{R('/avisos-preco', 'produtos.ver_custo', <AvisosPreco />)}{R('/promocoes', 'produtos.editar', <Promocoes />)}
-            {R('/financeiro', 'financeiro.ver', <Financeiro />)}{R('/como-vai', 'financeiro.ver', <Saude />)}{R('/resultado', 'financeiro.ver', <PaginaResultado />)}{R('/previsao', 'financeiro.ver', <PaginaPrevisao />)}{R('/conciliacao', 'financeiro.ver', <Conciliacao />)}{R('/credito', 'clientes.limite', <Credito />)}{R('/notas', 'fiscal.emitir', <Notas />)}{R('/notas/nova', 'fiscal.emitir', <EmitirNota />)}{R('/comparar', 'relatorios.ver', <Comparar />)}{R('/abc', 'relatorios.ver', <CurvaAbc />)}{R('/comissoes', 'vendas.criar', <Comissoes />)}{R('/receituario', 'receitas.ver', <Relatorio fixo="controlados" />)}{R('/relatorios', 'relatorios.ver', <Relatorios />)}{R('/relatorios/:nome', ['relatorios.ver', 'auditoria.ver'], <Relatorio />)}
+            {R('/financeiro', 'financeiro.ver', <Financeiro />)}{R('/como-vai', 'financeiro.ver', <Saude />)}{R('/resultado', 'financeiro.ver', <PaginaResultado />)}{R('/previsao', 'financeiro.ver', <PaginaPrevisao />)}{R('/conciliacao', 'financeiro.ver', <Conciliacao />)}{R('/credito', 'clientes.limite', <Credito />)}{R('/notas', 'fiscal.emitir', <Notas />)}{R('/notas/nova', 'fiscal.emitir', <EmitirNota />)}{R('/comparar', 'relatorios.ver', <Comparar />)}{R('/abc', 'relatorios.ver', <CurvaAbc />)}{R('/comissoes', 'relatorios.ver', <Comissoes />)}{R('/metas', 'relatorios.ver', <PaginaMetas />)}{R('/receituario', 'receitas.ver', <Relatorio fixo="controlados" />)}{R('/relatorios', 'relatorios.ver', <Relatorios />)}{R('/relatorios/:nome', ['relatorios.ver', 'auditoria.ver'], <Relatorio />)}
             {R('/ia', 'config.gerir', <PaginaIA />)}{R('/usuarios', 'usuarios.gerir', <Usuarios />)}{R('/seguranca', ['auditoria.ver', 'relatorios.ver'], <Seguranca />)}<Route path="/conectar" element={<Conectar />} />{R('/auditoria', 'auditoria.ver', <Auditoria />)}{R('/configuracoes', ['config.gerir', 'config.backup'], <Configuracoes />)}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>

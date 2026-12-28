@@ -79,18 +79,23 @@ O perfil preenche as permissões, e você marca ou desmarca o que quiser só par
 
 Para vender no computador que está no acesso de outra pessoa, digite seu código e senha em **Vender** (F10). A venda, a comissão e a auditoria ficam no seu nome. O dinheiro entra no caixa de quem está logado; se essa pessoa não opera caixa, entra no de quem vendeu. O PIN é opcional: um atalho mais curto que a senha, que serve só para vender e liberar, não para entrar.
 
-A comissão de cada pessoa é definida em **Usuários**. Mudar o percentual vale só para as próximas vendas.
+A comissão de cada pessoa é definida em **Usuários**. O valor a pagar fica em **Relatórios > Comissões**, só para quem tem a permissão de relatórios: o funcionário não vê, nem o dele. Mudar o percentual vale só para as próximas vendas.
 
 **Desconto:** cada pessoa dá desconto até o próprio limite, definido no perfil ou em **Usuários**. Baixar o preço do item na venda conta no mesmo limite. Acima dele, só com o código e a senha do acesso master (Administrador); nenhum outro perfil libera. Um orçamento já liberado fecha sem nova liberação enquanto estiver na validade e não mudar. A mesma regra vale para desconto ao dar baixa em contas a receber.
 
-**Meta:** defina quanto cada pessoa deve vender por mês em **Usuários** ou em **Comissões e metas > Metas**. Ela vale daquele mês em diante, e os meses fechados não mudam. Cada pessoa vê só a própria meta; quem tem a permissão de relatórios vê a de todos. Conta igual à comissão: sem frete e sem o que foi devolvido.
+**Meta:** defina quanto cada pessoa deve vender por mês em **Usuários** ou em **Relatório individual > Definir metas**. Ela vale daquele mês em diante, e os meses fechados não mudam. Cada pessoa vê só a própria meta; quem tem a permissão de relatórios vê a de todos. Conta igual à comissão: sem frete e sem o que foi devolvido.
+
+## Imprimir a venda
+
+Ao concluir a venda, na lista de vendas do caixa e na tela da venda há dois botões: **Imprimir venda** (folha A4 com a logomarca, os dados da loja, o cliente, os produtos e o pagamento) e **Emitir cupom** (bobina). A logomarca e os dados da loja ficam em **Configurações > Empresa**. O orçamento usa o mesmo cabeçalho.
 
 ## Aceite de vendas pelo caixa
 
 Quem não tem a permissão "Aceitar no caixa as vendas dos vendedores" só **envia** a venda. Ela não sai do estoque, não entra no caixa e não aparece em relatório até ser aceita.
 
 - **No envio**, o sistema já confere preço, desconto, receita, cliente e estoque, e **separa a mercadoria**: ninguém mais vende o que está separado, a não ser com liberação. A reserva vale até o fim do dia.
-- **Venda esquecida:** se passar de um dia para o outro sem aceite, aparece em vermelho na tela inicial e em **Aceite do caixa**, e solta a mercadoria.
+- **Venda esquecida:** se passar de um dia para o outro sem aceite, aparece em vermelho no Relatório individual e em **Aceite do caixa**, e solta a mercadoria.
+- **Vendedor e estoquista** não veem **Aceite do caixa** nem **Caixa**. O que eles enviaram e o que voltou para corrigir aparece no alto de **Vendas**.
 - **No caixa**, em **Aceite do caixa**, dá para corrigir, receber e aceitar, ou recusar com motivo. A recusa chega ao vendedor pelo chat, com o botão para corrigir e reenviar. O número da venda não muda.
 - **Vendedor errado:** o caixa troca no aceite ou depois. Comissão e meta passam para a outra pessoa, e a troca aparece no relatório do dia. Venda de mês fechado pede autorização.
 - **Desligar:** em **Configurações > Vendas**.

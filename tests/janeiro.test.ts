@@ -518,3 +518,20 @@ test('movimentação do produto por período fecha a conta, e toda correção ap
   assert.throws(() => l.bd.exec(`DELETE FROM trilha`));
   assert.throws(() => l.bd.exec(`DELETE FROM movimentos WHERE tipo = 'correcao'`));
 });
+
+test('estoquista vende como vendedor: envia ao caixa, acompanha o que mandou e vê só os próprios números', async () => {
+  const l = loja();
+  const cfg = lerConfig(l.bd);
+  gravarConfig(l.bd, 'vendas', { ...cfg.vendas, aceite_caixa: true });
+  const p = l.prod({ nome: 'Sal', preco: 1000 }, 10_000, 5000);
+  const a = await api(l.bd), zeca = usuario(l.bd, 'Zeca', 'Estoquista'), c = await a.entrar(zeca.codigo);
+  const r = await a.chamar('POST', '/vendas', { itens: [{ produto_id: p, quantidade: 2000 }], pagamentos: [{ forma: 'dinheiro', valor: 2000 }] }, c);
+  assert.equal(r.status, 200, JSON.stringify(r.j));
+  assert.equal(l.p(p).estoque, 10_000);
+  assert.equal((await a.chamar('GET', '/aceites', undefined, c)).j.length, 1);
+  assert.equal((await a.chamar('GET', '/comissoes', undefined, c)).status, 403);
+  vendas.finalizar(l.dono, { itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'dinheiro', valor: 1000 }] });
+  const painel = (await a.chamar('GET', '/painel', undefined, c)).j;
+  assert.deepEqual([painel.geral, painel.mes.total, painel.top, painel.formas], [false, 0, [], []]);
+  assert.ok(painel.ritmo >= 0 && painel.ritmo <= 10_000);
+});

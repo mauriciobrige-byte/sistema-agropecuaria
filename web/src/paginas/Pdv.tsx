@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Banknote, Clock, CreditCard, FileText, MessageCircle, Minus, PauseCircle, Plus, Printer, QrCode, ScanBarcode, ShoppingCart, Tag, Trash2, Truck, UserRound, X, Wallet } from 'lucide-react';
+import { ArrowLeft, Banknote, Clock, CreditCard, FileText, MessageCircle, Minus, PauseCircle, Plus, QrCode, ScanBarcode, ShoppingCart, Tag, Trash2, Truck, UserRound, X, Wallet, Receipt } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formataDoc, linkWhats, UFS } from '../../../shared/documentos.ts';
@@ -597,7 +597,8 @@ function Concluida({ v, aoFechar }: { v: { id: number; troco: number; total: num
         {v.nota?.status === 'autorizada' && <Faixa tipo="bom">Nota emitida{eu.config.fiscal.provedor === 'simulado' ? ' em modo de teste, sem valor fiscal' : ''}.</Faixa>}
         {v.prazo && <BoletosDaVenda venda={v.id} />}
         <div className="linha" style={{ justifyContent: 'center' }}>
-          <button className="bt" onClick={() => imprimir(`venda/${v.id}`)}><Printer size={17} />Imprimir cupom</button>
+          <button className="bt" onClick={() => imprimir(`folha/${v.id}`)}><FileText size={17} />Imprimir venda</button>
+          <button className="bt" onClick={() => imprimir(`venda/${v.id}`)}><Receipt size={17} />Emitir cupom</button>
           {v.cliente?.telefone && <a className="bt" target="_blank" rel="noreferrer" href={linkWhats(v.cliente.telefone, `Olá, ${v.cliente.nome.split(' ')[0]}! Sua compra na ${eu.config.empresa.nome} ficou em ${reais(v.total)}. Obrigado!`)}><MessageCircle size={17} />Agradecer no WhatsApp</a>}
         </div>
       </div>

@@ -69,8 +69,8 @@ export const PERFIS_PADRAO: { nome: string; descricao: string; permissoes: Permi
     permissoes: ['vendas.criar', 'vendas.prazo', 'vendas.aceitar', 'vendas.cancelar', 'caixa.operar', 'contas.boletos', 'produtos.ver', 'clientes.ver', 'clientes.ver_fiado', 'clientes.editar', 'clientes.receber', 'fiscal.emitir'] },
   { nome: 'Vendedor', descricao: 'Vende e faz orçamentos', desconto_max: 500,
     permissoes: ['vendas.criar', 'caixa.operar', 'produtos.ver', 'clientes.ver', 'clientes.editar', 'entregas.gerir'] },
-  { nome: 'Estoquista', descricao: 'Recebe mercadoria e cuida do estoque', desconto_max: 0,
-    permissoes: ['produtos.ver', 'produtos.editar', 'produtos.ver_custo', 'estoque.ajustar', 'estoque.inventario', 'compras.gerir', 'entregas.gerir'] },
+  { nome: 'Estoquista', descricao: 'Recebe mercadoria, cuida do estoque e vende', desconto_max: 0,
+    permissoes: ['vendas.criar', 'caixa.operar', 'clientes.ver', 'clientes.editar', 'produtos.ver', 'produtos.editar', 'produtos.ver_custo', 'estoque.ajustar', 'estoque.inventario', 'compras.gerir', 'entregas.gerir'] },
   { nome: 'Financeiro', descricao: 'Contas, notas e relatórios', desconto_max: 0,
     permissoes: ['produtos.ver', 'produtos.ver_custo', 'vendas.ver_todas', 'caixa.ver_todos', 'clientes.ver', 'clientes.ver_fiado', 'clientes.editar', 'clientes.limite', 'clientes.receber', 'clientes.perdoar_juros', 'financeiro.ver', 'financeiro.editar', 'contas.boletos', 'fiscal.gerir', 'fiscal.emitir', 'receitas.ver', 'relatorios.ver', 'dados.exportar', 'compras.gerir'] },
 ];

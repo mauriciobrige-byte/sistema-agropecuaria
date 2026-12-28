@@ -8,7 +8,7 @@ import { CAUSAS } from '../../shared/regras.ts';
 import type { Permissao } from '../../shared/permissoes.ts';
 import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
-import { type Contexto, Erro, hoje } from '../nucleo.ts';
+import { agora, type Contexto, Erro, hoje } from '../nucleo.ts';
 import { sugestaoCompra } from './estoque.ts';
 import { SQL_CANCELADAS } from './fechamento.ts';
 import { metas } from './metas.ts';
@@ -27,9 +27,9 @@ export const porVendedor = (bd: Banco, de: string, ate: string, id: number | nul
   bd.todos(`SELECT u.id, u.nome, COUNT(*) AS n, SUM(v.desconto) AS desconto, SUM(v.devolvido) AS devolvido, SUM(${BASE}) AS total, SUM(${FIADO}) AS em_aberto, SUM(${COM}) AS comissao FROM vendas v JOIN usuarios u ON u.id=v.vendedor_id WHERE ${V} ${id ? 'AND u.id = ?' : ''} GROUP BY u.id ORDER BY total DESC`, de, fim(ate), ...(id ? [id] : []))
     .map((x): Linha => ({ ...x, pct: x.total ? Math.round((x.comissao / x.total) * 10_000) : 0 }));
 
-export const comissoes = (c: Contexto, de: string, ate: string) => ({ todos: c.pode('relatorios.ver'), linhas: porVendedor(c.bd, de, ate, c.pode('relatorios.ver') ? null : c.usuario.id) });
+export const comissoes = (c: Contexto, de: string, ate: string) => ({ linhas: porVendedor(c.bd, de, ate, null) });
 export function comissoesDe(c: Contexto, id: number, de: string, ate: string) {
-  if (id !== c.usuario.id) c.exigir('relatorios.ver');
+  c.exigir('relatorios.ver');
   const u = c.bd.um('SELECT id, nome, comissao FROM usuarios WHERE id = ?', id);
   if (!u) throw new Erro('Vendedor não encontrado.', 404);
   return { ...u, resumo: porVendedor(c.bd, de, ate, id)[0] ?? null, vendas: c.bd.todos(`SELECT v.id, v.concluida_em, c.nome AS cliente, v.total, v.frete, v.devolvido, ${BASE} AS base, v.comissao_pct AS pct, ${FIADO} AS em_aberto, ${COM} AS comissao FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id WHERE ${V} AND v.vendedor_id = ? ORDER BY v.id`, de, fim(ate), id) };
@@ -199,18 +199,20 @@ export function painel(c: Contexto) {
   const cfg = lerConfig(bd);
   const r: Linha = { geral };
   if (geral || c.pode('vendas.criar')) Object.assign(r, {
-    hoje: vendas(h, fim(h)), semana_passada: vendas(somaDias(h, -7), fim(somaDias(h, -7))), mes: vendas(inicioMes, fim(h)),
+    hoje: vendas(h, fim(h)), semana_passada: vendas(somaDias(h, -7), `${somaDias(h, -7)} ${agora().slice(11)}`), mes: vendas(inicioMes, fim(h)),
     // Compara com o mesmo trecho do mês anterior, não com o mês cheio.
     mes_anterior: vendas(antes, fim(somaMeses(h, -1))),
     dias: bd.todos(`SELECT substr(v.concluida_em,1,10) AS dia, SUM(v.total-v.devolvido) AS total, COUNT(*) AS n FROM vendas v WHERE ${V} ${meu} GROUP BY dia`, somaDias(h, -29), fim(h)),
   });
-  if (geral || c.pode('vendas.criar')) r.metas = metas(c).linhas.filter((x) => x.meta > 0);
+  if (geral || c.pode('vendas.criar')) {
+    const m = metas(c);
+    r.metas = m.linhas.filter((x) => x.meta > 0);
+    r.ritmo = m.ritmo;
+    r.top = bd.todos(`SELECT i.produto_id AS id, i.nome, SUM(${LIQ}) AS total FROM venda_itens i JOIN vendas v ON v.id=i.venda_id WHERE ${V} ${meu} GROUP BY i.produto_id ORDER BY total DESC LIMIT 6`, inicioMes, fim(h));
+    r.formas = bd.todos(`SELECT p.forma, SUM(p.valor) AS total FROM venda_pagamentos p JOIN vendas v ON v.id=p.venda_id WHERE ${V} ${meu} GROUP BY p.forma ORDER BY total DESC`, inicioMes, fim(h));
+  }
   if (c.pode('entregas.gerir')) r.entregas = bd.valor(`SELECT COUNT(*) FROM vendas WHERE entrega_status IN ('pendente','em_rota') AND status='concluida'`);
   if (c.pode('clientes.ver')) r.lembretes = bd.valor(`SELECT COUNT(*) FROM lembretes WHERE status='pendente' AND data <= ?`, h);
-  if (geral) {
-    r.top = bd.todos(`SELECT i.produto_id AS id, i.nome, SUM(${LIQ}) AS total FROM venda_itens i JOIN vendas v ON v.id=i.venda_id WHERE ${V} GROUP BY i.produto_id ORDER BY total DESC LIMIT 6`, inicioMes, fim(h));
-    r.formas = bd.todos(`SELECT p.forma, SUM(p.valor) AS total FROM venda_pagamentos p JOIN vendas v ON v.id=p.venda_id WHERE ${V} GROUP BY p.forma ORDER BY total DESC`, inicioMes, fim(h));
-  }
   if (!c.pode('produtos.ver_custo')) for (const k of ['hoje', 'semana_passada', 'mes', 'mes_anterior']) delete r[k]?.custo;
   if (c.pode('produtos.ver_custo') && c.pode('produtos.editar')) r.avisos_preco = quantosAvisos(bd);
   if (c.pode('produtos.ver')) {

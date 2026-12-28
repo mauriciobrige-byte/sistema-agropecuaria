@@ -286,8 +286,8 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
   assert.equal((await chamar('POST', '/vendas', venda, { cookie: dela })).status, 200);
   // O passe só vale no computador em que o PIN foi digitado, e só para vender.
   assert.equal((await chamar('POST', '/vendas', venda, { cookie: dela, 'x-vendedor': passe })).j.codigo, 'VENDEDOR');
-  // Computador aberto no acesso do estoquista, que não vende: a venda e a gaveta são da Ana.
-  usuario(l.bd, 'Zeca', 'Estoquista', { pin: null });
+  // Computador aberto no acesso do financeiro, que não vende: a venda e a gaveta são da Ana.
+  usuario(l.bd, 'Zeca', 'Financeiro', { pin: null });
   const est = (await chamar('POST', '/entrar', { codigo: 'zeca', senha: 'senha-forte' })).cookie;
   assert.equal((await chamar('POST', '/vendas', venda, { cookie: est })).status, 403);
   const p2 = (await chamar('POST', '/vendedor', { codigo: 'ana', senha: '2580' }, { cookie: est })).j.passe;
@@ -296,10 +296,12 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
   assert.match((await chamar('POST', '/vendedor', { codigo: 'zeca', senha: '2580' }, { cookie: est })).j.erro, /não tem permissão para vender/);
   const pelaAna = await chamar('POST', '/vendas', { ...venda, itens: [{ produto_id: p, quantidade: 1000 }] }, { cookie: est, 'x-vendedor': p2 });
   assert.equal(l.bd.valor('SELECT x.usuario_id FROM vendas v JOIN caixas x ON x.id = v.caixa_id WHERE v.id = ?', pelaAna.j.id), ana.id);
-  // E vê só a própria comissão.
-  const com = (await chamar('GET', '/comissoes', undefined, { cookie: dela })).j;
-  assert.deepEqual([com.todos, com.linhas.length, com.linhas[0].total, com.linhas[0].comissao], [false, 1, 59_500, 1_785]);
-  assert.equal((await chamar('GET', `/comissoes/${cxa.id}`, undefined, { cookie: dela })).status, 403);
+  // Nem a própria comissão ela vê; quem paga vê a de todos.
+  assert.equal((await chamar('GET', '/comissoes', undefined, { cookie: dela })).status, 403);
+  assert.equal((await chamar('GET', `/comissoes/${ana.id}`, undefined, { cookie: dela })).status, 403);
+  assert.equal((await chamar('GET', `/vendas/${pelaAna.j.id}`, undefined, { cookie: dela })).j.comissao_pct, undefined);
+  const daAna = comissoes(l.dono, hoje(), hoje()).linhas.find((x) => x.id === ana.id)!;
+  assert.deepEqual([daAna.total, daAna.comissao], [59_500, 1_785]);
 });
 test('comissão: mudar o percentual não altera vendas passadas', () => {
   const l = loja();

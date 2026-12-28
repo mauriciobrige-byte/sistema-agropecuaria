@@ -531,6 +531,7 @@ export function detalhe(c: Contexto, id: number) {
   const ve = exigirVer(c, v);
   v.pedido = v.pedido && ve === 'tudo' ? JSON.parse(v.pedido) : null;
   if (!c.pode('produtos.ver_custo')) delete v.custo;
+  if (!c.pode('relatorios.ver')) delete v.comissao_pct;
   const itens = c.bd.todos(`SELECT i.*, p.codigo, p.exige_receita, p.fracionado, (SELECT GROUP_CONCAT(l.lote || COALESCE(' (val. ' || strftime('%m/%Y', l.validade) || ')', ''), ', ') FROM venda_item_lotes x JOIN lotes l ON l.id = x.lote_id WHERE x.item_id = i.id) AS lotes
     FROM venda_itens i JOIN produtos p ON p.id = i.produto_id WHERE i.venda_id = ? ORDER BY i.id`, id);
   if (!c.pode('produtos.ver_custo')) for (const i of itens) delete i.custo4;
@@ -539,7 +540,7 @@ export function detalhe(c: Contexto, id: number) {
     return { ...v, itens: itens.map(({ preco: _p, preco_tabela: _t, bruto: _b, desconto: _d, total: _x, ...i }) => i), pagamentos: [], titulos: [], receitas: [], devolucoes: [], notas: [], so_entrega: true };
   }
   return {
-    ...v, itens, pagamentos: c.bd.todos('SELECT * FROM venda_pagamentos WHERE venda_id = ?', id), titulos: c.bd.todos('SELECT * FROM titulos WHERE venda_id = ? ORDER BY vencimento', id),
+    ...v, itens, cliente_cadastro: v.cliente_id ? c.bd.um('SELECT ie, propriedade, cep, logradouro, numero, complemento, bairro, municipio, uf FROM clientes WHERE id = ?', v.cliente_id) : null, pagamentos: c.bd.todos('SELECT * FROM venda_pagamentos WHERE venda_id = ?', id), titulos: c.bd.todos('SELECT * FROM titulos WHERE venda_id = ? ORDER BY vencimento', id),
     receitas: c.bd.todos('SELECT * FROM receitas WHERE venda_id = ?', id), devolucoes: c.bd.todos('SELECT * FROM devolucoes WHERE venda_id = ?', id),
     notas: c.bd.todos(`SELECT pendencia, tributos, id, modelo, finalidade, status, numero, serie, chave, protocolo, mensagem, url_danfe, url_qrcode, url_consulta, provedor, ambiente, autorizada_em FROM notas WHERE venda_id = ? ORDER BY id DESC`, id),
   };
