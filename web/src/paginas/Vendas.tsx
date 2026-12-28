@@ -1,3 +1,4 @@
+import { AbrirCaixa } from './Pdv.tsx';
 import { FileText, MessageCircle, Printer, RotateCcw, ScanBarcode, ShoppingCart, Undo2, UserRound, Wallet, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
@@ -134,13 +135,16 @@ export function Aceites() {
   const cx = useDados<any>('/caixa');
   const [rec, setRec] = useState<any>(null);
   const [nao, setNao] = useState<any>(null);
+  const [abrir, setAbrir] = useState(false);
+  const pode = usePode();
   const gn = useGravar('Venda cancelada. Não entrou no caixa nem saiu do estoque.', () => setNao(null));
   const deOutroDia = (v: any) => v.enviada_em.slice(0, 10) < hojeIso();
   const espera = (q: string) => { const m = Math.max(0, Math.floor((Date.now() - new Date(q.replace(' ', 'T')).getTime()) / 60_000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
   const esquecidas = q.data?.filter(deOutroDia).length ?? 0;
   return (
     <Pagina titulo="Vendas para aceitar" sub="Na ordem em que foram enviadas: a mais antiga primeiro. A venda só entra no sistema depois que você aceitar." acoes={<Link className="bt pri" to="/vender"><ShoppingCart size={17} />Nova venda</Link>}>
-      {cx.data && !cx.data.aberto && <Faixa tipo="alerta">Seu caixa está fechado. <Link to="/caixas">Abra o caixa</Link> para aceitar as vendas.</Faixa>}
+      {cx.data && !cx.data.aberto && <Faixa tipo="alerta">O caixa está fechado. Dá para liberar a edição, mas para receber é preciso abrir. {pode('caixa.operar') && <button className="bt p" onClick={() => setAbrir(true)}>Abrir caixa</button>}</Faixa>}
+      {abrir && <AbrirCaixa aoFechar={() => setAbrir(false)} aoAbrir={() => { void cx.refetch(); setAbrir(false); }} />}
       {!!esquecidas && <Faixa tipo="ruim">{esquecidas === 1 ? '1 venda ficou' : `${esquecidas} vendas ficaram`} sem aceite de outro dia. A mercadoria não está mais separada. Receba, libere a edição ou cancele cada uma.</Faixa>}
       <Estado q={q}>{q.data?.length ? <section className="cartao"><Tabela><table><thead><tr><th>Ordem</th><th>Enviada às</th><th>Venda</th><th>Produtos</th><th>Pagamento</th><th className="dir">Total</th><th /></tr></thead><tbody>
         {q.data.map((v, i) => <tr key={v.id}>

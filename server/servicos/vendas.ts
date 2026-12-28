@@ -287,7 +287,8 @@ export function finalizar(c: Contexto, d: DadosVenda) {
   const repetida = d.chave && c.bd.um('SELECT id FROM vendas WHERE chave = ?', d.chave);
   if (repetida) return repetida.id as number;
   // Sem nenhum caixa aberto na loja, a venda vale agora e o dinheiro entra no próximo caixa que abrir.
-  const cx = caixaOuProximo(c);
+  // Venda da fila só é recebida com o caixa aberto.
+  const cx = d.pedido_id && lerConfig(c.bd).vendas.aceite_caixa ? exigirCaixa(c) : caixaOuProximo(c);
 
   return c.bd.transacao(() => {
     const ped = d.pedido_id ? pedidoVivo(c, d.pedido_id) : null;

@@ -119,7 +119,7 @@ A contagem é às cegas: o valor esperado só aparece depois. Cada conferência 
 
 **Relatório do caixa:** traz só o que a operadora confere: cada categoria com **Bateu / Não bateu** para marcar, as vendas em boleto ou carteira (para quem e quanto), o que foi vendido acima ou abaixo do preço e para quem, e os suprimentos e sangrias com o motivo. Sai em cupom ou A4.
 
-**Caixa fechado:** a tela de venda fica travada até o caixa abrir. Quem recebe vê o botão **Abrir caixa** ali mesmo; para os vendedores ela libera sozinha. Se uma venda escapar no instante em que o caixa fecha, ela entra no próximo que abrir.
+**Caixa fechado:** dá para vender e enviar normalmente. As vendas esperam na fila, e só podem ser recebidas depois que o caixa abrir. O botão **Abrir caixa** está na tela de venda e em **Vendas a aceitar**, para quem recebe.
 
 **Venda aceita errada:** faça o **Fechamento parcial** no caixa. Abaixo da conferência aparecem as vendas do caixa, com **Trocar pagamento** e **Cancelar**, com ou sem nota emitida. A nota é cancelada junto e, na troca, sai outra. Se a SEFAZ não aceitar mais o cancelamento, a venda é corrigida e a nota fica marcada em Emissão de notas, para o contador.
 

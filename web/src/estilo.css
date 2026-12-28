@@ -307,7 +307,6 @@ body:has(.veu) .flutua .espera { display: none; }
 .descricao { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pdv .aceite { display: grid; gap: 10px; align-content: start; max-width: 460px; padding: 28px 8px; }
 @media (max-width: 760px) { .cartoes td.com-itens { display: block; } .itens-venda { min-width: 0; } }
-.caixa-fechado { flex: 1; min-height: 0; grid-row: 2 / -1; display: grid; gap: 12px; place-content: center; justify-items: center; text-align: center; padding: 24px; } .caixa-fechado > svg { color: var(--tinta3); }
 
 /* Telas do mesmo assunto, no alto da página */
 .abas-grupo { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; padding-bottom: 2px; margin-bottom: 14px; }

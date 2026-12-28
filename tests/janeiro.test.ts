@@ -657,3 +657,20 @@ test('trava de desconto: por produto em % e preço mínimo, geral da loja, e só
   assert.notEqual((await a.chamar('POST', `/produtos/${liv}/rapido`, { nome: 'Corda', preco: 7000 }, d)).status, 200);
   assert.ok(verificar(l.bd).ok);
 });
+
+test('com o caixa fechado dá para vender, mas só recebe depois de abrir', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Sal', preco: 1000 }, 9000, 500);
+  const a = await api(l.bd), b = await a.entrar(usuario(l.bd, 'Bruno', 'Vendedor').codigo), d = await a.entrar(101);
+  fechar(l.dono, { dinheiro: 10_000 }, '');
+  const corpo = { itens: [{ produto_id: p, quantidade: 2000 }], pagamentos: [] as object[] };
+  for (const quem of [b, d]) assert.equal((await a.chamar('POST', '/vendas', corpo, quem)).j.aguardando, true);
+  const [v] = (await a.chamar('GET', '/aceites', undefined, d)).j;
+  const recebe = () => a.chamar('POST', '/vendas', { ...corpo, pedido_id: v.id, pagamentos: [{ forma: 'dinheiro', valor: 2000 }] }, d);
+  assert.equal((await recebe()).j.codigo, 'CAIXA_FECHADO');
+  assert.deepEqual([l.p(p).estoque, l.bd.valor('SELECT status FROM vendas WHERE id = ?', v.id)], [9000, 'aguardando']);
+  const cx = caixa.abrir(l.dono, 0);
+  assert.equal((await recebe()).status, 200);
+  assert.deepEqual([l.p(p).estoque, l.bd.valor('SELECT caixa_id FROM vendas WHERE id = ?', v.id)], [7000, cx]);
+  l.conferir();
+});
