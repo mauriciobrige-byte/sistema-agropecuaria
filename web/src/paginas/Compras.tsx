@@ -1,12 +1,13 @@
-import { Camera, Download, FileUp, ImageUp, Plus, Receipt, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Camera, Download, FileUp, ImageUp, Plus, Receipt, Sparkles, Trash2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formataDoc, lerChave } from '../../../shared/documentos.ts';
 import { dataBr, dataHoraBr, margemDe, pct, precoPorMargem, qtd, ratear, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
 import { type Embalagem, UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
-import { avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Tabela, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { CampoChave, type Parc, Parcelas } from '../componentes/documentos.tsx';
 import { api, consulta, pegar } from '../lib/api.ts';
+import { FormIA } from './ChaveIA.tsx';
 import { usePode, useSessao } from '../lib/sessao.tsx';
 
 export function Compras() {
@@ -21,6 +22,7 @@ export function Compras() {
   const g = useGravar('Nota de entrada cancelada.', () => { setCancelar(false); setVer(null); });
   return (
     <Pagina titulo="Notas de entrada" sub="As notas que a loja recebe. Com o XML do fornecedor, estoque, custo e contas a pagar saem prontos." acoes={<><Link className="bt" to="/compras/despesa"><Receipt size={16} />Nota de despesa</Link><Link className="bt pri" to="/compras/nova"><FileUp size={17} />Nota de mercadoria</Link></>}>
+      <NaFila />
       <div className="linha"><CampoBusca valor={t} aoMudar={setT} placeholder="Fornecedor, número ou chave da nota" /><Segmento valor={tipo} aoMudar={setTipo} opcoes={[['', 'Todas'], ['mercadoria', 'Mercadoria'], ['despesa', 'Despesas']]} /></div>
       {!termo && <Periodo valor={p} aoMudar={setP} />}
       <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Nota</th><th>Fornecedor</th><th>Entrada</th><th>Tipo</th><th>Situação</th><th className="dir">Total</th></tr></thead><tbody>{q.data.map((k) => <tr key={k.id} className="toca" onClick={() => setVer(k.id)}><td className="forte">{k.numero || `Entrada ${k.id}`}</td><td>{k.fornecedor}</td><td className="num">{dataHoraBr(k.entrada_em)}</td><td>{k.tipo === 'despesa' ? k.categoria : `Mercadoria, ${k.itens} ${k.itens === 1 ? 'item' : 'itens'}`}</td><td><Selo s={k.status} texto={k.status === 'concluida' ? 'Lançada' : undefined} /></td><td className="dir num forte">{reais(k.total)}</td></tr>)}</tbody></table> : <Vazio acao={<Link className="bt" to="/compras/nova">Lançar uma nota</Link>}>Nenhuma nota encontrada.</Vazio>}</section></Estado>
@@ -28,6 +30,16 @@ export function Compras() {
       {cancelar && <PedirMotivo titulo="Cancelar esta entrada?" texto="A mercadoria sai do estoque e as contas a pagar são apagadas." botao="Cancelar entrada" gravando={g.isPending} aoFechar={() => setCancelar(false)} aoConfirmar={(motivo) => g.mutate(['POST', `/compras/${ver}/cancelar`, { motivo }])} />}
     </Pagina>
   );
+}
+
+/** Notas esperando autorização. Quem enviou acompanha; quem autoriza abre, confere e decide. */
+function NaFila() {
+  const pode = usePode();
+  const l = useDados<any[]>('/compras/pendentes', { cada: 60_000 }).data ?? [];
+  if (!l.length) return null;
+  const autoriza = pode('compras.autorizar');
+  return <Cartao titulo={autoriza ? 'Esperando autorização' : 'Notas que você enviou'} dentro={false}><Tabela><table><thead><tr><th>Nota</th><th>Fornecedor</th><th>Enviada por</th><th className="dir">Total</th><th /></tr></thead><tbody>{l.map((p) => <tr key={p.id}><td className="forte">{p.numero || 'Sem número'}<div className="mini fraco">{p.itens} {p.itens === 1 ? 'item' : 'itens'}{p.fotos > 0 && ', com foto'}</div></td><td>{p.fornecedor}</td><td>{p.usuario}<div className="mini fraco num">{dataHoraBr(p.criada_em)}</div></td><td className="dir num forte">{reais(p.total)}</td>
+    <td className="dir">{p.status === 'recusada' ? <><span className="selo ruim">Recusada</span><div className="mini">{p.motivo}</div><Link className="bt p" to={`/compras/nova?pendente=${p.id}`}>Corrigir</Link></> : autoriza ? <Link className="bt p pri" to={`/compras/nova?pendente=${p.id}`}>Conferir e autorizar</Link> : <span className="selo alerta">Esperando autorização</span>}</td></tr>)}</tbody></table></Tabela></Cartao>;
 }
 
 /** A chave traz número, série e CNPJ do emitente. Se o fornecedor já existe, entra junto. */
@@ -106,7 +118,17 @@ export function NovaCompra() {
   const [itens, setItens] = useState<It[]>([]);
   const [parc, setParc] = useState<Parc[]>([]);
   const [indo, setIndo] = useState(false);
-  const g = useGravar('Mercadoria lançada no estoque.', () => nav('/compras'));
+  const autoriza = pode('compras.autorizar');
+  const [ps, setPs] = useSearchParams();
+  const pid = Number(ps.get('pendente')) || null;
+  const pend = useDados<any>(pid ? `/compras/pendentes/${pid}` : null, { manter: false });
+  const [fotosNota, setFotosNota] = useState<string[]>([]);
+  const [zoom, setZoom] = useState<string | null>(null);
+  const [recusar, setRecusar] = useState(false);
+  useEffect(() => { const p = pend.data; if (p) { setN(p.tela.n); setItens(p.tela.itens.map((i: any) => ({ ...i, k: ++seq }))); setParc(p.tela.parc); setFotosNota(p.fotos); } }, [pend.data?.id]);
+  const g = useGravar('Autorizado. A mercadoria entrou no estoque.', () => nav('/compras'));
+  const ge = useGravar('Nota enviada. A mercadoria entra no estoque quando autorizarem.', () => nav('/compras'));
+  const gr = useGravar('Pronto.', () => nav('/compras'));
   const mudar = (k: number, x: Partial<It>) => setItens((l) => l.map((i) => (i.k === k ? { ...i, ...x } : i)));
 
   const receber = (r: any, xml: string | null) => {
@@ -124,7 +146,7 @@ export function NovaCompra() {
   };
   const lerFotos = async () => {
     setIndo(true);
-    try { const r = await api('POST', '/compras/ler-foto', { imagens: fotos }); receber(r, r.xml); setFotos([]); } catch (e) { avisarErro(e); } finally { setIndo(false); }
+    try { const r = await api('POST', '/compras/ler-foto', { imagens: fotos }); receber(r, r.xml); setFotosNota(fotos); setFotos([]); } catch (e) { avisarErro(e); } finally { setIndo(false); }
   };
   const ler = async (f?: File) => {
     if (!f) return;
@@ -135,16 +157,18 @@ export function NovaCompra() {
       receber(r, xml);
     } catch (e) { avisarErro(e); } finally { setIndo(false); }
   };
+  const [chave, setChave] = useState(false);
+  if (pid && !n) return <Pagina titulo="Nota de mercadoria" acoes={<Link className="bt" to="/compras">Voltar</Link>}><Estado q={pend}>{null}</Estado></Pagina>;
   if (!n) return (
     <Pagina titulo="Nota de mercadoria" acoes={<Link className="bt" to="/compras">Voltar</Link>}>
       <div className="grade dois">
         <Cartao titulo="Com o XML da nota"><div className="pilha"><p>Peça ao fornecedor o arquivo XML (vem no e-mail junto com o DANFE). O sistema lê produtos, lotes, custos e boletos.</p>
           <label className="vazio" style={{ border: '2px dashed var(--linha2)', borderRadius: 12, cursor: 'pointer' }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void ler(e.dataTransfer.files[0]); }}><FileUp size={30} /><b>{indo ? 'Lendo…' : 'Clique para escolher ou arraste o XML aqui'}</b><input type="file" accept=".xml,text/xml" hidden onChange={(e) => void ler(e.target.files?.[0])} /></label></div></Cartao>
-        <Cartao titulo="Com a foto da nota"><div className="pilha">{eu.config.le_foto === 'nenhum' ? <><p>Tire a foto da nota e o sistema preenche fornecedor, produtos, quantidades e valores para você conferir.</p><Faixa>Para ligar, cadastre a chave da inteligência artificial {pode('config.gerir') ? <Link to="/configuracoes?aba=ia">em Configurações</Link> : 'em Configurações (peça ao dono)'}.</Faixa></> : <>
+        <Cartao titulo="Com a foto da nota"><div className="pilha">{eu.config.le_foto === 'nenhum' ? <><p>Tire a foto da nota e o sistema preenche fornecedor, produtos, quantidades e valores para você conferir.</p>{pode('config.gerir') ? <button className="bt pri" onClick={() => setChave(true)}><Sparkles size={16} />Cadastrar a chave da inteligência artificial</button> : <Faixa>Falta cadastrar a chave da inteligência artificial. Peça ao dono: menu Inteligência artificial.</Faixa>}</> : <>
           <p>Tire a foto de cima, com luz e a folha inteira. Nota com mais de uma página: mande todas.</p>
           {fotos.length > 0 && <div className="linha">{fotos.map((f, k) => <div key={k} style={{ position: 'relative' }}><img src={f} alt={`Página ${k + 1}`} style={{ height: 110, borderRadius: 8, border: '1px solid var(--linha)' }} /><button className="bt p" style={{ position: 'absolute', top: 4, right: 4 }} aria-label={`Tirar página ${k + 1}`} onClick={() => setFotos(fotos.filter((_, i) => i !== k))}><X size={14} /></button></div>)}</div>}
           <div className="linha">{fotos.length < 6 && <><label className="bt" style={{ cursor: 'pointer' }}><Camera size={16} />Tirar foto<input type="file" accept="image/*" capture="environment" hidden disabled={indo} onChange={(e) => { void juntar(e.target.files); }} /></label><label className="bt" style={{ cursor: 'pointer' }}><ImageUp size={16} />Escolher fotos<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden disabled={indo} onChange={(e) => { void juntar(e.target.files); }} /></label></>}{fotos.length > 0 && <button className="bt pri" disabled={indo} onClick={() => void lerFotos()}>{indo ? 'Lendo a nota…' : 'Ler a nota'}</button>}</div></>}</div></Cartao>
-        <Cartao titulo="Sem XML"><div className="pilha"><p>Para compras de produtor rural, ferragens da esquina ou qualquer entrada sem nota eletrônica.</p><button className="bt" onClick={() => { setN({ manual: true, fornecedor: { id: null, nome: '' }, numero: '', serie: '', chave: '', emissao: hojeIso(), avisos: [], frete: 0 }); setItens([vazio()]); }}>Lançar à mão</button></div></Cartao>
+        <Cartao titulo="Sem XML"><div className="pilha"><p>Para compras de produtor rural, ferragens da esquina ou qualquer entrada sem nota eletrônica.</p>{chave && <Janela titulo="Inteligência artificial" aoFechar={() => setChave(false)}><FormIA aoSalvar={() => setChave(false)} /></Janela>}<button className="bt" onClick={() => { setN({ manual: true, fornecedor: { id: null, nome: '' }, numero: '', serie: '', chave: '', emissao: hojeIso(), avisos: [], frete: 0 }); setItens([vazio()]); }}>Lançar à mão</button></div></Cartao>
       </div>
     </Pagina>
   );
@@ -153,19 +177,26 @@ export function NovaCompra() {
   const custoItem = (i: It, k: number) => (i.valor ?? 0) + i.acrescimo - i.desconto + fretes[k]!;
   const total = itens.reduce((s, i, k) => s + custoItem(i, k), 0);
   const custo4 = (i: It, k: number) => { const q = Math.round(((i.quantidade ?? 0) * i.fator) / 1000); return q ? Math.round((custoItem(i, k) * 100_000) / q) : 0; };
-  const gravar = () => {
+  /** `agora`: já entra no estoque. Quem não autoriza vê o pedido de senha de quem pode. */
+  const gravar = (agora: boolean) => {
     if (n.manual && !n.fornecedor.id && !n.fornecedor.nome) return avisarErro('Informe o fornecedor.');
     const ruim = itens.find((i) => (!i.produto && !i.novo?.nome) || !i.quantidade || i.valor === null);
     if (ruim) return avisarErro(`Complete o item “${ruim.nomeNota || ruim.novo?.nome || 'sem produto'}”.`);
     const semLote = itens.find((i) => (i.produto ? i.produto.controla_lote : i.novo.controla_lote) && !i.lote);
     if (semLote) return avisarErro(`Informe o lote de “${semLote.produto?.nome ?? semLote.novo.nome}”.`);
+    if (!agora) return ge.mutate(['POST', '/compras/pendentes', { id: pid, numero: n.numero ?? '', fornecedor: n.fornecedor.nome, chave: n.chave || null, itens: itens.length, total, tela: { n, itens, parc }, fotos: fotosNota }]);
     g.mutate(['POST', '/compras', {
+      pendente_id: pid,
       fornecedor_id: n.fornecedor.id, fornecedor: n.fornecedor.id ? null : n.fornecedor, numero: n.numero, serie: n.serie, chave: n.chave || null, emissao: n.emissao || undefined, frete: n.frete || 0, xml: n.xml, parcelas: parc,
       itens: itens.map((i) => ({ produto_id: i.produto?.id ?? null, novo: i.produto ? null : { ...i.novo, preco: i.preco ?? 0, fracionado: UNIDADES_FRACIONADAS.includes(i.novo.unidade) }, codigo_fornecedor: i.codigo, quantidade: i.quantidade, fator: i.fator, valor: i.valor, acrescimo: i.acrescimo, desconto: i.desconto, lote: i.lote, validade: i.validade || null, preco_novo: i.produto ? i.preco : null, precos_embalagens: Object.entries(i.precosEmb ?? {}).filter(([, v]) => v).map(([id, preco]) => ({ id: Number(id), preco: preco! })) })),
     }]);
   };
   return (
-    <Pagina titulo={n.foto ? 'Nota lida pela foto' : n.manual ? 'Nota sem XML' : `Nota ${n.numero} de ${n.fornecedor.nome}`} sub={!n.manual && `CNPJ ${formataDoc(n.fornecedor.doc)}, emitida em ${dataBr(n.emissao)}`} acoes={<button className="bt" onClick={() => { setN(null); setItens([]); setParc([]); }}>Escolher outra</button>}>
+    <Pagina titulo={n.foto ? 'Nota lida pela foto' : n.manual ? 'Nota sem XML' : `Nota ${n.numero} de ${n.fornecedor.nome}`} sub={!n.manual && `CNPJ ${formataDoc(n.fornecedor.doc)}, emitida em ${dataBr(n.emissao)}`} acoes={<button className="bt" onClick={() => { setN(null); setItens([]); setParc([]); setFotosNota([]); setPs({}); }}>Escolher outra</button>}>
+      {pend.data && <Faixa tipo={pend.data.status === 'recusada' ? 'ruim' : 'info'}>{pend.data.status === 'recusada' ? `Recusada: ${pend.data.motivo}. Corrija e envie de novo.` : `Enviada por ${pend.data.usuario} em ${dataHoraBr(pend.data.criada_em)}. Ainda não entrou no estoque.`}</Faixa>}
+      {fotosNota.length > 0 && <Cartao titulo="Foto da nota"><div className="linha">{fotosNota.map((f, k) => <button key={k} className="bt" style={{ padding: 4, height: 'auto' }} onClick={() => setZoom(f)} aria-label={`Ampliar página ${k + 1}`}><img src={f} alt={`Página ${k + 1} da nota`} style={{ height: 130 }} /></button>)}<span className="fraco">Toque para ampliar e compare com os itens.</span></div></Cartao>}
+      {zoom && <Janela titulo="Foto da nota" tam="gg" aoFechar={() => setZoom(null)}><img src={zoom} alt="Nota ampliada" style={{ width: '100%' }} /></Janela>}
+      {recusar && <PedirMotivo titulo="Recusar esta nota?" texto="Nada entra no estoque. Quem enviou vê o motivo e pode corrigir." botao="Recusar" gravando={gr.isPending} aoFechar={() => setRecusar(false)} aoConfirmar={(motivo) => gr.mutate(['POST', `/compras/pendentes/${pid}/recusar`, { motivo }])} />}
       {n.avisos.map((a: string) => <Faixa key={a} tipo="alerta">{a}</Faixa>)}
       {n.manual && <Cartao><div className="form"><CampoChave rotulo="Chave de acesso (se tiver nota)" valor={n.chave} dica="Os 44 números do DANFE. Número, série e fornecedor entram sozinhos." aoMudar={(chave) => void pelaChave(n, chave, setN)} /><Campo rotulo="Fornecedor" classe="c6"><Escolher url="/fornecedores" placeholder="Buscar ou digitar um novo abaixo" valor={n.fornecedor.id ? n.fornecedor.nome : null} aoEscolher={(x) => setN({ ...n, fornecedor: x ? { id: x.id, nome: x.nome } : { id: null, nome: '' } })} /></Campo>{!n.fornecedor.id && <Campo rotulo="Ou nome do novo fornecedor" classe="c6"><Texto valor={n.fornecedor.nome} aoMudar={(nome) => setN({ ...n, fornecedor: { ...n.fornecedor, id: null, nome } })} /></Campo>}<Campo rotulo="Número da nota ou recibo" classe="c4"><Texto valor={n.numero} aoMudar={(numero) => setN({ ...n, numero })} /></Campo><Campo rotulo="Data" classe="c4"><Texto type="date" valor={n.emissao} aoMudar={(emissao) => setN({ ...n, emissao })} /></Campo><Campo rotulo="Frete pago à parte" classe="c4" dica="Entra no custo dos produtos"><Numero valor={n.frete} aoMudar={(v) => setN({ ...n, frete: v ?? 0 })} /></Campo></div></Cartao>}
       {itens.map((i, k) => {
@@ -198,7 +229,9 @@ export function NovaCompra() {
       })}
       {n.manual && <button className="bt" onClick={() => setItens([...itens, vazio()])}><Plus size={16} />Adicionar item</button>}
       <Parcelas titulo="Pagamento ao fornecedor" valor={parc} aoMudar={setParc} total={total} vazio="Sem parcelas: nenhuma conta a pagar será criada." />
-      <div className="cartao dentro linha entre" style={{ position: 'sticky', bottom: 0 }}><span>{itens.length} {itens.length === 1 ? 'item' : 'itens'}, total <b className="num" style={{ fontSize: 20 }}>{reais(total)}</b>{!n.manual && n.total !== total && <span className="fraco mini"> (na nota: {reais(n.total)})</span>}</span><button className="bt pri" disabled={g.isPending || !itens.length} onClick={gravar}>{g.isPending ? 'Lançando…' : 'Conferi, lançar no estoque'}</button></div>
+      <div className="cartao dentro linha entre" style={{ position: 'sticky', bottom: 0 }}><span>{itens.length} {itens.length === 1 ? 'item' : 'itens'}, total <b className="num" style={{ fontSize: 20 }}>{reais(total)}</b>{!n.manual && n.total !== total && <span className="fraco mini"> (na nota: {reais(n.total)})</span>}</span><div className="linha">{pend.data && (autoriza && pend.data.status === 'esperando' ? <button className="bt perigo" onClick={() => setRecusar(true)}>Recusar</button> : <button className="bt leve" disabled={gr.isPending} onClick={() => confirm('Descartar esta nota?') && gr.mutate(['POST', `/compras/pendentes/${pid}/descartar`])}>Descartar</button>)}
+        {autoriza ? <button className="bt pri" disabled={g.isPending || !itens.length} onClick={() => confirm(`Autorizar a entrada de ${itens.length} ${itens.length === 1 ? 'item' : 'itens'}, ${reais(total)}, no estoque?`) && gravar(true)}>{g.isPending ? 'Lançando…' : 'Autorizar entrada no estoque'}</button>
+          : <><button className="bt" disabled={g.isPending || !itens.length} onClick={() => gravar(true)}>Autorizar agora com senha</button><button className="bt pri" disabled={ge.isPending || !itens.length} onClick={() => gravar(false)}>{ge.isPending ? 'Enviando…' : 'Enviar para autorização'}</button></>}</div></div>
     </Pagina>
   );
 }

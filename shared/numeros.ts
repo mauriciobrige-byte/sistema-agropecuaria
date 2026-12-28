@@ -34,6 +34,16 @@ export function lerNumero(texto: string | number | null | undefined, casas: numb
 }
 export const lerReais = (t: string | number | null | undefined) => lerNumero(t, 2);
 export const lerQtd = (t: string | number | null | undefined) => lerNumero(t, 3);
+/** Quantidade com a medida junto: em um produto por KG, "200g", "0,2kg" e "0,2" dão o mesmo. Medida que não serve para a unidade: null. */
+export function lerMedida(t: string | null | undefined, unidade: string): number | null {
+  const m = /^\s*([\d.,]+)\s*(kg|g|l|ml)?\s*$/i.exec(t ?? '');
+  if (!m) return null;
+  const de = m[2]?.toUpperCase();
+  if (!de || de === unidade) return lerQtd(m[1]);
+  const menor = de === 'G' && unidade === 'KG' || de === 'ML' && unidade === 'L', maior = de === 'KG' && unidade === 'G' || de === 'L' && unidade === 'ML';
+  // Mil gramas em um quilo: o milésimo de quilo guardado no sistema é um grama.
+  return menor ? lerNumero(m[1], 0) : maior ? (lerNumero(m[1], 3) ?? 0) * 1000 || null : null;
+}
 export const lerCusto = (t: string | number | null | undefined) => lerNumero(t, 4);
 
 /** Divide `valor` proporcionalmente aos `pesos`, sem perder nem criar centavos. */

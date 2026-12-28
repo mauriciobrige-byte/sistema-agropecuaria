@@ -23,7 +23,8 @@ export const GRUPOS_PERMISSAO = [
     ['estoque.ajustar', 'Ajustar estoque, perdas e abrir sacos'],
     ['estoque.inventario', 'Contar estoque (conferência e inventário)'],
     ['estoque.divergencias', 'Ver diferenças das contagens e acertar o estoque'],
-    ['compras.gerir', 'Lançar compras e importar XML'],
+    ['compras.gerir', 'Preparar notas de entrada (foto, XML ou digitada)'],
+    ['compras.autorizar', 'Autorizar a entrada de mercadoria no estoque'],
   ] },
   { grupo: 'Clientes', itens: [
     ['clientes.ver', 'Consultar clientes'],

@@ -1,6 +1,6 @@
 import { Check, ListPlus, Printer, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useNavigate, useSearchParams } from 'react-router';
 import { dataBr, dataHoraBr, pct, qtd, reais } from '../../../shared/numeros.ts';
 import { CAUSAS } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, Cartao, Escolher, Estado, Faixa, Janela, JanelaForm, Lista, Periodo, periodoPadrao, Segmento, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
@@ -36,12 +36,13 @@ function Contar() {
   const [n, setN] = useState<Record<number, number | null>>({});
   const [busca, setBusca] = useState('');
   const [incluir, setIncluir] = useState(false);
+  const [perg, setPerg] = useState<any>(null);
   const lista = useRef<HTMLDivElement>(null);
   const g = useGravar();
   const gerar = useGravar<{ novos: number }>(null, (r) => avisar(r.novos ? `${r.novos} ${r.novos === 1 ? 'produto entrou' : 'produtos entraram'} na lista.` : 'A lista de hoje já está completa. Conte estes primeiro.'));
   const itens = q.data ?? [];
   const l = itens.filter((x) => !busca || [x.nome, x.codigo, x.ean, x.local].some((t) => t?.toString().toLowerCase().includes(busca.trim().toLowerCase())));
-  const anotar = (x: any) => { const v = n[x.id]; if (v === null || v === undefined) return avisarErro('Informe quanto contou. Se não há nenhum, digite 0.'); g.mutate(['POST', `/conferencias/${x.id}/contagem`, { contado: v }], { onSuccess: () => { avisar(`${x.nome}: anotado.`); setBusca(''); } }); };
+  const anotar = (x: any) => { const v = n[x.id]; if (v === null || v === undefined) return avisarErro('Informe quanto contou. Se não há nenhum, digite 0.'); g.mutate(['POST', `/conferencias/${x.id}/contagem`, { contado: v }], { onSuccess: (r: any) => { avisar(`${x.nome}: anotado.`); setBusca(''); if (r?.pergunta) setPerg(r.pergunta); } }); };
   return <>
     <div className="linha entre"><p className="fraco cresce">Conte o que está na prateleira e anote. Você não precisa saber quanto deveria ter.</p>
       <div className="linha">{itens.length > 0 && <button className="bt" onClick={() => imprimir('conferencia')}><Printer size={16} />Folha para contar</button>}{pode('produtos.ver') && <button className="bt" onClick={() => setIncluir(true)}><ListPlus size={16} />Incluir produto</button>}<button className="bt pri" disabled={gerar.isPending} onClick={() => gerar.mutate(['POST', '/conferencias/gerar'])}><RefreshCw size={16} />Gerar produtos para conferir</button></div></div>
@@ -59,6 +60,7 @@ function Contar() {
       </form>)}
       {!l.length && <Vazio>Este produto não está na lista de hoje.</Vazio>}
     </section> : <section className="cartao"><Vazio>Nada para contar agora. O sistema escolhe os próximos produtos amanhã, ou gere mais acima.</Vazio></section>}</Estado>
+    {perg && <PerguntaNota id={perg.conferencia_id} nome={perg.nome} aoFechar={() => setPerg(null)} />}
     {incluir && <Janela titulo="Incluir na conferência" aoFechar={() => setIncluir(false)}><div style={{ minHeight: 260 }}><Escolher url="/produtos" autoFocus placeholder="Código ou nome" detalhe={() => ''} aoEscolher={(p) => p && g.mutate(['POST', '/conferencias', { produto_id: p.id }], { onSuccess: () => { setIncluir(false); avisar('Incluído na lista.'); } })} /></div></Janela>}
   </>;
 }
@@ -87,6 +89,25 @@ export function EscreverMotivo({ id, tem, aoFeito }: { id: number; tem?: boolean
   return <div className="pilha p"><Campo rotulo={tem ? 'Escrever outro motivo' : 'Motivo da diferença'} dica="Conte o que aconteceu: quando, quanto e como."><textarea className="ent" rows={2} maxLength={500} value={t} onChange={(e) => setT(e.target.value)} placeholder="Dois sacos rasgaram na descarga de terça" /></Campo><div><button type="button" className="bt" disabled={g.isPending} onClick={mandar}><Sparkles size={16} />{g.isPending ? 'Avaliando…' : 'Avaliar motivo'}</button></div></div>;
 }
 
+/** Só aparece para quem fez a última contagem, quando sobrou muito. Não diz quanto. */
+export function PerguntaNota({ id, nome, aoFechar }: { id: number; nome: string; aoFechar: () => void }) {
+  const pode = usePode();
+  const nav = useNavigate();
+  const [r, setR] = useState<'' | 'sim' | 'nao' | 'nao_sei'>('');
+  const [t, setT] = useState('');
+  const g = useGravar('Resposta anotada.');
+  const mandar = (lancar: boolean) => {
+    if (!r) return avisarErro('Escolha uma resposta.');
+    if (r !== 'nao_sei' && t.trim().length < 5) return avisarErro(r === 'sim' ? 'Diga de quem é a nota e quando chegou.' : 'Explique por que sobrou.');
+    g.mutate(['POST', `/conferencias/${id}/nota`, { resposta: r, texto: t.trim() }], { onSuccess: () => { aoFechar(); if (lancar) nav('/compras/nova'); } });
+  };
+  return <JanelaForm titulo="Falta lançar alguma nota?" botao="Responder" aoFechar={aoFechar} gravando={g.isPending} aoGravar={() => mandar(false)} extra={r === 'sim' && pode('compras.gerir') && <button type="button" className="bt" disabled={g.isPending} onClick={() => mandar(true)}>Responder e lançar a nota</button>}><div className="pilha">
+    <p>Foi contado bem mais de <b>{nome}</b> do que o sistema tem. Chegou mercadoria deste produto e a nota ainda não foi lançada?</p>
+    <Segmento valor={r} aoMudar={setR} opcoes={[['sim', 'Sim, falta nota'], ['nao', 'Não falta'], ['nao_sei', 'Não sei']]} />
+    {r && <Campo rotulo={r === 'sim' ? 'De quem é a nota e quando chegou' : r === 'nao' ? 'Então por que sobrou?' : 'Quer explicar? (opcional)'}><Texto valor={t} aoMudar={setT} maxLength={400} placeholder={r === 'sim' ? 'Nutrição Exemplo, chegou na sexta' : 'Estava guardado no depósito'} /></Campo>}
+  </div></JanelaForm>;
+}
+
 type Acao = 'acertar' | 'recontar' | 'manter';
 function Analise({ id, aoFechar }: { id: number; aoFechar: () => void }) {
   const q = useDados<any>(`/conferencias/${id}`, { manter: false });
@@ -109,6 +130,8 @@ function Analise({ id, aoFechar }: { id: number; aoFechar: () => void }) {
       {x.pistas.length ? <div className="rolagem"><table><tbody>{x.pistas.map((p: any, i: number) => <tr key={i}><td className="forte">{MOV[p.tipo] ?? p.tipo}</td><td>{p.usuario}</td><td className="num">{p.n}x</td><td className="dir num">{p.quantidade > 0 && '+'}{qtd(p.quantidade)} {x.unidade}</td></tr>)}</tbody></table></div> : <p className="fraco">Sem ajustes, perdas, cancelamentos ou devoluções no período.</p>}
       <Link className="bt p" to={`/produtos/${x.produto_id}`}>Ver toda a movimentação</Link></section>
     {x.anteriores.length > 0 && <section><h3>Contagens anteriores</h3><div className="rolagem"><table><tbody>{x.anteriores.map((t: any, i: number) => <tr key={i}><td className="num">{dataBr(t.quando)}</td><td>{t.usuario}</td><td className="dir"><Dif v={t.contado - t.sistema} un={x.unidade} /></td></tr>)}</tbody></table></div></section>}
+    {x.status === 'analise' && x.notas_esperando.length > 0 ? <Faixa tipo="alerta">Há nota deste produto esperando autorização: {x.notas_esperando.map((k: any) => `${k.numero || 'sem número'}, de ${k.fornecedor}`).join('; ')}. Autorize primeiro e depois peça nova contagem. Se acertar o estoque agora, a mercadoria entra duas vezes.</Faixa>
+      : x.status === 'analise' && x.motivos.some((m: any) => m.nota === 'sim') && <Faixa tipo="alerta">Quem contou disse que falta lançar uma nota. Lance a nota primeiro e depois peça nova contagem. Se acertar o estoque agora, a mercadoria entra duas vezes.</Faixa>}
     {x.status !== 'recontar' && <section><h3>Motivo da diferença</h3><div className="pilha">{x.motivos.map((m: any) => <MotivoAvaliado key={m.id} m={m} />)}{x.status === 'analise' && <EscreverMotivo id={id} tem={x.motivos.length > 0} aoFeito={(m) => { if (m.causa && !causa) setCausa(m.causa); if (!obs) setObs(m.texto); }} />}</div></section>}
     {x.status === 'recontar' ? <Faixa tipo="alerta">A diferença é grande: falta uma segunda contagem, por outra pessoa, antes de decidir.</Faixa> : !x.pode_decidir ? <Faixa tipo="alerta">Você participou da contagem. Quem decide precisa ser outra pessoa com essa permissão.</Faixa> : <>
       <div><Segmento valor={acao} aoMudar={setAcao} opcoes={[['acertar', 'Acertar o estoque'], ['recontar', 'Contar de novo'], ['manter', 'Manter o saldo']]} /></div>

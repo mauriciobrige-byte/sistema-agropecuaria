@@ -222,6 +222,7 @@ export function painel(c: Contexto) {
   if (c.pode('contas.boletos')) r.boletos_hoje = bd.valor(`SELECT COUNT(*) FROM titulos WHERE tipo = 'pagar' AND status = 'aberto' AND vencimento <= ? AND (codigo_barras IS NOT NULL OR fornecedor_id IS NOT NULL)`, h);
   if (c.pode('estoque.inventario')) r.a_conferir = bd.valor(`SELECT COUNT(*) FROM conferencias WHERE status IN ('pendente','recontar')`);
   if (c.pode('estoque.divergencias')) r.diferencas = bd.valor(`SELECT COUNT(*) FROM conferencias WHERE status = 'analise'`);
+  if (c.pode('compras.gerir')) r.notas_autorizar = c.pode('compras.autorizar') ? bd.valor(`SELECT COUNT(*) FROM compras_pendentes WHERE status = 'esperando'`) : bd.valor(`SELECT COUNT(*) FROM compras_pendentes WHERE status = 'recusada' AND usuario_id = ?`, c.usuario.id);
   if (c.pode('compras.gerir')) r.a_pedir = bd.valor(`SELECT COUNT(*) FROM pedidos_estoque WHERE status = 'sinalizado'`);
   if (c.pode('clientes.receber')) r.boletos_problema = bd.valor(`SELECT COUNT(*) FROM boletos WHERE status = 'recusado'`);
   const lado = ladoDe(c.usuario);

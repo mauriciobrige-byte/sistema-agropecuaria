@@ -56,7 +56,7 @@ function montar(c: Contexto, d: DadosVenda) {
     if (i.quantidade <= 0) throw new Erro(`Quantidade inválida em "${p.nome}".`);
     const e = i.embalagem_id ? c.bd.um('SELECT * FROM produto_embalagens WHERE id = ? AND produto_id = ? AND ativo = 1', i.embalagem_id, p.id) as Embalagem | undefined : null;
     if (e === undefined) throw new Erro(`"${p.nome}" não é mais vendido nesta embalagem.`);
-    if ((e || !p.fracionado) && i.quantidade % 1000 !== 0) throw new Erro(`"${p.nome}"${e ? ` (${e.nome})` : ''} não pode ser vendido fracionado.`);
+    if ((e || !p.fracionado) && i.quantidade % 1000 !== 0) throw new Erro(`"${p.nome}"${e ? ` (${e.nome})` : ''} não pode ser vendido fracionado. Autorize no cadastro do produto.`);
     const auto = precoVenda({ ...(p as any), promocao: promocaoVigente(c.bd, p) }, e, i.quantidade).preco;
     let preco = auto;
     if (i.preco !== undefined && i.preco !== null && i.preco !== auto) {

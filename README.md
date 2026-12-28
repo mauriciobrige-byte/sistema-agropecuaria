@@ -60,7 +60,7 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 | Gestão | Painel, comparativo de vendas mês a mês e ano a ano em tabela e gráfico, comissões e **meta mensal** por pessoa, relatórios com exportação para Excel, curva ABC, entregas, promoções, atacado |
 | Planilhas | Importar e exportar clientes, produtos, contas a pagar e contas a receber, em Excel ou CSV |
 | Trilha de alterações | Toda mudança no caixa, no estoque e nos preços, com antes, depois, quem fez e quem liberou. Não se apaga, e uma conferência diária avisa se alguém mexeu no banco por fora |
-| Segurança | Entrada por código e senha, seis perfis editáveis com 38 permissões e ajuste individual por pessoa, liberação na hora por quem tem a permissão, auditoria, cópia diária no computador e no Google Drive |
+| Segurança | Entrada por código e senha, seis perfis editáveis com permissões e ajuste individual por pessoa, liberação na hora por quem tem a permissão, auditoria, cópia diária no computador e no Google Drive |
 
 ## Trazer os dados do MaxData (ou de outro sistema)
 
@@ -125,6 +125,14 @@ A contagem é às cegas: o valor esperado só aparece depois. Cada conferência 
 
 **Cancelamentos:** o motivo é obrigatório. O relatório usa o dia do cancelamento, não o da venda, e mostra quem cancelou e quem autorizou.
 
+## Entrada de mercadoria com autorização
+
+Toda mercadoria só entra no estoque depois de autorizada, venha a nota da foto, do XML ou digitada. O estoquista prepara e aperta **Enviar para autorização**. Quem tem a permissão "Autorizar a entrada de mercadoria no estoque" (dono e gerente) abre em **Notas de entrada**, compara com a foto e autoriza ou recusa com motivo. A recusada volta para ser corrigida. Quem autoriza também pode liberar na hora, com a senha dele, no computador do estoquista.
+
+## Venda fracionada
+
+No cadastro do produto, marque **Autorizar venda fracionada deste produto**. Sem a marca, ele só sai em quantidade inteira. Produto por KG, litro ou metro já nasce marcado: desmarque se não quiser. A venda não pede senha. Na venda, `200g*milho` e `0,2*milho` dão o mesmo resultado, e a janela de peso tem 100, 200, 500 e 800 g prontos. Em Produtos, o filtro **Venda fracionada autorizada** mostra quais são.
+
 ## Limite de crédito
 
 Em **Clientes, Limite de crédito**, o sistema olha os últimos 12 meses de cada cliente (contas em dia, atraso médio, o que está vencido e quanto compra por mês) e sugere liberar mais, reduzir ou retirar todo o limite, sempre com o motivo. Você marca e aplica. Em Configurações, Prazo e taxas, dá para deixar o sistema mudar sozinho. Depois de uma mudança, só há novo aumento ou redução 30 dias depois; retirar por atraso grave vale a qualquer hora.
@@ -135,7 +143,7 @@ Baixe o extrato no banco (OFX de preferência, ou CSV) e importe em **Conciliaç
 
 ## Inteligência artificial (opcional, paga por uso)
 
-Serve para ler a **foto da nota de entrada** e avaliar o **motivo das diferenças de estoque**. Cadastre a chave da Anthropic em **Configurações, Inteligência artificial**. Sem a chave, a foto fica desligada e o motivo é avaliado por regras do próprio sistema. Nada é gravado sem alguém conferir. As fotos e os números do produto são enviados para fora da loja.
+Serve para ler a **foto da nota de entrada** e avaliar o **motivo das diferenças de estoque**. O dono cadastra a chave da Anthropic no menu **Inteligência artificial**, no computador ou no celular. O sistema testa a chave na hora. Sem a chave, a foto fica desligada e o motivo é avaliado por regras do próprio sistema. Nada é gravado sem alguém conferir. As fotos e os números do produto são enviados para fora da loja.
 
 ## Importar e exportar
 
@@ -170,6 +178,7 @@ Em **Estoque > Conferência**, o sistema monta todo dia uma lista curta (10 prod
 - **Entram primeiro:** diferença grande ou repetida nas últimas contagens, saldo negativo, muitos ajustes manuais, nunca contados e tempo vencido (30, 60 ou 120 dias, conforme o valor que o produto movimenta). Um em cada cinco é sorteado, para ninguém prever a lista.
 - **Contagem às cegas:** a tela não mostra o saldo nem diz se bateu. Diferença grande pede uma segunda contagem, por outra pessoa.
 - **Contagem do dia:** no menu **Contagem do dia** dá para lançar qualquer produto, mesmo fora da lista, e ver sistema, contado e diferença de cada um. **Baixar PDF** gera a folha do dia para anexar no grupo da loja. Só quem tem a permissão de ver diferenças vê a diferença e gera o PDF. Produto que espera a segunda contagem aparece sem os números, para não influenciar quem vai contar. Os valores em R$ só entram se você marcar.
+- **Falta lançar nota?** Quando sobra muito, quem fez a última contagem responde se há nota que falta lançar e explica. A pergunta não diz quanto sobrou e só aparece depois da segunda contagem. Quem confere vê a resposta e o aviso para lançar a nota antes de acertar o saldo.
 - **Motivo da diferença:** quem confere escreve o que aconteceu e o sistema diz se combina com os números, se falta confirmar ou se não combina.
 - **Decisão separada:** nada muda no estoque até alguém com a permissão "Ver diferenças das contagens e acertar o estoque" analisar e escolher a causa. Quem contou não decide, a não ser que só exista essa pessoa com a permissão.
 - **Resultados:** quanto do estoque está certo, quanto faltou e sobrou, causas e produtos que mais erram.

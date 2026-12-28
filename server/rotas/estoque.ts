@@ -1,4 +1,5 @@
-import { explicar } from '../servicos/motivos.ts';
+import * as fila from '../servicos/autorizacao-compra.ts';
+import { explicar, responderNota } from '../servicos/motivos.ts';
 import { lerFoto } from '../servicos/nota-foto.ts';
 import { pdfContagem } from '../servicos/pdf-contagem.ts';
 import { z } from 'zod';
@@ -52,6 +53,8 @@ export function rotasEstoque({ bd, rota, ia, fiscal }: Rotas) {
   rota('GET', '/conferencias/resultados', 'estoque.divergencias', ({ c, q }) => { const p = periodo(q); return conferencia.resultados(c, p.de, p.ate); });
   rota('GET', '/conferencias/:id', 'estoque.divergencias', ({ c, id }) => conferencia.detalhe(c, id));
   rota('POST', '/conferencias/:id/motivo', 'estoque.divergencias', ({ c, id, corpo }) => explicar(c, ia, id, corpo.motivo), z.object({ motivo: z.string().trim().min(5, 'escreva o motivo').max(500) }));
+  /** Pergunta a quem fez a última contagem, quando sobrou muito. */
+  rota('POST', '/conferencias/:id/nota', 'estoque.inventario', ({ c, id, corpo }) => responderNota(c, ia, id, corpo.resposta, corpo.texto), z.object({ resposta: z.enum(['sim', 'nao', 'nao_sei']), texto: z.string().trim().max(400).default('') }));
   rota('POST', '/conferencias/:id/decidir', 'estoque.divergencias', ({ c, id, corpo }) => conferencia.decidir(c, id, corpo), z.object({ acao: z.enum(['acertar', 'manter', 'recontar', 'retirar']), causa: curto.nullish(), obs: curto.nullish() }));
 
   /** Quem só conta não vê o saldo do sistema ao lado da contagem. */
@@ -101,7 +104,17 @@ export function rotasEstoque({ bd, rota, ia, fiscal }: Rotas) {
   }, z.object({ xml: z.string().min(50).max(5_000_000) }));
   const novo = z.object({ nome: curto.min(2), codigo: opc, ean: opc, unidade: curto, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), categoria_id: int.nullish(), perfil_fiscal_id: int.nullish(), preco: pos.default(0), controla_lote: bool.default(false), fracionado: bool.default(false), exige_receita: z.string().default('nao') });
   const fornecedor = z.object({ nome: curto, fantasia: opc, doc: opc, ie: opc, telefone: opc, cep: opc, logradouro: opc, numero: opc, bairro: opc, municipio: opc, uf: opc });
-  rota('POST', '/compras', 'compras.gerir', ({ c, corpo }) => compras.lancar(c, corpo), z.object({
+  /* Fila de autorização */
+  rota('GET', '/compras/pendentes', 'compras.gerir', ({ c }) => fila.listar(c));
+  rota('GET', '/compras/pendentes/:id', 'compras.gerir', ({ c, id }) => { const p = fila.abrir(c, id); return p; });
+  rota('POST', '/compras/pendentes', 'compras.gerir', ({ c, corpo }) => fila.enviar(c, corpo), z.object({
+    id: int.nullish(), numero: curto.optional(), fornecedor: curto.min(1, 'informe o fornecedor'), chave: curto.nullish(), itens: int.min(1), total: pos,
+    tela: z.object({ n: z.record(z.string(), z.unknown()), itens: z.array(z.unknown()).min(1).max(1000), parc: z.array(z.unknown()).max(60) }), fotos: z.array(z.string().startsWith('data:image/', 'foto inválida').max(6_000_000)).max(6).default([]),
+  }));
+  rota('POST', '/compras/pendentes/:id/recusar', 'compras.gerir', ({ c, id, corpo }) => fila.recusar(c, id, corpo.motivo), z.object({ motivo: curto.min(5, 'explique o motivo') }));
+  rota('POST', '/compras/pendentes/:id/descartar', 'compras.gerir', ({ c, id }) => fila.descartar(c, id));
+  rota('POST', '/compras', 'compras.gerir', ({ c, corpo }) => fila.autorizar(c, corpo), z.object({
+    pendente_id: int.nullish(),
     fornecedor_id: int.nullish(), fornecedor: fornecedor.nullish(), numero: curto.optional(), serie: curto.optional(), chave: curto.nullish(), emissao: data.optional(), frete: pos.optional(), desconto: pos.optional(), obs: texto.optional(), xml: z.string().max(5_000_000).nullish(),
     itens: z.array(z.object({ produto_id: int.nullish(), novo: novo.nullish(), codigo_fornecedor: curto.nullish(), quantidade: int.min(1), fator: int.min(1).optional(), valor: pos, acrescimo: pos.optional(), desconto: pos.optional(), lote: opc, validade: data.nullish(), preco_novo: pos.nullish(), precos_embalagens: z.array(z.object({ id: int, preco: pos })).max(20).optional() })).min(1).max(1000),
     parcelas: z.array(z.object({ vencimento: data, valor: pos, documento: curto.optional(), paga: z.boolean().optional(), codigo_barras: curto.nullish() })).max(60).optional(),

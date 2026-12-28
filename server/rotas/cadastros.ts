@@ -68,6 +68,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     if (q.filtro === 'zerado') onde.push('p.controla_estoque = 1 AND p.estoque <= 0');
     if (q.filtro === 'receita') onde.push(`p.exige_receita <> 'nao'`);
     if (q.filtro === 'sem_fiscal') onde.push('(p.ncm IS NULL OR p.perfil_fiscal_id IS NULL)');
+    if (q.filtro === 'fracionados') onde.push('p.fracionado = 1');
     if (q.filtro === 'sem_preco') onde.push('p.preco = 0');
     const { limite, pular } = pagina(q, Number(q.tam) || 60);
     const w = onde.join(' AND ');

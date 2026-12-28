@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { dataBr, qtd, reais, somaDias } from '../../../shared/numeros.ts';
 import { avisar, Campo, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, Marcar, Pagina, Tabela, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { QtdEstoque } from '../componentes/embalagens.tsx';
-import { EscreverMotivo, MotivoAvaliado } from './Conferencia.tsx';
+import { EscreverMotivo, MotivoAvaliado, PerguntaNota } from './Conferencia.tsx';
 import { usePode, useSessao } from '../lib/sessao.tsx';
 
 const SIT: Record<string, [string, string]> = { certo: ['Certo', 'bom'], pesagem: ['Certo (pesagem)', 'bom'], recontar: ['Falta a 2ª contagem', 'alerta'], analise: ['Para analisar', 'ruim'], acertado: ['Estoque acertado', 'info'], mantido: ['Saldo mantido', 'info'], inventario: ['Inventário em aberto', 'alerta'] };
@@ -17,6 +17,7 @@ export function ContagemDia() {
   const [dia, setDia] = useState(h);
   const [valores, setValores] = useState(false);
   const [motivo, setMotivo] = useState<any>(null);
+  const [perg, setPerg] = useState<any>(null);
   const [feito, setFeito] = useState<any>(null);
   const fecha = () => { setMotivo(null); setFeito(null); };
   const q = useDados<any>(`/contagens?dia=${dia}`, { cada: dia === h ? 30_000 : undefined });
@@ -40,10 +41,11 @@ export function ContagemDia() {
         <section className="cartao">{d.itens.length ? <Tabela><table><thead><tr><th>Produto</th>{d.ve && <th className="dir">Sistema</th>}<th className="dir">Contado</th>{d.ve && <><th className="dir">Diferença</th>{valores && <th className="dir">Valor</th>}<th>Situação</th><th>Motivo da diferença</th></>}<th>Quem contou</th></tr></thead><tbody>
           {d.itens.map((i: any) => <tr key={i.produto_id}><td className="forte">{d.ve && pode('produtos.ver') ? <Link to={`/produtos/${i.produto_id}`}>{i.nome}</Link> : i.nome}</td>{d.ve && <td className="dir num">{i.sistema === undefined ? '' : `${qtd(i.sistema)} ${i.unidade}`}</td>}<td className="dir num">{i.contado === null ? '' : `${qtd(i.contado)} ${i.unidade}`}</td>
             {d.ve && <><td className={`dir num forte ${!i.diferenca || i.situacao === 'pesagem' ? 'bom' : i.diferenca < 0 ? 'ruim' : 'alerta'}`}>{i.diferenca === undefined ? '' : i.diferenca === 0 ? '0' : `${i.diferenca > 0 ? '+' : ''}${qtd(i.diferenca)} ${i.unidade}`}</td>{valores && <td className="dir num">{i.valor ? reais(i.valor) : ''}</td>}<td><span className={`selo ${SIT[i.situacao]?.[1]}`}>{SIT[i.situacao]?.[0]}</span>{i.causa && <div className="mini fraco">{i.causa}</div>}</td><td style={{ minWidth: 190 }}>{i.motivo && <MotivoAvaliado m={i.motivo} curto />}{i.situacao === 'analise' && i.conferencia_id && <button className="bt p" onClick={() => setMotivo(i)}>{i.motivo ? 'Outro motivo' : 'Dizer o motivo'}</button>}</td></>}
-            <td>{i.contou}<div className="mini fraco num">{i.quando.slice(11, 16)}{i.vezes > 1 && `, ${i.vezes} contagens`}</div></td></tr>)}
+            <td>{i.pergunta && <button className="bt p" onClick={() => setPerg(i)}>Falta lançar nota?</button>}{i.contou}<div className="mini fraco num">{i.quando.slice(11, 16)}{i.vezes > 1 && `, ${i.vezes} contagens`}</div></td></tr>)}
         </tbody></table></Tabela> : <Vazio>{dia === h ? 'Nada foi contado hoje ainda.' : 'Nada foi contado neste dia.'}</Vazio>}</section>
         {!d.ve ? <Faixa>Você vê o que anotou. Quem confere as diferenças gera o PDF.</Faixa> : r.faltas + r.sobras > 0 && <p className="fraco">O estoque não muda com a contagem. Para dizer a causa e acertar o saldo, abra <Link to="/estoque?aba=conferencia&ver=diferencas">Diferenças</Link>.</p>}
       </>}</Estado>
+      {perg && <PerguntaNota id={perg.pergunta} nome={perg.nome} aoFechar={() => setPerg(null)} />}
       {motivo && <Janela titulo={motivo.nome} aoFechar={fecha} rodape={<button className="bt pri" onClick={fecha}>{feito ? 'Pronto' : 'Fechar'}</button>}><div className="pilha"><p className="num">{motivo.diferenca < 0 ? 'Faltam' : 'Sobram'} {qtd(Math.abs(motivo.diferenca))} {motivo.unidade}.</p>{feito && <MotivoAvaliado m={feito} />}<EscreverMotivo id={motivo.conferencia_id} tem={!!feito} aoFeito={setFeito} /></div></Janela>}
     </Pagina>
   );
@@ -53,7 +55,8 @@ function Lancar() {
   const [p, setP] = useState<any>(null);
   const [n, setN] = useState<number | null>(null);
   const [vez, setVez] = useState(0);
-  const g = useGravar(null, () => { avisar(`${p.nome}: anotado.`); setP(null); setN(null); setVez((x) => x + 1); });
+  const [perg, setPerg] = useState<any>(null);
+  const g = useGravar<any>(null, (r) => { if (r?.pergunta) setPerg(r.pergunta); avisar(`${p.nome}: anotado.`); setP(null); setN(null); setVez((x) => x + 1); });
   const espera = useDados<any[]>('/conferencias', { cada: 60_000 });
   const faltam = (espera.data ?? []).filter((x) => !x.de_outra).length;
   return (
@@ -63,6 +66,7 @@ function Lancar() {
         <Campo rotulo="Quantidade contada" classe="c4" dica="Se não há nenhum, digite 0"><QtdEstoque key={p?.id ?? 0} p={p} valor={n} aoMudar={setN} autoFocus={!!p} /></Campo>
         <div className="c2" style={{ alignSelf: 'center' }}><button className="bt pri larga" disabled={!p || n === null || g.isPending}><Check size={16} />Anotar</button></div>
       </form>
+      {perg && <PerguntaNota id={perg.conferencia_id} nome={perg.nome} aoFechar={() => setPerg(null)} />}
     </Cartao>
   );
 }

@@ -1,3 +1,4 @@
+import { esperandoProduto } from './autorizacao-compra.ts';
 /**
  * Conferência rotativa às cegas, para achar desvio cedo:
  *  - o sistema escolhe poucos produtos por dia (quem conta não escolhe), misturando risco, atraso e sorteio;
@@ -144,11 +145,19 @@ export function contar(c: Contexto, id: number, contado: number) {
     const status = certo ? 'conferido' : !antes.length && grande(c.bd, p, dif, p.estoque) ? 'recontar' : 'analise';
     c.bd.atualizar('conferencias', id, { status, diferenca: dif, valor: valorDe(p, dif), ...(certo ? { fechada_em: agora(), fechada_por: c.usuario.id } : {}) });
     c.auditar('estoque.contagem', 'produto', p.id, { produto: p.nome, contado: contado / 1000, diferenca_qtd: dif / 1000, vez: antes.length + 1 });
-    // Quem conta não fica sabendo se bateu.
+    // Quem conta não fica sabendo se bateu. A exceção é a sobra grande, já na última contagem: aí a pergunta é se falta lançar uma nota.
+    if (status === 'analise' && dif > 0 && grande(c.bd, p, dif, p.estoque)) return { ok: true, pergunta: { conferencia_id: id, nome: p.nome } };
     return { ok: true };
   });
 }
 
+/** Sobrou muito, a contagem acabou e quem contou ainda não respondeu sobre a nota. */
+export function perguntaAberta(c: Contexto, id: number) {
+  const x = c.bd.um(`SELECT * FROM conferencias WHERE id = ? AND status = 'analise' AND diferenca > 0`, id);
+  const k = x && contagensDe(c.bd, id).at(-1);
+  if (!x || !k || k.usuario_id !== c.usuario.id || c.bd.um('SELECT 1 FROM conferencia_motivos WHERE conferencia_id = ? AND nota IS NOT NULL', id)) return false;
+  return grande(c.bd, produto(c, x.produto_id), x.diferenca, k.sistema);
+}
 const motivosDe = (bd: Banco, id: number) => bd.todos('SELECT m.*, u.nome AS usuario FROM conferencia_motivos m LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.conferencia_id = ? ORDER BY m.id DESC', id);
 /** O que mudou o saldo desde a contagem anterior e merece atenção. */
 export function detalhe(c: Contexto, id: number) {
@@ -164,7 +173,7 @@ export function detalhe(c: Contexto, id: number) {
   const vendido = bd.valor(`SELECT COALESCE(-SUM(quantidade),0) FROM movimentos WHERE produto_id = ? AND quando > ? AND tipo = 'venda'`, x.produto_id, desde);
   const entrou = bd.valor(`SELECT COALESCE(SUM(quantidade),0) FROM movimentos WHERE produto_id = ? AND quando > ? AND tipo IN ('compra','abertura') AND quantidade > 0`, x.produto_id, desde);
   if (!c.pode('produtos.ver_custo')) { x.valor = null; for (const l of [...contagens, ...anteriores]) delete l.custo4; }
-  return { ...x, motivos: motivosDe(bd, id), contagens, anteriores, desde, pistas, vendido, entrou, pode_decidir: !contouEHaOutra(c, contagens) };
+  return { ...x, motivos: motivosDe(bd, id), notas_esperando: x.diferenca > 0 ? esperandoProduto(c, x.produto_id) : [], contagens, anteriores, desde, pistas, vendido, entrou, pode_decidir: !contouEHaOutra(c, contagens) };
 }
 const contouEHaOutra = (c: Contexto, contagens: Linha[]) => contagens.some((k) => k.usuario_id === c.usuario.id) && haOutra(c.bd, 'estoque.divergencias', c.usuario.id);
 
@@ -246,6 +255,7 @@ export function contagensDoDia(c: Contexto, dia: string) {
   for (const l of linhas) porProduto.set(l.produto_id, { ...l, vezes: (porProduto.get(l.produto_id)?.vezes ?? 0) + 1 });
   const itens = [...porProduto.values()].map((l): Linha => {
     const base = { produto_id: l.produto_id, nome: l.nome, codigo: l.codigo, unidade: l.unidade, contado: l.contado, quando: l.quando, contou: l.contou, vezes: l.vezes };
+    if (l.conferencia_id && l.usuario_id === c.usuario.id && perguntaAberta(c, l.conferencia_id)) Object.assign(base, { pergunta: l.conferencia_id });
     if (!ve) return base;
     // Revelar a diferença antes da segunda contagem tiraria o valor dela.
     if (l.status === 'recontar') return { ...base, contado: null, situacao: 'recontar' };

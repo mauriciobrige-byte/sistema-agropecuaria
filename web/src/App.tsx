@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftRight, BarChart3, Bell, Boxes, CalendarCheck, CheckCheck, ClipboardCheck, ClipboardList, FileInput, FileSpreadsheet, FileText, HandCoins, History, Home, LogOut, Menu, Package, Percent, Receipt, ScanBarcode, ScrollText, Search, Settings, ShieldCheck, ShoppingBasket, Smartphone, Truck, UserCog, Users, Wallet, Warehouse, XCircle, Gauge, Landmark } from 'lucide-react';
+import { ArrowLeftRight, BarChart3, Bell, Boxes, CalendarCheck, CheckCheck, ClipboardCheck, ClipboardList, FileInput, FileSpreadsheet, FileText, HandCoins, History, Home, LogOut, Menu, Package, Percent, Receipt, ScanBarcode, ScrollText, Search, Settings, ShieldCheck, ShoppingBasket, Smartphone, Truck, UserCog, Users, Wallet, Warehouse, XCircle, Gauge, Landmark, Sparkles } from 'lucide-react';
 import { type ComponentType, type ReactNode, useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
 import type { Permissao } from '../../shared/permissoes.ts';
@@ -22,6 +22,7 @@ import { Entrar, PrimeiroAcesso, TrocarSenha } from './paginas/Entrada.tsx';
 import { Estoque } from './paginas/Estoque.tsx';
 import { FechamentoDia } from './paginas/Fechamento.tsx';
 import { Caixas, Financeiro } from './paginas/Financeiro.tsx';
+import { PaginaIA } from './paginas/ChaveIA.tsx';
 import { Conciliacao } from './paginas/Conciliacao.tsx';
 import { Credito } from './paginas/Credito.tsx';
 import { Imprimir } from './paginas/Imprimir.tsx';
@@ -46,14 +47,14 @@ const MENU: { grupo?: string; itens: Item[] }[] = [
   { grupo: 'Clientes', itens: [{ para: '/clientes', nome: 'Clientes', icone: Users, perm: 'clientes.ver' }, { para: '/credito', nome: 'Limite de crédito', icone: Gauge, perm: 'clientes.limite' }, { para: '/boletos', nome: 'Boletos de clientes', icone: ScanBarcode, perm: 'clientes.receber', selo: 'boletos_problema' }, { para: '/lembretes', nome: 'Pós-venda', icone: Bell, perm: 'clientes.ver', selo: 'lembretes' }] },
   { grupo: 'Mercadoria', itens: [
     { para: '/produtos', nome: 'Produtos', icone: Package, perm: 'produtos.ver' }, { para: '/estoque', nome: 'Estoque e pedidos', icone: Boxes, perm: ['produtos.ver', 'estoque.inventario', 'estoque.divergencias'], selo: 'a_pedir' },
-    { para: '/contagem', nome: 'Contagem do dia', icone: ClipboardCheck, perm: ['estoque.inventario', 'estoque.divergencias'] }, { para: '/compras', nome: 'Notas de entrada', icone: FileInput, perm: 'compras.gerir' }, { para: '/fornecedores', nome: 'Fornecedores', icone: Warehouse, perm: 'compras.gerir' }, { para: '/promocoes', nome: 'Promoções', icone: Percent, perm: 'produtos.editar' },
+    { para: '/contagem', nome: 'Contagem do dia', icone: ClipboardCheck, perm: ['estoque.inventario', 'estoque.divergencias'] }, { para: '/compras', nome: 'Notas de entrada', icone: FileInput, perm: 'compras.gerir', selo: 'notas_autorizar' }, { para: '/fornecedores', nome: 'Fornecedores', icone: Warehouse, perm: 'compras.gerir' }, { para: '/promocoes', nome: 'Promoções', icone: Percent, perm: 'produtos.editar' },
   ] },
   { grupo: 'Gestão', itens: [
     { para: '/financeiro', nome: 'Financeiro', icone: ArrowLeftRight, perm: 'financeiro.ver' }, { para: '/conciliacao', nome: 'Conciliação bancária', icone: Landmark, perm: 'financeiro.ver' }, { para: '/notas', nome: 'Emissão de notas', icone: FileText, perm: 'fiscal.emitir', selo: 'notas_problema' },
     { para: '/receituario', nome: 'Receituário', icone: ScrollText, perm: 'receitas.ver' }, { para: '/relatorios', nome: 'Relatórios', icone: ClipboardList, perm: 'relatorios.ver' }, { para: '/comparar', nome: 'Comparar vendas', icone: BarChart3, perm: 'relatorios.ver' },
   ] },
   { grupo: 'Sistema', itens: [
-    { para: '/dados', nome: 'Importar e exportar', icone: FileSpreadsheet, perm: ['dados.exportar', 'produtos.editar', 'financeiro.editar'] }, { para: '/usuarios', nome: 'Usuários', icone: UserCog, perm: 'usuarios.gerir' }, { para: '/seguranca', nome: 'Segurança', icone: ShieldCheck, perm: ['auditoria.ver', 'relatorios.ver'], selo: 'pix_soltos' }, { para: '/auditoria', nome: 'Auditoria', icone: History, perm: 'auditoria.ver' }, { para: '/conectar', nome: 'Conectar celular', icone: Smartphone }, { para: '/configuracoes', nome: 'Configurações', icone: Settings, perm: ['config.gerir', 'config.backup'] },
+    { para: '/dados', nome: 'Importar e exportar', icone: FileSpreadsheet, perm: ['dados.exportar', 'produtos.editar', 'financeiro.editar'] }, { para: '/usuarios', nome: 'Usuários', icone: UserCog, perm: 'usuarios.gerir' }, { para: '/seguranca', nome: 'Segurança', icone: ShieldCheck, perm: ['auditoria.ver', 'relatorios.ver'], selo: 'pix_soltos' }, { para: '/auditoria', nome: 'Auditoria', icone: History, perm: 'auditoria.ver' }, { para: '/conectar', nome: 'Conectar celular', icone: Smartphone }, { para: '/ia', nome: 'Inteligência artificial', icone: Sparkles, perm: 'config.gerir' }, { para: '/configuracoes', nome: 'Configurações', icone: Settings, perm: ['config.gerir', 'config.backup'] },
   ] },
 ];
 
@@ -144,7 +145,7 @@ function Casca() {
             {R('/produtos', 'produtos.ver', <Produtos />)}{R('/produtos/novo', 'produtos.editar', <FormProduto />)}{R('/produtos/importar', 'produtos.editar', <Dados fixo="produtos" />)}{R('/produtos/repetidos', 'produtos.editar', <Repetidos />)}{R('/produtos/juntar', 'produtos.editar', <Juntar />)}{R('/produtos/:id', 'produtos.ver', <FichaProduto />)}{R('/produtos/:id/editar', 'produtos.editar', <FormProduto />)}
             {R('/estoque', ['produtos.ver', 'estoque.inventario', 'estoque.divergencias'], <Estoque />)}{R('/contagem', ['estoque.inventario', 'estoque.divergencias'], <ContagemDia />)}{R('/compras', 'compras.gerir', <Compras />)}{R('/compras/nova', 'compras.gerir', <NovaCompra />)}{R('/compras/despesa', 'compras.gerir', <NovaDespesa />)}{R('/fornecedores', 'compras.gerir', <Fornecedores />)}{R('/promocoes', 'produtos.editar', <Promocoes />)}
             {R('/financeiro', 'financeiro.ver', <Financeiro />)}{R('/conciliacao', 'financeiro.ver', <Conciliacao />)}{R('/credito', 'clientes.limite', <Credito />)}{R('/notas', 'fiscal.emitir', <Notas />)}{R('/notas/nova', 'fiscal.emitir', <EmitirNota />)}{R('/comparar', 'relatorios.ver', <Comparar />)}{R('/comissoes', 'vendas.criar', <Comissoes />)}{R('/receituario', 'receitas.ver', <Relatorio fixo="controlados" />)}{R('/relatorios', 'relatorios.ver', <Relatorios />)}{R('/relatorios/:nome', ['relatorios.ver', 'auditoria.ver'], <Relatorio />)}
-            {R('/usuarios', 'usuarios.gerir', <Usuarios />)}{R('/seguranca', ['auditoria.ver', 'relatorios.ver'], <Seguranca />)}<Route path="/conectar" element={<Conectar />} />{R('/auditoria', 'auditoria.ver', <Auditoria />)}{R('/configuracoes', ['config.gerir', 'config.backup'], <Configuracoes />)}
+            {R('/ia', 'config.gerir', <PaginaIA />)}{R('/usuarios', 'usuarios.gerir', <Usuarios />)}{R('/seguranca', ['auditoria.ver', 'relatorios.ver'], <Seguranca />)}<Route path="/conectar" element={<Conectar />} />{R('/auditoria', 'auditoria.ver', <Auditoria />)}{R('/configuracoes', ['config.gerir', 'config.backup'], <Configuracoes />)}
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

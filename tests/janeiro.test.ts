@@ -7,12 +7,14 @@ import { gravarConfig, lerConfig } from '../server/config.ts';
 import { Contexto, hoje } from '../server/nucleo.ts';
 import * as caixa from '../server/servicos/caixa.ts';
 import * as conc from '../server/servicos/conciliacao.ts';
-import { lancar as contar, contagensDoDia } from '../server/servicos/conferencia.ts';
+import { enviar } from '../server/servicos/autorizacao-compra.ts';
+import { lerMedida } from '../shared/numeros.ts';
+import { lancar as contar, contagensDoDia, detalhe } from '../server/servicos/conferencia.ts';
 import { analisar, aplicarSugestoes, historico, rotinaCredito } from '../server/servicos/credito.ts';
 import { conferir, fechar, marcar, relatorioCaixa } from '../server/servicos/fechamento.ts';
 import { Fiscal, Focus } from '../server/servicos/fiscal.ts';
 import { IA } from '../server/servicos/ia.ts';
-import { explicar } from '../server/servicos/motivos.ts';
+import { explicar, responderNota } from '../server/servicos/motivos.ts';
 import { lerFoto } from '../server/servicos/nota-foto.ts';
 import { verificar } from '../server/servicos/seguranca.ts';
 import * as vendas from '../server/servicos/vendas.ts';
@@ -250,4 +252,64 @@ test('foto com a chave legível usa o XML oficial que a Focus já recebeu', asyn
   const fiscal = new Fiscal(l.bd, (_n, a, t) => new Focus(a, t, (async (u: string) => { pedida = u; return new Response('<resumo/>'); }) as unknown as typeof fetch));
   assert.equal(await fiscal.xmlRecebida('9'.repeat(44)), null); // só o resumo: segue pela foto
   assert.match(pedida, /nfes_recebidas\/9{44}\.xml$/);
+});
+
+test('mercadoria só entra com autorização: fila, recusa, correção e liberação com senha', async () => {
+  const l = loja();
+  const bia = usuario(l.bd, 'Bia', 'Estoquista'), gil = usuario(l.bd, 'Gil', 'Gerente'), zeca = usuario(l.bd, 'Zeca', 'Estoquista');
+  const a = await api(l.bd), [est, ger, out] = [await a.entrar(bia.codigo), await a.entrar(gil.codigo), await a.entrar(zeca.codigo)];
+  const p = l.prod({ nome: 'Sal' });
+  const compra = { fornecedor: { nome: 'Nutri' }, numero: '7', itens: [{ produto_id: p, quantidade: 5000, valor: 10_000 }] };
+  const r = await a.chamar('POST', '/compras', compra, est);
+  assert.deepEqual([r.status, r.j.codigo, r.j.permissao, l.p(p).estoque], [403, 'AUTORIZACAO', 'compras.autorizar', 0]);
+  const tela = { n: { numero: '7' }, itens: [{ produto: { id: p }, quantidade: 5000 }], parc: [] };
+  const envio = { fornecedor: 'Nutri', numero: '7', chave: '9'.repeat(44), itens: 1, total: 10_000, tela, fotos: [FOTO] };
+  const id = (await a.chamar('POST', '/compras/pendentes', envio, est)).j.id;
+  assert.equal((await a.chamar('POST', '/compras/pendentes', envio, est)).status, 409); // a mesma nota duas vezes
+  assert.equal(l.p(p).estoque, 0);
+  assert.equal((await a.chamar('GET', '/painel', undefined, ger)).j.notas_autorizar, 1);
+  assert.equal((await a.chamar('GET', `/compras/pendentes/${id}`, undefined, out)).status, 403);
+  assert.deepEqual((await a.chamar('GET', '/compras/pendentes', undefined, out)).j, []);
+  assert.equal((await a.chamar('POST', `/compras/pendentes/${id}/recusar`, { motivo: 'valor errado' }, est)).status, 403);
+  assert.equal((await a.chamar('POST', `/compras/pendentes/${id}/recusar`, { motivo: 'valor errado' }, ger)).status, 200);
+  assert.deepEqual((await a.chamar('GET', '/compras/pendentes', undefined, est)).j.map((x: Linha) => [x.status, x.motivo]), [['recusada', 'valor errado']]);
+  assert.equal((await a.chamar('POST', '/compras/pendentes', { ...envio, id }, est)).status, 200);
+  assert.deepEqual((await a.chamar('GET', `/compras/pendentes/${id}`, undefined, ger)).j.fotos, [FOTO]);
+  assert.equal((await a.chamar('POST', '/compras', { ...compra, pendente_id: id }, ger)).status, 200);
+  assert.equal((await a.chamar('POST', '/compras', { ...compra, pendente_id: id }, ger)).status, 409); // dois autorizando
+  assert.equal(l.p(p).estoque, 5000);
+  assert.deepEqual([l.bd.um('SELECT status, fotos, tela FROM compras_pendentes WHERE id = ?', id)].map((x) => ({ ...x })), [{ status: 'autorizada', fotos: null, tela: null }]);
+  l.conferir();
+});
+
+test('sobrou muito: pergunta da nota só na última contagem, para quem contou, sem dizer quanto', async () => {
+  const l = loja();
+  const [z, b] = ['Zeca', 'Bia'].map((n) => new Contexto(l.bd, usuario(l.bd, n, 'Estoquista'))) as [Contexto, Contexto];
+  const p = l.prod({ nome: 'Ração' }, 10_000, 1_000_000), pouco = l.prod({ nome: 'Prego' }, 50_000, 1000), falta = l.prod({ nome: 'Adubo' }, 50_000, 1_000_000);
+  assert.deepEqual(contar(z, p, 40_000), { ok: true }); // primeira contagem: sem pista
+  assert.deepEqual(contar(z, pouco, 51_000), { ok: true });
+  contar(z, falta, 10_000); assert.deepEqual(contar(b, falta, 10_000), { ok: true });
+  const r: any = contar(b, p, 40_000);
+  assert.deepEqual(Object.keys(r.pergunta), ['conferencia_id', 'nome']);
+  const id = r.pergunta.conferencia_id, ia = new IA(l.bd);
+  assert.equal(contagensDoDia(b, hoje()).itens.find((x) => x.produto_id === p)!.pergunta, id);
+  assert.equal(contagensDoDia(z, hoje()).itens.find((x) => x.produto_id === p)!.pergunta, undefined);
+  await assert.rejects(responderNota(z, ia, id, 'nao_sei', ''), /já foi respondida/);
+  await assert.rejects(responderNota(b, ia, id, 'sim', ''), /de quem é a nota/);
+  enviar(b, { fornecedor: 'Nutri', numero: '9', itens: 1, total: 1, tela: { n: {}, itens: [{ produto: { id: p } }], parc: [] }, fotos: [] });
+  assert.deepEqual(await responderNota(b, ia, id, 'sim', 'da Nutri, chegou sexta'), { ok: true });
+  await assert.rejects(responderNota(b, ia, id, 'nao', 'mudei de ideia'), /já foi respondida/);
+  const d = detalhe(l.dono, id);
+  assert.deepEqual([d.motivos[0].texto, d.motivos[0].avaliacao, d.motivos[0].causa, d.notas_esperando.length], ['Falta lançar nota: da Nutri, chegou sexta', 'combina', 'entrada', 1]);
+});
+
+test('venda fracionada: 200g vale 0,2kg, e quem autoriza é o cadastro do produto', () => {
+  assert.deepEqual(['200g', '0,2kg', '0,2', '200 G', '1.5 kg', '500ml', 'abc'].map((t) => lerMedida(t, 'KG')), [200, 200, 200, 200, 1500, null, null]);
+  assert.deepEqual([lerMedida('500ml', 'L'), lerMedida('0,5kg', 'G'), lerMedida('2', 'UN'), lerMedida('200g', 'UN')], [500, 500_000, 2000, null]);
+  const l = loja(), ana = new Contexto(l.bd, usuario(l.bd, 'Ana', 'Vendedor'));
+  const sim = l.prod({ unidade: 'KG', fracionado: 1 }, 10_000), nao = l.prod({ unidade: 'KG' }, 10_000);
+  const vende = (p: number, q: number) => vendas.enviarAoCaixa(ana, { itens: [{ produto_id: p, quantidade: q }] });
+  for (const q of [200, 500, 800]) assert.ok(vende(sim, q));
+  assert.ok(vende(nao, 1000));
+  assert.throws(() => vende(nao, 200), /Autorize no cadastro/);
 });

@@ -51,7 +51,8 @@ export function rotasGestao({ bd, rota, ia }: Rotas) {
       if (v.provedor === 'focus' && !v.token) throw new Erro('Informe o token da Focus NFe.');
     }
     if (s === 'ia') {
-      v.token ||= lerConfig(bd).ia.token;
+      // Desligar apaga a chave guardada.
+      if (v.provedor === 'claude') v.token ||= lerConfig(bd).ia.token; else v.token = '';
       if (v.provedor === 'claude' && !v.token) throw new Erro('Informe a chave da API da Anthropic.');
       if (v.provedor === 'teste' && !lerNota(bd, 'loja_ficticia')) throw new Erro('O modo de exemplo só existe na loja fictícia.');
     }

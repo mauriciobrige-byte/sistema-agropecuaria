@@ -135,7 +135,7 @@ export function Texto({ valor, aoMudar, className = '', ...p }: EntProps & { val
   return <input {...p} className={`ent ${className}`} value={valor ?? ''} onChange={(e) => aoMudar(e.target.value)} />;
 }
 /** Campo numérico em pt-BR. `casas` = 2 para dinheiro e %, 3 para quantidade, 4 para custo, 0 para inteiro. */
-export function Numero({ valor, aoMudar, casas = 2, minimo2 = casas === 2 || casas === 4, className = '', ...p }: EntProps & { valor: number | null | undefined; aoMudar: (v: number | null) => void; casas?: number; minimo2?: boolean }) {
+export function Numero({ valor, aoMudar, casas = 2, minimo2 = casas === 2 || casas === 4, className = '', ler = (x) => lerNumero(x, casas), ...p }: EntProps & { ler?: (t: string) => number | null; valor: number | null | undefined; aoMudar: (v: number | null) => void; casas?: number; minimo2?: boolean }) {
   const f = (v: number | null | undefined) => (v === null || v === undefined ? '' : (v / 10 ** casas).toLocaleString('pt-BR', { minimumFractionDigits: minimo2 ? 2 : 0, maximumFractionDigits: casas, useGrouping: false }));
   const [t, setT] = useState(f(valor));
   const foco = useRef(false);
@@ -145,8 +145,8 @@ export function Numero({ valor, aoMudar, casas = 2, minimo2 = casas === 2 || cas
   return (
     <input {...p} className={`ent num ${className}`} inputMode="decimal" autoComplete="off" value={t}
       onFocus={(e) => { foco.current = true; e.target.select(); p.onFocus?.(e); }}
-      onBlur={(e) => { foco.current = false; setT(f(lerNumero(t, casas))); p.onBlur?.(e); }}
-      onChange={(e) => { setT(e.target.value); aoMudar(lerNumero(e.target.value, casas)); }} />
+      onBlur={(e) => { foco.current = false; setT(f(ler(t))); p.onBlur?.(e); }}
+      onChange={(e) => { setT(e.target.value); aoMudar(ler(e.target.value)); }} />
   );
 }
 export function Lista({ valor, aoMudar, opcoes, vazio, ...p }: { valor: string | number | null | undefined; aoMudar: (v: string) => void; opcoes: readonly (readonly [string | number, string])[]; vazio?: string; disabled?: boolean; 'aria-label'?: string }) {
