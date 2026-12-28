@@ -1,10 +1,10 @@
 import { CLASSES } from '../../../shared/reforma.ts';
-import { Combine, Pencil, Plus, Printer, Scissors, SlidersHorizontal, Star, Trash2, Upload } from 'lucide-react';
+import { Combine, Pencil, Plus, Printer, Scissors, SlidersHorizontal, Star, Trash2, Upload, Power } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { dataBr, dataHoraBr, margemDe, pct, precoPorMargem, qtd, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
 import { type Embalagem, precoVenda, RECEITAS, UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
-import { avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Paginas, Segmento, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { avisar, avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Paginas, Segmento, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { consulta, imprimir } from '../lib/api.ts';
 import { usePode } from '../lib/sessao.tsx';
 import { FormEmbalagens } from '../componentes/embalagens.tsx';
@@ -31,10 +31,10 @@ export function Produtos() {
       {pode('produtos.editar') && <><Link className="bt" to="/produtos/importar"><Upload size={16} />{pode('dados.exportar') ? 'Importar ou exportar' : 'Importar planilha'}</Link><Link className="bt pri" to="/produtos/novo"><Plus size={17} />Novo produto</Link></>}</>}>
       <div className="linha"><CampoBusca valor={t} aoMudar={(v) => { setT(v); setPag(1); }} placeholder="Nome, código, marca ou princípio ativo" />
         <div style={{ width: 210 }}><Lista aria-label="Categoria" vazio="Todas as categorias" valor={cat} aoMudar={(v) => { setCat(v); setPag(1); }} opcoes={(cats.data ?? []).map((c) => [c.id, c.nome])} /></div>
-        <div style={{ width: 230 }}><Lista aria-label="Filtro" vazio="Todos" valor={filtro} aoMudar={(v) => { setPs(v ? { filtro: v } : {}); setPag(1); }} opcoes={[['baixo', 'Estoque baixo'], ['zerado', 'Sem estoque'], ['receita', 'Exigem receita'], ['sem_fiscal', 'Faltam dados da nota'], ['sem_preco', 'Sem preço'], ['inativos', 'Incluir inativos']]} /></div></div>
+        <div style={{ width: 230 }}><Lista aria-label="Filtro" vazio="Todos" valor={filtro} aoMudar={(v) => { setPs(v ? { filtro: v } : {}); setPag(1); }} opcoes={[['baixo', 'Estoque baixo'], ['zerado', 'Sem estoque'], ['receita', 'Exigem receita'], ['sem_fiscal', 'Faltam dados da nota'], ['sem_preco', 'Sem preço'], ['inativos', 'Desativados']]} /></div></div>
       <Estado q={q}><section className="cartao"><div className="rolagem">{q.data?.itens.length ? <table><thead><tr><th style={{ width: 36 }}><span hidden>Marcar</span></th><th>Produto</th><th>Categoria</th><th className="dir">Estoque</th>{pode('produtos.ver_custo') && <th className="dir">Custo</th>}<th className="dir">Preço</th>{pode('produtos.ver_custo') && <th className="dir">Margem</th>}</tr></thead><tbody>{q.data.itens.map((p) => <tr key={p.id} className="toca" onClick={() => nav(`/produtos/${p.id}`)}>
         <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Marcar ${p.nome}`} style={{ width: 17, height: 17, accentColor: 'var(--verde)' }} checked={marcados.includes(p.id)} onChange={() => setMarcados(marcados.includes(p.id) ? marcados.filter((x) => x !== p.id) : [...marcados, p.id])} /></td>
-        <td><Link to={`/produtos/${p.id}`} onClick={(e) => e.stopPropagation()}>{p.nome}</Link>{!!p.favorito && <Star size={13} style={{ marginLeft: 5, verticalAlign: -1 }} fill="var(--sol)" color="var(--sol2)" />}{!p.ativo && <> <span className="selo">Inativo</span></>}<div className="mini fraco">Cód. {p.codigo}{p.marca && ` · ${p.marca}`}{p.exige_receita !== 'nao' && ` · ${RECEITAS[p.exige_receita as 'agronomica']}`}{p.embalagens.length > 0 && ` · Também em ${p.embalagens.map((e: Embalagem) => e.nome).join(', ')}`}</div></td>
+        <td><Link to={`/produtos/${p.id}`} onClick={(e) => e.stopPropagation()}>{p.nome}</Link>{!!p.favorito && <Star size={13} style={{ marginLeft: 5, verticalAlign: -1 }} fill="var(--sol)" color="var(--sol2)" />}{!p.ativo && <> <span className="selo">Desativado</span></>}<div className="mini fraco">Cód. {p.codigo}{p.marca && ` · ${p.marca}`}{p.exige_receita !== 'nao' && ` · ${RECEITAS[p.exige_receita as 'agronomica']}`}{p.embalagens.length > 0 && ` · Também em ${p.embalagens.map((e: Embalagem) => e.nome).join(', ')}`}</div></td>
         <td>{p.categoria}</td><td className="dir num"><Saldo p={p} /></td>{pode('produtos.ver_custo') && <td className="dir num">{reaisCusto(p.custo4)}</td>}<td className="dir num forte">{reais(p.preco)}</td>{pode('produtos.ver_custo') && <td className={`dir num ${p.preco && p.custo4 && margemDe(p.preco, p.custo4) < 0 ? 'ruim forte' : ''}`}>{p.preco && p.custo4 ? pct(Math.round(margemDe(p.preco, p.custo4) / 10) * 10) : ''}</td>}</tr>)}</tbody></table> : <Vazio>Nenhum produto encontrado.</Vazio>}</div><Paginas pagina={pag} total={q.data?.total ?? 0} tam={60} aoMudar={setPag} /></section></Estado>
     </Pagina>
   );
@@ -48,15 +48,18 @@ export function FichaProduto() {
   const [abrir, setAbrir] = useState(false);
   const [sacos, setSacos] = useState<number | null>(1);
   const g = useGravar('Embalagem aberta para o granel.', () => setAbrir(false));
+  const [desativar, setDesativar] = useState(false);
+  const at = useGravar(null, () => { setDesativar(false); avisar(q.data?.ativo ? 'Produto desativado.' : 'Produto ativo de novo.'); });
   const p = q.data;
   if (!p) return <Estado q={q}>{null}</Estado>;
   const Def = ({ n, v }: { n: string; v: ReactNode }) => (v ? <div><span className="fraco">{n}</span><span className="dir">{v}</span></div> : null);
   const nomes: Record<string, string> = { venda: 'Venda', compra: 'Compra', abertura: 'Abertura de embalagem', cancelamento: 'Venda cancelada', devolucao: 'Devolução', implantacao: 'Estoque inicial', ajuste: 'Correção', perda: 'Perda', vencido: 'Vencido', uso: 'Uso interno', inventario: 'Inventário', bonificacao: 'Bonificação', cancelamento_compra: 'Compra cancelada' };
   return (
-    <Pagina titulo={<>{p.nome} {!p.ativo && <span className="selo">Inativo</span>}</>} sub={[`Código ${p.codigo}`, p.ean && `Barras ${p.ean}`, p.categoria, p.marca].filter(Boolean).join(' · ')} acoes={<>
+    <Pagina titulo={<>{p.nome} {!p.ativo && <span className="selo">Desativado</span>}</>} sub={[`Código ${p.codigo}`, p.ean && `Barras ${p.ean}`, p.categoria, p.marca].filter(Boolean).join(' · ')} acoes={<>
       <button className="bt" onClick={() => imprimir(`etiquetas?ids=${p.id}`)}><Printer size={16} />Etiqueta</button>
       {pode('estoque.ajustar') && p.granel_origem_id && <button className="bt" onClick={() => setAbrir(true)}><Scissors size={16} />Abrir {p.fechado?.unidade}</button>}
       {pode('estoque.ajustar') && !!p.controla_estoque && !p.unido && <button className="bt" onClick={() => setAjuste(true)}><SlidersHorizontal size={16} />Ajustar estoque</button>}
+      {pode('produtos.editar') && !p.unido && <button className="bt" disabled={at.isPending} onClick={() => (p.ativo ? setDesativar(true) : at.mutate(['POST', `/produtos/${p.id}/ativo`, { ativo: true }]))}><Power size={16} />{p.ativo ? 'Desativar' : 'Reativar'}</button>}
       {pode('produtos.editar') && !p.unido && <Link className="bt pri" to={`/produtos/${p.id}/editar`}><Pencil size={16} />Alterar</Link>}</>}>
       {p.unido && <Faixa>Este cadastro foi juntado a <Link to={`/produtos/${p.unido.id}`}>{p.unido.nome}</Link>. O estoque e o histórico estão lá.</Faixa>}
       <div className="grade">
@@ -75,6 +78,8 @@ export function FichaProduto() {
         {p.precos.length > 0 && <Cartao titulo="Histórico de preço" dentro={false}><table><tbody>{p.precos.map((h: any, i: number) => <tr key={i}><td className="num">{dataHoraBr(h.quando)}</td><td className="num">{reais(h.de)} para <b>{reais(h.para)}</b></td><td className="mini fraco">{h.usuario}, {h.origem}</td></tr>)}</tbody></table></Cartao>}
       </div>
       <Cartao titulo="Movimentação" dentro={false}><div className="rolagem">{p.movimentos.length ? <table><thead><tr><th>Quando</th><th>O que houve</th><th>Lote</th><th>Quem</th><th className="dir">Quantidade</th><th className="dir">Saldo</th></tr></thead><tbody>{p.movimentos.map((m: any) => <tr key={m.id}><td className="num">{dataHoraBr(m.quando)}</td><td>{m.ref_tipo === 'venda' ? <Link to={`/vendas/${m.ref_id}`}>{nomes[m.tipo]} {m.ref_id}</Link> : nomes[m.tipo] ?? m.tipo}{m.obs && <div className="mini fraco">{m.obs}</div>}</td><td>{m.lote}</td><td>{m.usuario}</td><td className={`dir num ${m.quantidade < 0 ? '' : 'bom'}`}>{m.quantidade > 0 && '+'}{qtd(m.quantidade)}</td><td className="dir num forte">{qtd(m.saldo)}</td></tr>)}</tbody></table> : <Vazio>Sem movimentação.</Vazio>}</div></Cartao>
+      {!p.ativo && !p.unido && <Faixa tipo="alerta">Este produto está desativado: não aparece na venda nem nas listas.</Faixa>}
+      {desativar && <JanelaForm titulo={`Desativar ${p.nome}`} botao="Desativar" perigo aoFechar={() => setDesativar(false)} gravando={at.isPending} aoGravar={() => at.mutate(['POST', `/produtos/${p.id}/ativo`, { ativo: false }])}><div className="pilha"><p>Ele sai da venda, da contagem e das listas. O histórico e os relatórios ficam. Você pode reativar quando quiser, pelo filtro “Desativados”.</p>{!!p.controla_estoque && p.estoque !== 0 && <Faixa tipo="alerta">Ainda há {qtd(p.estoque)} {p.unidade} no estoque. Se a mercadoria não existe mais, ajuste o estoque antes.</Faixa>}{p.granel_de.length > 0 && <Faixa tipo="alerta">Ele abastece o granel de {p.granel_de.map((x: any) => x.nome).join(', ')}.</Faixa>}</div></JanelaForm>}
       {ajuste && <AjusteEstoque produto={p} aoFechar={() => setAjuste(false)} />}
       {abrir && <JanelaForm titulo={`Abrir ${p.fechado.nome}`} botao="Abrir" aoFechar={() => setAbrir(false)} gravando={g.isPending} aoGravar={() => g.mutate(['POST', '/estoque/abrir-saco', { produto_id: p.id, sacos }])}><div className="pilha"><p>Cada {p.fechado.unidade} vira {qtd(p.granel_fator)} {p.unidade} de granel. Na venda isso acontece sozinho quando o granel acaba.</p><Campo rotulo="Quantas embalagens"><Numero casas={0} valor={sacos} aoMudar={setSacos} /></Campo></div></JanelaForm>}
     </Pagina>

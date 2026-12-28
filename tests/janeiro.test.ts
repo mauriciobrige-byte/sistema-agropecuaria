@@ -1,0 +1,253 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { lerExtrato, valorExtrato } from '../shared/extrato.ts';
+import { criarApp } from '../server/app.ts';
+import type { Banco, Linha } from '../server/banco.ts';
+import { gravarConfig, lerConfig } from '../server/config.ts';
+import { Contexto, hoje } from '../server/nucleo.ts';
+import * as caixa from '../server/servicos/caixa.ts';
+import * as conc from '../server/servicos/conciliacao.ts';
+import { lancar as contar, contagensDoDia } from '../server/servicos/conferencia.ts';
+import { analisar, aplicarSugestoes, historico, rotinaCredito } from '../server/servicos/credito.ts';
+import { conferir, fechar, marcar, relatorioCaixa } from '../server/servicos/fechamento.ts';
+import { Fiscal, Focus } from '../server/servicos/fiscal.ts';
+import { IA } from '../server/servicos/ia.ts';
+import { explicar } from '../server/servicos/motivos.ts';
+import { lerFoto } from '../server/servicos/nota-foto.ts';
+import { verificar } from '../server/servicos/seguranca.ts';
+import * as vendas from '../server/servicos/vendas.ts';
+import { loja, usuario } from './ajuda.ts';
+import { somaDiasIso } from './datas.ts';
+
+async function api(bd: Banco, op: Parameters<typeof criarApp>[1] = {}) {
+  const { app } = await criarApp(bd, op);
+  const chamar = async (method: string, url: string, corpo?: unknown, cookie = ''): Promise<{ status: number; j: any; cookie: string }> => {
+    const r = await app.inject({ method: method as 'GET', url: `/api${url}`, headers: { 'x-app': '1', cookie }, payload: corpo as any });
+    return { status: r.statusCode, j: r.headers['content-type']?.toString().includes('json') ? r.json() : null, cookie: r.headers['set-cookie']?.toString().split(';')[0] ?? '' };
+  };
+  return { chamar, entrar: async (q: string | number) => (await chamar('POST', '/entrar', { codigo: String(q), senha: 'senha-forte' })).cookie };
+}
+/** Claude de mentira: guarda o pedido e devolve o que mandarem. */
+function claude(bd: Banco, respostas: unknown[]) {
+  gravarConfig(bd, 'ia', { provedor: 'claude', token: 'chave-secreta' });
+  const pedidos: any[] = [];
+  const ia = new IA(bd, (async (_u: string, o: RequestInit) => {
+    pedidos.push({ ...JSON.parse(String(o.body)), cab: o.headers });
+    const r = respostas.shift() as any;
+    if (r instanceof Response) return r;
+    return Response.json(r?.stop_reason ? r : { stop_reason: 'end_turn', content: [{ type: 'text', text: typeof r === 'string' ? r : JSON.stringify(r) }] });
+  }) as unknown as typeof fetch);
+  return { ia, pedidos };
+}
+const FOTO = 'data:image/jpeg;base64,/9j/4AAQ';
+
+test('venda sem caixa aberto vale na hora e entra no próximo caixa que abrir', () => {
+  const l = loja();
+  const p = l.prod({ preco: 1000 }, 50_000, 5000), cli = l.cliente();
+  const vende = (pagamentos: any[], x: object = {}) => vendas.finalizar(l.dono, { itens: [{ produto_id: p, quantidade: 3000 }], pagamentos, ...x });
+  const mistura = [{ forma: 'dinheiro', valor: 1000 }, { forma: 'pix', valor: 500 }, { forma: 'carteira', valor: 1500, vencimentos: [{ data: somaDiasIso(30), valor: 1500 }] }];
+  vende(mistura, { cliente_id: cli });
+  const modelo = caixa.resumo(l.dono, 1);
+  fechar(l.dono, { dinheiro: 11_000, pix: 500 }, '');
+
+  const v = vende(mistura, { cliente_id: cli });
+  const cancelada = vende([{ forma: 'dinheiro', valor: 3000 }]);
+  const trocada = vende([{ forma: 'pix', valor: 3000 }]);
+  assert.equal(l.p(p).estoque, 38_000);
+  vendas.cancelar(l.dono, cancelada, 'cliente desistiu da compra');
+  vendas.trocarPagamento(l.dono, { venda_id: trocada, pagamentos: [{ forma: 'debito', valor: 3000 }], motivo: 'passou no cartão' } as any);
+  assert.deepEqual([caixa.semCaixa(l.bd).n, caixa.semCaixa(l.bd).dinheiro], [2, 1000]);
+
+  const novo = caixa.abrir(l.dono, 10_000);
+  const r = caixa.resumo(l.dono, novo);
+  assert.deepEqual(r.esperado, { ...modelo.esperado, debito: 3000 });
+  assert.equal(l.bd.um('SELECT caixa_id FROM vendas WHERE id = ?', v)!.caixa_id, novo);
+  assert.equal(l.bd.um('SELECT caixa_id FROM vendas WHERE id = ?', cancelada)!.caixa_id, null);
+  assert.equal(caixa.semCaixa(l.bd).n, 0);
+  assert.equal(relatorioCaixa(l.dono, novo, null).vendas.n, 2);
+  // Depois de adotada, cancelar tira o dinheiro do caixa novo.
+  vendas.cancelar(l.dono, v, 'cliente desistiu da compra');
+  assert.equal(caixa.resumo(l.dono, novo).esperado.dinheiro, 10_000);
+  assert.ok(verificar(l.bd).ok);
+  l.conferir();
+});
+
+test('com o caixa de outra pessoa aberto, quem não tem caixa continua sem poder receber', () => {
+  const l = loja();
+  const ana = new Contexto(l.bd, usuario(l.bd, 'Ana', 'Caixa'));
+  assert.throws(() => vendas.finalizar(ana, { itens: [{ produto_id: l.prod({}, 5000), quantidade: 1000 }], pagamentos: [{ forma: 'dinheiro', valor: 1000 }] }), /Abra o caixa/);
+});
+
+test('fechamento do caixa: categorias marcadas, preço diferente e para quem, motivo na sangria', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Ração', preco: 1000 }, 90_000, 5000), cli = l.cliente({ nome: 'Seu João' });
+  const v = (preco: number | null, desconto = 0, c: number | null = cli) => vendas.finalizar(l.dono, { cliente_id: c, desconto, itens: [{ produto_id: p, quantidade: 2000, preco }], pagamentos: [{ forma: 'dinheiro', valor: 2 * (preco ?? 1000) - desconto }] });
+  v(null); v(900); v(1200, 0, null); v(null, 100);
+  assert.throws(() => caixa.movimentar(l.dono, 'suprimento', 100, ''), /motivo/);
+  caixa.movimentar(l.dono, 'suprimento', 100, 'Troco');
+  const k: any = conferir(l.dono, { dinheiro: 1 }, '');
+  const r = relatorioCaixa(l.dono, 1, k.id);
+  assert.deepEqual(r.precos.map((x: Linha) => [x.cliente, x.tabela, x.cobrado, x.diferenca]), [['Seu João', 2000, 1800, -200], [null, 2000, 2400, 400], ['Seu João', 2000, 1900, -100]]);
+  assert.equal(r.marca, true);
+  assert.throws(() => marcar(l.dono, k.id, [{ forma: 'dinheiro', bateu: false }]), /Diga o que aconteceu em Dinheiro/);
+  marcar(l.dono, k.id, [{ forma: 'dinheiro', bateu: false, obs: 'faltou troco' }]);
+  assert.throws(() => marcar(l.dono, k.id, [{ forma: 'dinheiro', bateu: true }]), /deu diferença/);
+  marcar(l.dono, k.id, [{ forma: 'dinheiro', bateu: true, obs: 'contei errado' }]);
+  assert.deepEqual(relatorioCaixa(l.dono, 1, k.id).checklist.map((x: Linha) => [x.forma, x.bateu, x.obs]), [['dinheiro', 1, 'contei errado']]);
+  const ana = new Contexto(l.bd, usuario(l.bd, 'Ana', 'Caixa'));
+  assert.throws(() => marcar(ana, k.id, [{ forma: 'dinheiro', bateu: true }]));
+  const a = await api(l.bd), dono = await a.entrar(101);
+  assert.equal((await a.chamar('POST', '/caixa/movimento', { tipo: 'sangria', valor: 10, obs: ' ' }, dono)).status, 400);
+});
+
+test('limite inteligente: sobe quem paga em dia, reduz e retira de quem atrasa, e explica', () => {
+  const l = loja(), h = hoje();
+  const conta = (cliente_id: number, venc: number, pago: number | null, valor = 10_000) => {
+    const id = l.bd.inserir('titulos', { tipo: 'receber', cliente_id, descricao: 'Venda', vencimento: somaDiasIso(venc), valor, pago: pago === null ? 0 : valor, status: pago === null ? 'aberto' : 'pago', emissao: h, criado_em: h });
+    if (pago !== null) l.bd.inserir('baixas', { titulo_id: id, data: somaDiasIso(pago), quando: h, principal: valor, forma: 'pix' });
+  };
+  const compra = (cliente_id: number, total: number) => l.bd.inserir('vendas', { cliente_id, vendedor_id: 1, usuario_id: 1, status: 'concluida', total, subtotal: total, criado_em: h, concluida_em: `${somaDiasIso(-20)} 10:00:00`, caixa_id: 1 });
+  const bom = l.cliente(), semLimite = l.cliente({ limite: 0 }), lento = l.cliente(), devedor = l.cliente(), novo = l.cliente();
+  for (const c of [bom, semLimite]) { for (const d of [-90, -60, -30]) conta(c, d, d); compra(c, 200_000); }
+  for (const d of [-90, -60, -40]) conta(lento, d, d + 15);
+  conta(devedor, -45, null);
+  const s = Object.fromEntries(analisar(l.bd).map((x) => [x.id, x]));
+  assert.deepEqual([bom, semLimite, lento, devedor, novo].map((c) => [s[c]!.acao, s[c]!.sugerido]), [['aumentar', 200_000], ['aumentar', 100_000], ['retirar', 0], ['retirar', 0], ['manter', 100_000]]);
+  assert.match(s[devedor]!.motivo, /vencidos há 45 dias/);
+  assert.deepEqual(aplicarSugestoes(l.dono, [bom, devedor, novo]), { mudados: 2 });
+  assert.equal(l.bd.valor('SELECT limite FROM clientes WHERE id = ?', devedor), 0);
+  assert.deepEqual(historico(l.bd, bom).map((x) => [x.de, x.para, x.usuario]), [[100_000, 200_000, 'Dono']]);
+  assert.equal(analisar(l.bd, bom)[0]!.acao, 'manter'); // não sobe de novo antes de 30 dias
+  const meio = l.cliente(); conta(meio, -10, null);
+  aplicarSugestoes(l.dono, [meio]); aplicarSugestoes(l.dono, [meio]);
+  assert.equal(l.bd.valor('SELECT limite FROM clientes WHERE id = ?', meio), 50_000);
+  // Sozinho, só se o dono ligar.
+  rotinaCredito(l.bd);
+  assert.equal(l.bd.valor('SELECT limite FROM clientes WHERE id = ?', lento), 100_000);
+  gravarConfig(l.bd, 'vendas', { ...lerConfig(l.bd).vendas, credito_sozinho: 'retirar' });
+  rotinaCredito(l.bd);
+  assert.deepEqual([lento, semLimite].map((c) => l.bd.valor('SELECT limite FROM clientes WHERE id = ?', c)), [0, 0]);
+  assert.throws(() => aplicarSugestoes(new Contexto(l.bd, usuario(l.bd, 'Beto', 'Vendedor')), [bom]));
+});
+
+test('motivo da diferença: regras sem IA; com IA, sem nomes de pessoas e com volta às regras se falhar', async () => {
+  const l = loja();
+  const zeca = new Contexto(l.bd, usuario(l.bd, 'Zeca Estoque', 'Estoquista'));
+  const a = l.prod({ nome: 'Corda' }, 20_000, 20_000), b = l.prod({ nome: 'Prego' }, 5000, 10_000);
+  contar(zeca, a, 18_000); contar(zeca, b, 6000);
+  const id = (p: number) => l.bd.valor<number>('SELECT MAX(id) FROM conferencias WHERE produto_id = ?', p);
+  const sem = new IA(l.bd);
+  assert.equal((await explicar(l.dono, sem, id(a), 'dois rolos molharam e foram para o lixo')).avaliacao, 'combina');
+  assert.equal((await explicar(l.dono, sem, id(b), 'um pacote rasgou na prateleira')).avaliacao, 'nao_combina');
+  assert.equal((await explicar(l.dono, sem, id(a), 'não sei dizer')).avaliacao, 'duvida');
+  await assert.rejects(explicar(zeca, sem, id(a), 'dois rolos molharam'));
+  const f = claude(l.bd, [{ avaliacao: 'duvida', explicacao: 'Sem perda lançada.', causa: 'perda', verificar: 'Ver o lixo.' }, new Response('{}', { status: 529 })]);
+  const r = await explicar(l.dono, f.ia, id(a), 'dois rolos molharam no depósito');
+  assert.deepEqual([r.por_ia, r.avaliacao, r.causa], [1, 'duvida', 'perda']);
+  assert.equal(f.pedidos[0].model, 'claude-haiku-5-5');
+  assert.equal(f.pedidos[0].cab['x-api-key'], 'chave-secreta');
+  assert.ok(!JSON.stringify(f.pedidos[0].messages).includes('Zeca'));
+  const volta = await explicar(l.dono, f.ia, id(a), 'dois rolos molharam no depósito');
+  assert.equal(volta.por_ia, 0); assert.match(volta.aviso!, /ocupada/);
+  const i = contagensDoDia(l.dono, hoje()).itens.find((x) => x.produto_id === a)!;
+  assert.equal(i.motivo.texto, 'dois rolos molharam no depósito');
+  assert.ok(!('motivo' in contagensDoDia(zeca, hoje()).itens[0]!)); // quem conta não vê
+  assert.throws(() => l.bd.exec('DELETE FROM conferencia_motivos'), /protegido/);
+});
+
+test('nota pela foto: preenche para conferir, avisa o que não bate e nunca grava', async () => {
+  const l = loja();
+  const sal = l.prod({ nome: 'SAL MINERAL' });
+  const lida = { legivel: true, chave: '123', numero: '77', serie: '1', emissao: '2026-12-20', fornecedor: 'Nutri', fornecedor_doc: '11.222.333/0001-81', destinatario_doc: null, total: 250, frete: 10, desconto: 10, itens: [{ codigo: 'A', nome: 'Sal mineral', ncm: '2309.90.20', unidade: 'sc', quantidade: 2, valor_total: 200, ipi_st: 0, lote: null, validade: '2026-02-31' }, { codigo: 'B', nome: 'Enxada', ncm: null, unidade: null, quantidade: null, valor_total: 20.1, ipi_st: 0, lote: null, validade: null }], parcelas: [{ documento: '1', vencimento: '2027-01-20', valor: 250 }] };
+  const f = claude(l.bd, ['isto não é JSON', lida, { stop_reason: 'refusal', content: [] }, { ...lida, legivel: false }]);
+  const r = await lerFoto(l.dono, f.ia, new Fiscal(l.bd), [FOTO]);
+  assert.equal(f.pedidos.length, 2); // a primeira resposta veio torta e foi pedida de novo
+  assert.equal(f.pedidos[1].messages[0].content[0].source.media_type, 'image/jpeg');
+  assert.deepEqual(r.itens.map((i: Linha) => [i.produto_id, i.quantidade, i.valor, i.ncm, i.validade]), [[sal, 2000, 20_000, '23099020', null], [null, null, 2010, '', null]]);
+  assert.equal(r.itens.reduce((s, i) => s + i.desconto, 0), 1000);
+  assert.deepEqual([r.chave, r.frete, r.parcelas[0]!.valor], ['', 1000, 25_000]);
+  for (const t of [/chave de acesso não ficou legível/, /1 item ficou/, /não bate com o total/]) assert.ok(r.avisos.some((x) => t.test(x)), String(t));
+  await assert.rejects(lerFoto(l.dono, f.ia, new Fiscal(l.bd), [FOTO]), /não quis responder/);
+  await assert.rejects(lerFoto(l.dono, f.ia, new Fiscal(l.bd), [FOTO]), /Tire outra foto/);
+  await assert.rejects(lerFoto(l.dono, f.ia, new Fiscal(l.bd), ['data:text/html;base64,AAAA']), /JPG ou PNG/);
+  assert.equal(l.bd.valor('SELECT COUNT(*) FROM compras'), 0);
+  gravarConfig(l.bd, 'ia', { provedor: 'nenhum', token: '' });
+  await assert.rejects(lerFoto(l.dono, new IA(l.bd), new Fiscal(l.bd), [FOTO]), /Cadastre a chave/);
+});
+
+test('a chave da IA não volta para a tela, e o exemplo só existe na loja fictícia', async () => {
+  const l = loja();
+  const a = await api(l.bd), c = await a.entrar(101);
+  assert.equal((await a.chamar('PUT', '/config/ia', { provedor: 'claude', token: '' }, c)).status, 400);
+  assert.equal((await a.chamar('PUT', '/config/ia', { provedor: 'claude', token: 'segredo-x' }, c)).status, 200);
+  const g = (await a.chamar('GET', '/config', undefined, c)).j;
+  assert.deepEqual(g.ia, { provedor: 'claude', token: '', tem_token: true });
+  assert.ok(!JSON.stringify(l.bd.todos('SELECT * FROM auditoria')).includes('segredo-x'));
+  assert.equal((await a.chamar('GET', '/eu', undefined, c)).j.config.le_foto, 'claude');
+  assert.equal((await a.chamar('PUT', '/config/ia', { provedor: 'teste', token: '' }, c)).status, 400);
+  assert.equal((await a.chamar('GET', '/conciliacao/exemplo', undefined, c)).status, 404);
+});
+
+test('extrato: OFX e CSV de bancos diferentes', () => {
+  assert.deepEqual(['1.234,56', '-1234.56', 'R$ 10,00 D', '(10,00)', '1.234', '1,234.50', '7', 'x'].map(valorExtrato), [123456, -123456, -1000, -1000, 123400, 123450, 700, null]);
+  const o = lerExtrato('<OFX><BANKID>077<ACCTID>123-4\n<STMTTRN><DTPOSTED>20261220100000[-3:BRT]<TRNAMT>10.50<FITID>A1<MEMO>PIX &amp; cia\n</STMTTRN><STMTTRN><DTPOSTED>20261221<TRNAMT>-5,00<FITID>A1</FITID><NAME>Tarifa</NAME></STMTTRN><LEDGERBAL><BALAMT>99.10<DTASOF>20261221</LEDGERBAL></OFX>');
+  assert.deepEqual([o.conta, o.saldo, o.linhas.map((x) => [x.data, x.valor, x.descricao])], ['077 / 123-4', 9910, [['2026-12-20', 1050, 'PIX & cia'], ['2026-12-21', -500, 'Tarifa']]]);
+  const c = lerExtrato('Extrato\n\nData;Descrição;Valor;Saldo\n20/12/2026;Pix;10,00;10,00\n20/12/2026;Pix;10,00;20,00\n21/12/2026;"Conta; luz";-3,50;16,50\n21/12/2026;SALDO DO DIA;16,50;16,50');
+  assert.deepEqual(c.linhas.map((x) => [x.valor, x.descricao]), [[1000, 'Pix'], [1000, 'Pix'], [-350, 'Conta; luz']]);
+  assert.equal(new Set(c.linhas.map((x) => x.chave)).size, 3);
+  assert.deepEqual(lerExtrato('Data,Histórico,Crédito,Débito\n2026-12-20,Dep,5.00,\n2026-12-20,Saque,,7.00').linhas.map((x) => x.valor), [500, -700]);
+  assert.throws(() => lerExtrato('nada aqui'), /OFX/);
+});
+
+test('conciliação: casa sozinho o que é único, baixa conta aberta, lança tarifa e não duplica', () => {
+  const l = loja(), h = hoje(), d = h.replaceAll('-', '');
+  const p = l.prod({ preco: 1000 }, 90_000, 5000);
+  const pix = (q: number) => vendas.finalizar(l.dono, { itens: [{ produto_id: p, quantidade: q * 1000 }], pagamentos: [{ forma: 'pix', valor: q * 1000 }] });
+  const v1 = pix(3); pix(5); pix(5);
+  const cat = l.bd.valor<number>(`SELECT id FROM categorias_fin WHERE tipo = 'pagar' LIMIT 1`);
+  const luz = l.bd.inserir('titulos', { tipo: 'pagar', categoria_id: cat, descricao: 'Luz', vencimento: h, valor: 8000, emissao: h, criado_em: h });
+  const linha = (id: string, v: number) => `<STMTTRN><DTPOSTED>${d}<TRNAMT>${v.toFixed(2)}<FITID>${id}<MEMO>${id}</STMTTRN>`;
+  const ofx = `<OFX><ACCTID>1</ACCTID>${linha('a', 30)}${linha('b', 50)}${linha('luz', -80)}${linha('tarifa', -12)}</OFX>`;
+  assert.equal(conc.importar(l.dono, { texto: ofx, arquivo: 'x.ofx' }).novas, 4);
+  assert.deepEqual([conc.importar(l.dono, { texto: ofx, arquivo: 'x.ofx' })].map((r) => [r.novas, r.repetidas]), [[0, 4]]);
+  const ver = () => conc.painelConciliacao(l.dono, '1', h, h);
+  const de = (x: string) => ver().linhas.find((k) => k.descricao === x)!;
+  assert.deepEqual([de('a').sugestao.ref, de('a').sugestao.certa, de('b').sugestao.certa], [`venda:${v1}`, true, false]); // duas vendas iguais: a pessoa escolhe
+  assert.deepEqual(conc.conciliarCertas(l.dono, '1', h, h), { n: 1 });
+  conc.conciliar(l.dono, de('b').id, [de('b').sugestao.ref]);
+  assert.equal(de('luz').titulos[0].id, luz);
+  conc.baixarConta(l.dono, de('luz').id, luz);
+  assert.equal(l.bd.valor('SELECT status FROM titulos WHERE id = ?', luz), 'pago');
+  conc.lancarNovo(l.dono, de('tarifa').id, { descricao: 'Tarifa', categoria_id: cat });
+  assert.equal(ver().resumo.conciliadas, 4);
+  assert.throws(() => conc.conciliar(l.dono, de('a').id, [`venda:${v1}`]), /já foi conciliado/);
+  // Venda cancelada depois de conciliada fica apontada.
+  vendas.cancelar(l.dono, v1, 'cliente desistiu da compra');
+  assert.equal(de('a').refs[0].sumiu, true);
+  conc.desfazer(l.dono, de('a').id);
+  assert.deepEqual([de('a').status, de('a').sugestao], ['aberta', null]);
+  conc.ignorar(l.dono, de('a').id, 'devolvido ao cliente');
+  assert.equal(l.bd.valor('SELECT COUNT(*) FROM titulos'), 2);
+  assert.ok(verificar(l.bd).ok);
+});
+
+test('desativar produto tira da venda e guarda o histórico', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Arame' }, 5000);
+  const a = await api(l.bd), c = await a.entrar(101);
+  assert.equal((await a.chamar('POST', `/produtos/${p}/ativo`, { ativo: false }, c)).status, 200);
+  assert.equal((await a.chamar('GET', '/produtos/busca?q=arame', undefined, c)).j.itens.length, 0);
+  assert.throws(() => vendas.finalizar(l.dono, { itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'pix', valor: 1000 }] }), /inativo/);
+  assert.equal(l.p(p).estoque, 5000);
+  await a.chamar('POST', `/produtos/${p}/ativo`, { ativo: true }, c);
+  assert.equal((await a.chamar('GET', '/produtos/busca?q=arame', undefined, c)).j.itens.length, 1);
+});
+
+test('foto com a chave legível usa o XML oficial que a Focus já recebeu', async () => {
+  const l = loja();
+  gravarConfig(l.bd, 'fiscal', { ...lerConfig(l.bd).fiscal, provedor: 'focus', token: 'tok' });
+  let pedida = '';
+  const fiscal = new Fiscal(l.bd, (_n, a, t) => new Focus(a, t, (async (u: string) => { pedida = u; return new Response('<resumo/>'); }) as unknown as typeof fetch));
+  assert.equal(await fiscal.xmlRecebida('9'.repeat(44)), null); // só o resumo: segue pela foto
+  assert.match(pedida, /nfes_recebidas\/9{44}\.xml$/);
+});

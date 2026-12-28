@@ -166,7 +166,8 @@ test('caixa: sangria não passa do que há, fechamento aponta diferença', () =>
   assert.throws(() => caixa.movimentar(l.dono, 'sangria', 10_001, 'cofre'), /dinheiro suficiente/);
   caixa.movimentar(l.dono, 'sangria', 4000, 'cofre');
   assert.equal(fechar(l.dono, { dinheiro: 5900 }, '').diferenca, -100);
-  assert.throws(() => vendas.finalizar(l.dono, { itens: [{ produto_id: l.prod({}, 1000), quantidade: 1000 }], pagamentos: din(1000) }), /Abra o caixa/);
+  // Com a loja toda sem caixa, a venda vale e espera o próximo.
+  assert.equal(l.bd.um('SELECT caixa_id FROM vendas WHERE id = ?', vendas.finalizar(l.dono, { itens: [{ produto_id: l.prod({}, 1000), quantidade: 1000 }], pagamentos: din(1000) }))!.caixa_id, null);
 });
 
 test('inventário ajusta pela foto da contagem', () => {

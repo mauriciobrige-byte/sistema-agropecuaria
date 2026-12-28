@@ -99,3 +99,9 @@ export function palavrasNoNome(nome: string, texto: string): number {
   const junto = n.replaceAll(' ', '');
   return limpa(texto).split(' ').filter((w) => w && (n.includes(w) || junto.includes(w))).length;
 }
+
+/** Motivos prontos de sangria e suprimento. "Outro" pede para escrever. */
+export const MOTIVOS_CAIXA = {
+  sangria: ['Levado ao cofre', 'Depósito no banco', 'Pagamento de despesa', 'Compra para a loja', 'Vale para funcionário', 'Retirada do dono'],
+  suprimento: ['Troco', 'Dinheiro vindo do cofre', 'Dinheiro vindo do banco', 'Devolução de vale ou sobra de compra'],
+} as const;

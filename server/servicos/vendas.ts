@@ -4,7 +4,7 @@ import { ehPrazo, type Embalagem, type Forma, FORMAS, nomeForma, paraEstoque, pr
 import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
-import { exigirCaixa, exigirDinheiro, lancar } from './caixa.ts';
+import { caixaOuProximo, exigirCaixa, exigirDinheiro, lancar } from './caixa.ts';
 import { avisarVendedor } from './chat.ts';
 import * as estoque from './estoque.ts';
 import { boletosDaVenda } from './boletos.ts';
@@ -249,7 +249,8 @@ export function finalizar(c: Contexto, d: DadosVenda) {
   // Mesmo pedido enviado duas vezes (duplo clique, rede lenta) não vira duas vendas.
   const repetida = d.chave && c.bd.um('SELECT id FROM vendas WHERE chave = ?', d.chave);
   if (repetida) return repetida.id as number;
-  const cx = exigirCaixa(c);
+  // Sem nenhum caixa aberto na loja, a venda vale agora e o dinheiro entra no próximo caixa que abrir.
+  const cx = caixaOuProximo(c);
 
   return c.bd.transacao(() => {
     const ped = d.pedido_id ? pedidoVivo(c, d.pedido_id) : null;
@@ -279,7 +280,7 @@ export function finalizar(c: Contexto, d: DadosVenda) {
     /* Venda, receitas, itens e estoque */
     if (ped) d = { ...d, orcamento_id: null };
     if (d.orcamento_id && c.bd.um('SELECT status FROM vendas WHERE id = ?', d.orcamento_id)?.status !== 'orcamento') throw new Erro('Este orçamento já virou venda ou foi cancelado.');
-    const cab = { ...cabecalho(c, d, m), chave: d.chave, status: 'concluida', caixa_id: cx.id, doc_nota: doc || null, concluida_em: agora() };
+    const cab = { ...cabecalho(c, d, m), chave: d.chave, status: 'concluida', caixa_id: cx?.id ?? null, espera_caixa: Number(!cx), doc_nota: doc || null, concluida_em: agora() };
     let venda: number;
     if (ped) {
       // O número é o mesmo que o vendedor viu ao enviar.
@@ -314,7 +315,7 @@ export function finalizar(c: Contexto, d: DadosVenda) {
       const t = p.forma === 'dinheiro' ? Math.min(trocoResta, p.valor) : 0;
       trocoResta -= t;
       c.bd.inserir('venda_pagamentos', { venda_id: venda, forma: p.forma, valor: p.valor - t, troco: t, parcelas: Math.max(1, p.parcelas ?? 1), detalhe: p.detalhe });
-      lancar(c, cx.id, 'venda', p.forma, p.valor - t, { tipo: 'venda', id: venda });
+      if (cx) lancar(c, cx.id, 'venda', p.forma, p.valor - t, { tipo: 'venda', id: venda });
       if (ehPrazo(p.forma)) criarParcelas(c, d.cliente_id!, venda, p);
       if (p.forma === 'pix') usarPix(c, p, { venda_id: venda });
     }
@@ -376,10 +377,12 @@ export function cancelar(c: Contexto, id: number, motivo: string, comNota = fals
     c.bd.exec(`UPDATE lembretes SET status = 'cancelado' WHERE venda_id = ? AND status = 'pendente'`, id);
     c.bd.exec(`UPDATE notas SET status = 'descartada' WHERE venda_id = ? AND status IN ('pendente','rejeitada')`, id);
     const pags = c.bd.todos('SELECT * FROM venda_pagamentos WHERE venda_id = ?', id);
-    const origem = c.bd.um('SELECT * FROM caixas WHERE id = ?', v.caixa_id)!;
-    const destino = origem.fechado_em ? exigirCaixa(c).id : origem.id;
+    // Venda que ainda espera um caixa não entrou em nenhum: não há o que tirar.
+    const origem = v.caixa_id ? c.bd.um('SELECT * FROM caixas WHERE id = ?', v.caixa_id)! : null;
+    const destino = !origem ? null : origem.fechado_em ? exigirCaixa(c).id : origem.id;
     for (const p of pags) {
       if (p.forma === 'vale') c.bd.exec('UPDATE clientes SET credito = credito + ? WHERE id = ?', p.valor, v.cliente_id);
+      if (!destino) continue;
       if (p.forma === 'dinheiro') exigirDinheiro(c, destino, p.valor);
       lancar(c, destino, 'cancelamento', p.forma, -p.valor, { tipo: 'venda', id });
     }
@@ -403,8 +406,8 @@ export function trocarPagamento(c: Contexto, d: TrocaPagamento) {
     if (v.status !== 'concluida') throw new Erro('Só dá para trocar o pagamento de uma venda concluída.');
     if (v.devolvido > 0) throw new Erro('Esta venda já teve devolução. A forma de recebimento não pode mais mudar.');
     if (c.bd.valor('SELECT COUNT(*) FROM titulos WHERE venda_id = ? AND pago > 0', v.id)) throw new Erro('O cliente já pagou parte desta venda. Estorne o recebimento antes de trocar.');
-    const cx = c.bd.um('SELECT * FROM caixas WHERE id = ?', v.caixa_id)!;
-    if (cx.fechado_em) c.exigir('caixa.ver_todos', 'O caixa desta venda já foi fechado. Trocar o pagamento agora precisa de autorização de quem confere os caixas.');
+    const cx = v.caixa_id ? c.bd.um('SELECT * FROM caixas WHERE id = ?', v.caixa_id)! : null;
+    if (cx?.fechado_em) c.exigir('caixa.ver_todos', 'O caixa desta venda já foi fechado. Trocar o pagamento agora precisa de autorização de quem confere os caixas.');
 
     const pags = semAntigas({ itens: [], pagamentos: d.pagamentos } as DadosVenda).pagamentos!.filter((p) => p.valor > 0);
     if (pags.some((p) => !(p.forma in FORMAS))) throw new Erro('Forma de pagamento inválida.');
@@ -429,7 +432,7 @@ export function trocarPagamento(c: Contexto, d: TrocaPagamento) {
     const prazo = pags.filter((p) => ehPrazo(p.forma)).reduce((s, p) => s + p.valor, 0);
     if (prazo) { c.exigir('vendas.prazo'); verificarCredito(c, cliente_id!, prazo); }
 
-    if (!cx.fechado_em) for (const f of formas) {
+    if (cx && !cx.fechado_em) for (const f of formas) {
       const dif = por(pags, f) - por(antes as any, f);
       if (f === 'dinheiro' && dif < 0) exigirDinheiro(c, cx.id, -dif);
       lancar(c, cx.id, 'troca', f, dif, { tipo: 'venda', id: v.id, obs: d.motivo.trim() });
@@ -442,7 +445,7 @@ export function trocarPagamento(c: Contexto, d: TrocaPagamento) {
     if (prazo) boletosDaVenda(c, v.id);
     const texto = (l: { forma: string; valor: number }[]) => l.map((p) => `${nomeForma(p.forma)} ${reais(p.valor)}`).join(' e ');
     const de = texto(antes as any), para = texto(pags);
-    c.bd.inserir('trilha', { quando: agora(), area: 'caixa', acao: 'venda.pagamento', caixa_id: cx.id, ref_tipo: 'venda', ref_id: v.id, texto: `De ${de} para ${para}. ${d.motivo.trim()}`, usuario_id: c.usuario.id, autorizador_id: c.autorizador?.id });
+    c.bd.inserir('trilha', { quando: agora(), area: 'caixa', acao: 'venda.pagamento', caixa_id: cx?.id ?? null, ref_tipo: 'venda', ref_id: v.id, texto: `De ${de} para ${para}. ${d.motivo.trim()}`, usuario_id: c.usuario.id, autorizador_id: c.autorizador?.id });
     c.auditar('venda.pagamento', 'venda', v.id, { de, para, motivo: d.motivo.trim() });
   });
 }

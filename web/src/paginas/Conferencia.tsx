@@ -1,4 +1,4 @@
-import { Check, ListPlus, Printer, RefreshCw, X } from 'lucide-react';
+import { Check, ListPlus, Printer, RefreshCw, Sparkles, X } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { dataBr, dataHoraBr, pct, qtd, reais } from '../../../shared/numeros.ts';
@@ -75,6 +75,18 @@ function Diferencas() {
   </>;
 }
 
+const AVAL: Record<string, [string, string]> = { combina: ['Faz sentido', 'bom'], duvida: ['Falta confirmar', 'alerta'], nao_combina: ['Não combina com os números', 'ruim'] };
+/** O motivo escrito e o que a avaliação achou dele. */
+export function MotivoAvaliado({ m, curto }: { m: any; curto?: boolean }) {
+  return <div className={curto ? 'mini' : 'pilha p'}><div>{curto ? '' : <b>Motivo: </b>}{m.texto} <span className={`selo ${AVAL[m.avaliacao]?.[1]}`}>{AVAL[m.avaliacao]?.[0]}</span></div><div className={curto ? 'fraco' : ''}>{m.explicacao}</div>{!curto && <>{m.verificar && <div><b>Para confirmar: </b>{m.verificar}</div>}<div className="mini fraco">{m.usuario && `Escrito por ${m.usuario}, `}{dataHoraBr(m.quando)}. Avaliado {m.por_ia ? 'pela inteligência artificial' : 'pelas regras do sistema'}. É uma opinião: quem decide é você.</div></>}</div>;
+}
+export function EscreverMotivo({ id, tem, aoFeito }: { id: number; tem?: boolean; aoFeito?: (m: any) => void }) {
+  const [t, setT] = useState('');
+  const g = useGravar<any>(null, (r) => { setT(''); if (r.aviso) avisarErro(r.aviso); else avisar('Motivo avaliado.'); aoFeito?.(r); });
+  const mandar = () => (t.trim().length < 5 ? avisarErro('Escreva o que aconteceu.') : g.mutate(['POST', `/conferencias/${id}/motivo`, { motivo: t.trim() }]));
+  return <div className="pilha p"><Campo rotulo={tem ? 'Escrever outro motivo' : 'Motivo da diferença'} dica="Conte o que aconteceu: quando, quanto e como."><textarea className="ent" rows={2} maxLength={500} value={t} onChange={(e) => setT(e.target.value)} placeholder="Dois sacos rasgaram na descarga de terça" /></Campo><div><button type="button" className="bt" disabled={g.isPending} onClick={mandar}><Sparkles size={16} />{g.isPending ? 'Avaliando…' : 'Avaliar motivo'}</button></div></div>;
+}
+
 type Acao = 'acertar' | 'recontar' | 'manter';
 function Analise({ id, aoFechar }: { id: number; aoFechar: () => void }) {
   const q = useDados<any>(`/conferencias/${id}`, { manter: false });
@@ -97,6 +109,7 @@ function Analise({ id, aoFechar }: { id: number; aoFechar: () => void }) {
       {x.pistas.length ? <div className="rolagem"><table><tbody>{x.pistas.map((p: any, i: number) => <tr key={i}><td className="forte">{MOV[p.tipo] ?? p.tipo}</td><td>{p.usuario}</td><td className="num">{p.n}x</td><td className="dir num">{p.quantidade > 0 && '+'}{qtd(p.quantidade)} {x.unidade}</td></tr>)}</tbody></table></div> : <p className="fraco">Sem ajustes, perdas, cancelamentos ou devoluções no período.</p>}
       <Link className="bt p" to={`/produtos/${x.produto_id}`}>Ver toda a movimentação</Link></section>
     {x.anteriores.length > 0 && <section><h3>Contagens anteriores</h3><div className="rolagem"><table><tbody>{x.anteriores.map((t: any, i: number) => <tr key={i}><td className="num">{dataBr(t.quando)}</td><td>{t.usuario}</td><td className="dir"><Dif v={t.contado - t.sistema} un={x.unidade} /></td></tr>)}</tbody></table></div></section>}
+    {x.status !== 'recontar' && <section><h3>Motivo da diferença</h3><div className="pilha">{x.motivos.map((m: any) => <MotivoAvaliado key={m.id} m={m} />)}{x.status === 'analise' && <EscreverMotivo id={id} tem={x.motivos.length > 0} aoFeito={(m) => { if (m.causa && !causa) setCausa(m.causa); if (!obs) setObs(m.texto); }} />}</div></section>}
     {x.status === 'recontar' ? <Faixa tipo="alerta">A diferença é grande: falta uma segunda contagem, por outra pessoa, antes de decidir.</Faixa> : !x.pode_decidir ? <Faixa tipo="alerta">Você participou da contagem. Quem decide precisa ser outra pessoa com essa permissão.</Faixa> : <>
       <div><Segmento valor={acao} aoMudar={setAcao} opcoes={[['acertar', 'Acertar o estoque'], ['recontar', 'Contar de novo'], ['manter', 'Manter o saldo']]} /></div>
       {acao === 'acertar' && <Campo rotulo="O que causou"><Lista vazio="Escolha" valor={causa} aoMudar={setCausa} opcoes={Object.entries(CAUSAS)} /></Campo>}

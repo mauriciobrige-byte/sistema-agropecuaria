@@ -1,3 +1,5 @@
+import { explicar } from '../servicos/motivos.ts';
+import { lerFoto } from '../servicos/nota-foto.ts';
 import { pdfContagem } from '../servicos/pdf-contagem.ts';
 import { z } from 'zod';
 import { somaDias } from '../../shared/numeros.ts';
@@ -10,7 +12,7 @@ import * as compras from '../servicos/compras.ts';
 import * as estoque from '../servicos/estoque.ts';
 import { bool, curto, data, int, opc, periodo, pos, texto } from './comum.ts';
 
-export function rotasEstoque({ bd, rota }: Rotas) {
+export function rotasEstoque({ bd, rota, ia, fiscal }: Rotas) {
   rota('POST', '/estoque/ajuste', 'estoque.ajustar', ({ c, corpo }) => estoque.ajustar(c, corpo), z.object({ produto_id: int, motivo: z.enum(Object.keys(estoque.MOTIVOS_AJUSTE) as [string, ...string[]]), quantidade: int, lote: opc, validade: data.nullish(), lote_id: int.nullish(), obs: curto.optional() }));
   rota('POST', '/estoque/abrir-saco', 'estoque.ajustar', ({ c, corpo }) => bd.transacao(() => {
     estoque.abrirSaco(c, corpo.produto_id, corpo.sacos);
@@ -49,6 +51,7 @@ export function rotasEstoque({ bd, rota }: Rotas) {
   rota('GET', '/conferencias/diferencas', 'estoque.divergencias', ({ c }) => conferencia.paraAnalisar(c));
   rota('GET', '/conferencias/resultados', 'estoque.divergencias', ({ c, q }) => { const p = periodo(q); return conferencia.resultados(c, p.de, p.ate); });
   rota('GET', '/conferencias/:id', 'estoque.divergencias', ({ c, id }) => conferencia.detalhe(c, id));
+  rota('POST', '/conferencias/:id/motivo', 'estoque.divergencias', ({ c, id, corpo }) => explicar(c, ia, id, corpo.motivo), z.object({ motivo: z.string().trim().min(5, 'escreva o motivo').max(500) }));
   rota('POST', '/conferencias/:id/decidir', 'estoque.divergencias', ({ c, id, corpo }) => conferencia.decidir(c, id, corpo), z.object({ acao: z.enum(['acertar', 'manter', 'recontar', 'retirar']), causa: curto.nullish(), obs: curto.nullish() }));
 
   /** Quem só conta não vê o saldo do sistema ao lado da contagem. */
@@ -90,9 +93,11 @@ export function rotasEstoque({ bd, rota }: Rotas) {
     delete k.xml;
     return { ...k, itens: bd.todos('SELECT i.*, p.nome, p.unidade, l.lote, l.validade FROM compra_itens i JOIN produtos p ON p.id = i.produto_id LEFT JOIN lotes l ON l.id = i.lote_id WHERE i.compra_id = ?', id), parcelas: bd.todos('SELECT * FROM titulos WHERE compra_id = ? ORDER BY vencimento', id) };
   });
+  const comProduto = <T extends { itens: { produto_id: number | null }[] }>(n: T) => ({ ...n, itens: n.itens.map((i) => ({ ...i, produto: i.produto_id ? compras.comEmbalagens(bd, [bd.um('SELECT p.id, p.codigo, p.nome, p.unidade, p.preco, p.custo4, p.ultimo_custo4, p.controla_lote, COALESCE(p.margem, c.margem) AS margem FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id WHERE p.id = ?', i.produto_id)!])[0] : null })) });
+  rota('POST', '/compras/ler-foto', 'compras.gerir', async ({ c, corpo }) => comProduto(await lerFoto(c, ia, fiscal, corpo.imagens)), z.object({ imagens: z.array(z.string().max(6_000_000, 'foto grande demais')).min(1, 'escolha a foto').max(6, 'mande até 6 fotos por vez') }));
   rota('POST', '/compras/ler-xml', 'compras.gerir', ({ c, corpo }) => {
     const n = compras.lerXml(c, corpo.xml);
-    return { ...n, itens: n.itens.map((i) => ({ ...i, produto: i.produto_id ? compras.comEmbalagens(bd, [bd.um('SELECT p.id, p.codigo, p.nome, p.unidade, p.preco, p.custo4, p.ultimo_custo4, p.controla_lote, COALESCE(p.margem, c.margem) AS margem FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id WHERE p.id = ?', i.produto_id)!])[0] : null })) };
+    return comProduto(n);
   }, z.object({ xml: z.string().min(50).max(5_000_000) }));
   const novo = z.object({ nome: curto.min(2), codigo: opc, ean: opc, unidade: curto, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), categoria_id: int.nullish(), perfil_fiscal_id: int.nullish(), preco: pos.default(0), controla_lote: bool.default(false), fracionado: bool.default(false), exige_receita: z.string().default('nao') });
   const fornecedor = z.object({ nome: curto, fantasia: opc, doc: opc, ie: opc, telefone: opc, cep: opc, logradouro: opc, numero: opc, bairro: opc, municipio: opc, uf: opc });

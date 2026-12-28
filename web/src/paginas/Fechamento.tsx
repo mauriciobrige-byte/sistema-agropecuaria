@@ -1,9 +1,9 @@
 import { Printer } from 'lucide-react';
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
-import { dataBr, dataHoraBr, reais, somaDias } from '../../../shared/numeros.ts';
+import { dataBr, dataHoraBr, qtd, reais, somaDias } from '../../../shared/numeros.ts';
 import { ehPrazo, nomeForma } from '../../../shared/regras.ts';
-import { Campo, Estado, Faixa, hojeIso, Janela, JanelaForm, Numero, Pagina, Tabela, Texto, useDados, useGravar } from '../componentes/base.tsx';
+import { avisarErro, Campo, Estado, Faixa, hojeIso, Janela, JanelaForm, Numero, Pagina, Tabela, Texto, useDados, useGravar } from '../componentes/base.tsx';
 import { imprimir } from '../lib/api.ts';
 import { VendasDoCaixa } from './Corrigir.tsx';
 
@@ -17,14 +17,69 @@ function Parte({ titulo, vazio, children }: { titulo: string; vazio?: string | f
   return <section className="cartao"><header><h2>{titulo}</h2></header>{vazio ? <p className="fraco" style={{ padding: '12px 18px' }}>{vazio}</p> : <Tabela>{children}</Tabela>}</section>;
 }
 
-/** O mesmo relatório serve para a tela e para o papel: um caixa (parcial ou fechado) ou o dia inteiro da loja. */
-export function RelatorioMovimento({ r, papel, depois }: { r: any; papel?: boolean; /** Logo abaixo da conferência da gaveta. */ depois?: ReactNode }) {
+const Pessoa = ({ x }: { x: any }) => <>{x.cliente ?? <span className="fraco">Cliente não identificado</span>}</>;
+/** Vendido acima ou abaixo do preço de tabela, e para quem. */
+function Precos({ l, V }: { l: any[]; V: (p: { id: number }) => ReactNode }) {
+  const bloco = (titulo: string, xs: any[], nada: string) => <Parte titulo={titulo} vazio={!xs.length && nada}><table><thead><tr><th>Produto</th><th>Para quem</th><th className="dir">Tabela</th><th className="dir">Vendido por</th><th className="dir">Diferença</th></tr></thead><tbody>
+    {xs.map((x, i) => <tr key={i}><td><b>{x.nome}</b><div className="mini fraco num">{qtd(x.quantidade)} {x.unidade}, venda <V id={x.venda_id} /></div></td><td><Pessoa x={x} /><div className="mini fraco">vendido por {x.vendedor}</div></td><td className="dir num">{reais(x.tabela)}</td><td className="dir num forte">{reais(x.cobrado)}</td><td className="dir num">{x.diferenca < 0 ? '−' : '+'}{reais(Math.abs(x.diferenca))}</td></tr>)}
+  </tbody><tfoot><tr><td colSpan={4}>Total</td><td className="dir num">{reais(Math.abs(xs.reduce((s, x) => s + x.diferenca, 0)))}</td></tr></tfoot></table></Parte>;
+  return <>{bloco('Vendidos abaixo do preço', l.filter((x) => x.diferenca < 0), 'Nada foi vendido abaixo do preço.')}{bloco('Vendidos acima do preço', l.filter((x) => x.diferenca > 0), 'Nada foi vendido acima do preço.')}</>;
+}
+function Gaveta({ r }: { r: any }) {
+  const l = r.entradas.filter((m: any) => m.tipo === 'sangria' || m.tipo === 'suprimento');
+  const t = (k: string) => l.filter((m: any) => m.tipo === k).reduce((s: number, m: any) => s + Math.abs(m.valor), 0);
+  return <Parte titulo="Suprimentos e sangrias" vazio={!l.length && 'Nenhum suprimento ou sangria.'}><table><thead><tr><th>Hora</th><th>O que foi</th><th>Motivo</th><th className="dir">Valor</th></tr></thead><tbody>{l.map((m: any) => <tr key={m.id}><td className="num">{m.quando.slice(11, 16)}</td><td>{UM[m.tipo]}</td><td>{m.obs}</td><td className="dir num forte">{m.valor < 0 ? '−' : '+'}{reais(Math.abs(m.valor))}</td></tr>)}</tbody><tfoot><tr><td colSpan={3}>Suprimentos {reais(t('suprimento'))}, sangrias {reais(t('sangria'))}</td><td className="dir num">{reais(t('suprimento') - t('sangria'))}</td></tr></tfoot></table></Parte>;
+}
+
+/** As formas do caixa: o que o sistema tem e o que foi contado. Boleto e carteira se conferem pelos papéis assinados. */
+export function categorias(r: any): { forma: string; sistema: number; contado?: number }[] {
+  const c = r.caixa, vendido = new Map<string, number>(r.formas.map((f: any) => [f.forma, f.valor]));
+  const ordem = ['dinheiro', 'pix', 'debito', 'credito', 'cheque', 'transferencia', 'boleto', 'carteira'];
+  const fs = [...new Set(['dinheiro', ...Object.keys(c.esperado ?? {}), ...Object.keys(c.contagem ?? {}), ...vendido.keys()])].filter((f) => f === 'dinheiro' || c.esperado?.[f] || c.contagem?.[f] || vendido.get(f));
+  return fs.sort((a, b) => (ordem.indexOf(a) + 99) % 99 - (ordem.indexOf(b) + 99) % 99).map((f) => ({ forma: f, sistema: semContagem(f) ? vendido.get(f) ?? 0 : c.esperado?.[f] ?? 0, contado: semContagem(f) ? undefined : c.contagem?.[f] }));
+}
+function Checklist({ r, papel }: { r: any; papel?: boolean }) {
+  const cs = categorias(r);
+  const ja: any[] = r.checklist ?? [];
+  const [m, setM] = useState<Record<string, { bateu: boolean | null; obs: string }>>(() => Object.fromEntries(cs.map((x) => { const k = ja.find((y) => y.forma === x.forma); return [x.forma, { bateu: k ? !!k.bateu : null, obs: k?.obs ?? '' }]; })));
+  const g = useGravar('Conferência anotada.');
+  const marca = !papel && r.marca && r.conferencia_id;
+  const muda = (f: string, x: object) => setM((a) => ({ ...a, [f]: { ...a[f]!, ...x } }));
+  const faltam = cs.filter((x) => m[x.forma]?.bateu === null).length;
+  const salvar = () => {
+    if (faltam) return avisarErro('Marque todas as categorias: bateu ou não bateu.');
+    g.mutate(['PUT', `/caixas/conferencias/${r.conferencia_id}`, { itens: cs.map((x) => ({ forma: x.forma, ...m[x.forma] })) }]);
+  };
+  return <Parte titulo="Fechamento por categoria"><table className="checklist"><thead><tr><th>Categoria</th><th className="dir">No sistema</th><th className="dir">Contado</th><th className="dir">Diferença</th><th>Bateu?</th></tr></thead><tbody>
+    {cs.map((x) => { const k = m[x.forma] ?? { bateu: null, obs: '' }; const nome = nomeForma(x.forma); return <tr key={x.forma}><td className="forte">{nome}{x.forma === 'dinheiro' && <div className="mini fraco num">já com {reais(r.caixa.abertura)} de troco da abertura</div>}</td><td className="dir num">{reais(x.sistema)}</td><td className="dir num">{x.contado === undefined ? <span className="fraco">{semContagem(x.forma) ? 'Confira os papéis' : 'Não contado'}</span> : reais(x.contado)}</td><td className="dir num">{x.contado !== undefined && <Certo v={x.contado - x.sistema} />}</td>
+      <td>{marca ? <div className="pilha p"><div className="linha" style={{ flexWrap: 'nowrap', gap: 14 }}>{([[true, 'Bateu'], [false, 'Não bateu']] as const).map(([v, t]) => <label key={t} className="linha" style={{ gap: 5, flexWrap: 'nowrap', cursor: 'pointer', whiteSpace: 'nowrap' }}><input type="checkbox" aria-label={`${nome}: ${t.toLowerCase()}`} checked={k.bateu === v} onChange={() => muda(x.forma, { bateu: k.bateu === v ? null : v })} />{t}</label>)}</div>{(k.bateu === false || (k.bateu && r.caixa.contagem?.[x.forma] !== undefined && x.contado !== x.sistema)) && <Texto valor={k.obs} aoMudar={(obs) => muda(x.forma, { obs })} placeholder="O que aconteceu" aria-label={`${nome}: o que aconteceu`} />}</div>
+        : k.bateu === null ? <span style={{ whiteSpace: 'nowrap' }}>{papel ? '☐ Sim  ☐ Não' : <span className="fraco">Não marcado</span>}</span> : <>{k.bateu ? <span className="bom forte">✓ Bateu</span> : <span className="ruim forte">✗ Não bateu</span>}{k.obs && <div className="mini">{k.obs}</div>}</>}</td></tr>; })}
+  </tbody>{r.caixa.contagem && r.caixa.diferenca !== null && <tfoot><tr><td colSpan={3}>Diferença total{cs.some((x) => x.contado === undefined && !semContagem(x.forma)) && r.tipo === 'fechamento' && <span className="mini fraco"> (o que não foi contado entra como zero)</span>}</td><td className="dir num"><Certo v={r.caixa.diferenca} /></td><td /></tr></tfoot>}</table>{marca && <div className="linha entre" style={{ padding: '10px 18px' }}><span className="fraco">{ja.length ? `Marcado por ${ja[0].usuario} em ${dataHoraBr(ja[0].quando)}.` : 'Marque cada categoria e salve.'}</span><button className="bt pri" disabled={g.isPending} onClick={salvar}>{ja.length ? 'Salvar de novo' : 'Salvar conferência'}</button></div>}{r.caixa.obs && <p style={{ padding: '10px 18px' }}>{r.caixa.obs}</p>}</Parte>;
+}
+
+/** Fechamento de um caixa: só o que a operadora precisa conferir. O resto está no fechamento do dia. */
+export function RelatorioCaixa({ r, papel, depois }: { r: any; papel?: boolean; depois?: ReactNode }) {
   const V = ({ id }: { id: number }) => (papel ? <>{id}</> : <Link to={`/vendas/${id}`}>{id}</Link>);
-  const cx = r.caixa;
+  const total = r.prazo.reduce((s: number, v: any) => s + v.valor, 0);
+  const n = r.canceladas.length, t = r.pagamentos?.length ?? 0, d = r.devolucoes.length;
+  return <div className="pilha relato">
+    <Checklist r={r} papel={papel} />
+    {depois}
+    <Parte titulo="Vendas em boleto ou carteira" vazio={!r.prazo.length && 'Nenhuma venda em boleto ou carteira.'}><table><thead><tr><th>Venda</th><th>Para quem</th><th>Forma</th><th className="dir">Valor</th></tr></thead><tbody>
+      {r.prazo.map((v: any) => <tr key={v.id}><td><V id={v.id} /></td><td><b>{v.cliente}</b>{v.retirado_por && <div className="mini fraco">Retirado por {v.retirado_por}</div>}</td><td>{v.formas ? v.formas.split(',').map(nomeForma).join(' e ') : 'A prazo'}</td><td className="dir num forte">{reais(v.valor)}</td></tr>)}
+    </tbody><tfoot><tr><td colSpan={3}>Total</td><td className="dir num">{reais(total)}</td></tr></tfoot></table></Parte>
+    {r.precos && <Precos l={r.precos} V={V} />}
+    <Gaveta r={r} />
+    {n + t + d > 0 && <p className="fraco">Neste caixa também houve {[n && `${n} ${n === 1 ? 'cancelamento' : 'cancelamentos'}`, t && `${t} ${t === 1 ? 'troca de pagamento' : 'trocas de pagamento'}`, d && `${d} ${d === 1 ? 'devolução' : 'devoluções'}`].filter(Boolean).join(', ')}. Os detalhes estão no fechamento do dia.</p>}
+  </div>;
+}
+
+/** O dia inteiro da loja, na tela e no papel. */
+export function RelatorioMovimento({ r, papel }: { r: any; papel?: boolean }) {
+  const V = ({ id }: { id: number }) => (papel ? <>{id}</> : <Link to={`/vendas/${id}`}>{id}</Link>);
   const mesmoDia = r.de.slice(0, 10) === r.ate.slice(0, 10);
   const soma = (l: any[], k: string) => l.reduce((s, x) => s + x[k], 0);
   const fiadoRecebido = soma(r.tipos.filter((t: any) => t.tipo === 'recebimento'), 'valor');
-  const formas: string[] = cx ? [...new Set(['dinheiro', ...Object.keys(cx.esperado ?? {}), ...Object.keys(cx.contagem ?? {})])] : [];
   const dado = (nome: string, v: ReactNode, dica?: ReactNode) => <div className="cartao dado"><span className="fraco">{nome}</span><b className="num">{v}</b>{dica && <span className="mini fraco">{dica}</span>}</div>;
   return (
     <div className="pilha relato">
@@ -34,17 +89,12 @@ export function RelatorioMovimento({ r, papel, depois }: { r: any; papel?: boole
         {dado('Conta de cliente recebida', reais(fiadoRecebido))}
         {dado('Cancelado', reais(soma(r.canceladas, 'total')), `${r.canceladas.length} ${r.canceladas.length === 1 ? 'venda' : 'vendas'}${r.recusadas ? `, mais ${r.recusadas} ${r.recusadas === 1 ? 'recusada' : 'recusadas'} antes de entrar` : ''}`)}
       </div>
-      {cx && <Parte titulo="Conferência da gaveta">
-        <table><thead><tr><th>Forma</th><th className="dir">No sistema</th>{cx.contagem && <><th className="dir">Contado</th><th className="dir">Diferença</th></>}</tr></thead><tbody>
-          {formas.filter((f) => !semContagem(f)).map((f) => { const e = cx.esperado?.[f] ?? 0; const n = cx.contagem?.[f]; const contou = n !== undefined || r.tipo === 'fechamento'; return <tr key={f}><td>{nomeForma(f)}{f === 'dinheiro' && <div className="mini fraco num">já com {reais(cx.abertura)} de troco da abertura</div>}</td><td className="dir num">{reais(e)}</td>{cx.contagem && <><td className="dir num">{contou ? reais(n ?? 0) : <span className="fraco">Não contado</span>}</td><td className="dir num">{contou && <Certo v={(n ?? 0) - e} />}</td></>}</tr>; })}
-        </tbody>{cx.contagem && cx.diferenca !== null && <tfoot><tr><td colSpan={3}>Diferença total</td><td className="dir num"><Certo v={cx.diferenca} /></td></tr></tfoot>}</table>
-        {cx.obs && <p style={{ padding: '10px 18px' }}>{cx.obs}</p>}
-      </Parte>}
-      {depois}
       {r.caixas && <Parte titulo="Caixas do dia" vazio={!r.caixas.length && 'Nenhum caixa foi aberto.'}><table><thead><tr><th>Quem</th><th>Abriu</th><th>Fechou</th><th className="dir">Troco</th><th className="dir">Diferença</th></tr></thead><tbody>{r.caixas.map((c: any) => <tr key={c.id}><td className="forte">{c.operador}{c.obs && <div className="mini fraco">{c.obs}</div>}</td><td className="num">{dataHoraBr(c.aberto_em)}</td><td className="num">{c.fechado_em ? dataHoraBr(c.fechado_em) : <span className="selo alerta">Ainda aberto</span>}</td><td className="dir num">{reais(c.abertura)}</td><td className="dir num">{c.fechado_em && <Certo v={c.diferenca ?? 0} />}</td></tr>)}</tbody></table></Parte>}
       <Parte titulo="Vendas a prazo" vazio={!r.prazo.length && 'Nenhuma venda a prazo.'}><table><thead><tr><th>Venda</th><th>Cliente</th><th>Vendedor</th><th>Vencimentos</th><th className="dir">A prazo</th></tr></thead><tbody>
         {r.prazo.map((v: any) => <tr key={v.id}><td><V id={v.id} /></td><td><b>{v.cliente}</b>{v.retirado_por && <div className="mini fraco">Retirado por {v.retirado_por}</div>}</td><td>{v.vendedor}{v.formas && <div className="mini fraco">{v.formas.split(',').map(nomeForma).join(' e ')}</div>}</td><td className="num">{v.parcelas.map((p: any) => <div key={p.parcela}>{dataBr(p.vencimento)}{v.parcelas.length > 1 && `: ${reais(p.valor)}`}</div>)}</td><td className="dir num forte">{reais(v.valor)}{v.valor < v.total && <div className="mini fraco">de {reais(v.total)}</div>}</td></tr>)}
       </tbody><tfoot><tr><td colSpan={4}>Total a prazo</td><td className="dir num">{reais(soma(r.prazo, 'valor'))}</td></tr></tfoot></table></Parte>
+      {r.precos && <Precos l={r.precos} V={V} />}
+      <Gaveta r={r} />
       <Parte titulo="Cancelamentos" vazio={!r.canceladas.length && 'Nenhuma venda cancelada.'}><table><thead><tr><th>Venda</th><th>Cancelada</th><th>Cliente e vendedor</th><th>Motivo</th><th className="dir">Valor</th></tr></thead><tbody>
         {r.canceladas.map((v: any) => <tr key={v.id}><td><V id={v.id} /></td><td className="num">{dataHoraBr(v.cancelada_em)}<div className="mini fraco">vendida {dataHoraBr(v.concluida_em)}</div></td><td>{v.cliente ?? 'Não identificado'}<div className="mini fraco">{v.vendedor}</div></td><td>{v.motivo}<div className="mini fraco">por {v.cancelou}{v.autorizou && v.autorizou !== v.cancelou && `, liberado por ${v.autorizou}`}</div></td><td className="dir num forte">{reais(v.total)}</td></tr>)}
       </tbody></table></Parte>
@@ -94,8 +144,8 @@ export function VerRelatorio({ caixa, conferencia, aoFechar, corrigir, aoConferi
   const q = useDados<any>(`/caixas/${alvo.replace(/(\d+)/, '$1/relatorio')}`, { manter: false });
   const r = q.data;
   return (
-    <Janela titulo={r ? tituloRelatorio(r) : 'Caixa'} tam="gg" aoFechar={aoFechar} rodape={r && <><button className="bt" onClick={() => imprimir(`caixa/${alvo}`)}><Printer size={16} />Resumo em cupom</button><button className="bt" onClick={() => imprimir(`fechamento/${alvo}`)}><Printer size={16} />Relatório completo (A4)</button></>}>
-      <Estado q={q}>{r && <div className="pilha"><p className="fraco">De {dataHoraBr(r.caixa.aberto_em)} até {dataHoraBr(r.ate)}. {r.tipo === 'parcial' && 'O caixa continuou aberto depois desta conferência.'}</p><RelatorioMovimento r={r} depois={corrigir && r.caixa.id && !r.caixa.fechado_em && <><VendasDoCaixa caixa={caixa} />{r.tipo === 'parcial' && r.caixa.contagem && <div className="linha entre"><span className="fraco">Corrigiu alguma venda? Este relatório é o da hora da contagem.</span><button className="bt" disabled={g.isPending} onClick={() => g.mutate(['POST', '/caixa/conferir', { contagem: r.caixa.contagem, obs: 'Conferido de novo depois de corrigir vendas' }])}>Conferir de novo com a mesma contagem</button></div>}</>} /></div>}</Estado>
+    <Janela titulo={r ? tituloRelatorio(r) : 'Caixa'} tam="gg" aoFechar={aoFechar} rodape={r && <><button className="bt" onClick={() => imprimir(`caixa/${alvo}`)}><Printer size={16} />Resumo em cupom</button><button className="bt" onClick={() => imprimir(`fechamento/${alvo}`)}><Printer size={16} />Relatório em A4</button></>}>
+      <Estado q={q}>{r && <div className="pilha"><p className="fraco">De {dataHoraBr(r.caixa.aberto_em)} até {dataHoraBr(r.ate)}. {r.tipo === 'parcial' && 'O caixa continuou aberto depois desta conferência.'}</p><RelatorioCaixa r={r} depois={corrigir && r.caixa.id && !r.caixa.fechado_em && <><VendasDoCaixa caixa={caixa} />{r.tipo === 'parcial' && r.caixa.contagem && <div className="linha entre"><span className="fraco">Corrigiu alguma venda? Este relatório é o da hora da contagem.</span><button className="bt" disabled={g.isPending} onClick={() => g.mutate(['POST', '/caixa/conferir', { contagem: r.caixa.contagem, obs: 'Conferido de novo depois de corrigir vendas' }])}>Conferir de novo com a mesma contagem</button></div>}</>} /></div>}</Estado>
     </Janela>
   );
 }

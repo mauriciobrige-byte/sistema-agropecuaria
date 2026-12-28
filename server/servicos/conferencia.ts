@@ -149,6 +149,7 @@ export function contar(c: Contexto, id: number, contado: number) {
   });
 }
 
+const motivosDe = (bd: Banco, id: number) => bd.todos('SELECT m.*, u.nome AS usuario FROM conferencia_motivos m LEFT JOIN usuarios u ON u.id = m.usuario_id WHERE m.conferencia_id = ? ORDER BY m.id DESC', id);
 /** O que mudou o saldo desde a contagem anterior e merece atenção. */
 export function detalhe(c: Contexto, id: number) {
   const bd = c.bd;
@@ -163,7 +164,7 @@ export function detalhe(c: Contexto, id: number) {
   const vendido = bd.valor(`SELECT COALESCE(-SUM(quantidade),0) FROM movimentos WHERE produto_id = ? AND quando > ? AND tipo = 'venda'`, x.produto_id, desde);
   const entrou = bd.valor(`SELECT COALESCE(SUM(quantidade),0) FROM movimentos WHERE produto_id = ? AND quando > ? AND tipo IN ('compra','abertura') AND quantidade > 0`, x.produto_id, desde);
   if (!c.pode('produtos.ver_custo')) { x.valor = null; for (const l of [...contagens, ...anteriores]) delete l.custo4; }
-  return { ...x, contagens, anteriores, desde, pistas, vendido, entrou, pode_decidir: !contouEHaOutra(c, contagens) };
+  return { ...x, motivos: motivosDe(bd, id), contagens, anteriores, desde, pistas, vendido, entrou, pode_decidir: !contouEHaOutra(c, contagens) };
 }
 const contouEHaOutra = (c: Contexto, contagens: Linha[]) => contagens.some((k) => k.usuario_id === c.usuario.id) && haOutra(c.bd, 'estoque.divergencias', c.usuario.id);
 
@@ -237,8 +238,8 @@ export function contagensDoDia(c: Contexto, dia: string) {
   if (!ve) c.exigir('estoque.inventario');
   const custo = ve && c.pode('produtos.ver_custo');
   const linhas = c.bd.todos(`SELECT t.*, p.nome, p.codigo, p.unidade, p.custo4 AS custo_hoje, p.preco, u.nome AS contou FROM (
-      SELECT k.produto_id, k.contado, k.sistema, k.quando, k.usuario_id, k.custo4, x.status, x.causa, 'conferencia' AS origem FROM conferencia_contagens k JOIN conferencias x ON x.id = k.conferencia_id WHERE k.quando BETWEEN ? AND ?
-      UNION ALL SELECT i.produto_id, i.contado, i.sistema, i.contado_em, i.usuario_id, NULL, CASE v.status WHEN 'aberto' THEN 'inventario' ELSE 'acertado' END, NULL, 'inventario' FROM inventario_itens i JOIN inventarios v ON v.id = i.inventario_id WHERE i.contado_em BETWEEN ? AND ?
+      SELECT k.produto_id, k.contado, k.sistema, k.quando, k.usuario_id, k.custo4, x.status, x.causa, x.id AS conferencia_id, 'conferencia' AS origem FROM conferencia_contagens k JOIN conferencias x ON x.id = k.conferencia_id WHERE k.quando BETWEEN ? AND ?
+      UNION ALL SELECT i.produto_id, i.contado, i.sistema, i.contado_em, i.usuario_id, NULL, CASE v.status WHEN 'aberto' THEN 'inventario' ELSE 'acertado' END, NULL, NULL, 'inventario' FROM inventario_itens i JOIN inventarios v ON v.id = i.inventario_id WHERE i.contado_em BETWEEN ? AND ?
     ) t JOIN produtos p ON p.id = t.produto_id LEFT JOIN usuarios u ON u.id = t.usuario_id ${ve ? '' : `WHERE t.usuario_id = ${c.usuario.id}`} ORDER BY t.quando`, dia, `${dia} 23:59:59`, dia, `${dia} 23:59:59`);
   // Fica a última contagem de cada produto. A quantidade de vezes mostra que houve segunda contagem.
   const porProduto = new Map<number, Linha>();
@@ -250,7 +251,7 @@ export function contagensDoDia(c: Contexto, dia: string) {
     if (l.status === 'recontar') return { ...base, contado: null, situacao: 'recontar' };
     const dif = l.contado - l.sistema;
     const situacao = dif === 0 ? 'certo' : l.status === 'conferido' ? 'pesagem' : l.status === 'acertado' ? 'acertado' : l.status === 'mantido' ? 'mantido' : l.status === 'inventario' ? 'inventario' : 'analise';
-    return { ...base, sistema: l.sistema, diferenca: dif, valor: custo ? custoTotal((l.custo4 ?? l.custo_hoje) || l.preco * 100, dif) : null, situacao, causa: l.causa ? CAUSAS[l.causa as Causa] : null };
+    return { ...base, sistema: l.sistema, diferenca: dif, valor: custo ? custoTotal((l.custo4 ?? l.custo_hoje) || l.preco * 100, dif) : null, situacao, causa: l.causa ? CAUSAS[l.causa as Causa] : null, conferencia_id: l.conferencia_id, motivo: dif && l.conferencia_id ? motivosDe(c.bd, l.conferencia_id)[0] ?? null : null };
   });
   if (!ve) return { dia, ve, custo, itens: itens.reverse(), resumo: null };
   const com = itens.filter((i) => i.diferenca && i.situacao !== 'pesagem');

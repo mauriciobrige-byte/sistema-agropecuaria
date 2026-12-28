@@ -103,6 +103,10 @@ Quem não tem a permissão "Aceitar no caixa as vendas dos vendedores" só **env
 
 A contagem é às cegas: o valor esperado só aparece depois. Cada conferência fica guardada como estava.
 
+**Relatório do caixa:** traz só o que a operadora confere: cada categoria com **Bateu / Não bateu** para marcar, as vendas em boleto ou carteira (para quem e quanto), o que foi vendido acima ou abaixo do preço e para quem, e os suprimentos e sangrias com o motivo. Sai em cupom ou A4.
+
+**Vender sem caixa aberto:** se ninguém estiver com o caixa aberto, a venda vale na hora e entra no próximo caixa que abrir. Quem abre vê o aviso e o valor.
+
 **Venda aceita errada:** faça o **Fechamento parcial** no caixa. Abaixo da conferência aparecem as vendas do caixa, com **Trocar pagamento** e **Cancelar**, com ou sem nota emitida. A nota é cancelada junto e, na troca, sai outra. Se a SEFAZ não aceitar mais o cancelamento, a venda é corrigida e a nota fica marcada em Emissão de notas, para o contador.
 
 **Boleto e carteira:** toda venda a prazo gera o boleto de cada parcela e manda para o Asaas. O cliente precisa ter CPF ou CNPJ.
@@ -117,9 +121,21 @@ A contagem é às cegas: o valor esperado só aparece depois. Cada conferência 
 
 **Tela inicial:** logomarca da loja e o que mudou nos produtos. Os números ficam em **Relatório individual**.
 
-**Relatório do fim do dia:** em **Fechamento do dia** (loja inteira) ou no próprio caixa. Traz vendas por forma e por vendedor, vendas a prazo com vencimentos, contas recebidas, cancelamentos, devoluções, trocas de vendedor, sangrias, conferência da gaveta e cada lançamento. Venda a prazo aparece, mas não conta como dinheiro na gaveta.
+**Relatório do fim do dia:** em **Fechamento do dia**, a loja inteira com todos os detalhes: vendas por forma e por vendedor, vendas a prazo com vencimentos, contas recebidas, cancelamentos, devoluções, trocas, sangrias e cada lançamento.
 
 **Cancelamentos:** o motivo é obrigatório. O relatório usa o dia do cancelamento, não o da venda, e mostra quem cancelou e quem autorizou.
+
+## Limite de crédito
+
+Em **Clientes, Limite de crédito**, o sistema olha os últimos 12 meses de cada cliente (contas em dia, atraso médio, o que está vencido e quanto compra por mês) e sugere liberar mais, reduzir ou retirar todo o limite, sempre com o motivo. Você marca e aplica. Em Configurações, Prazo e taxas, dá para deixar o sistema mudar sozinho. Depois de uma mudança, só há novo aumento ou redução 30 dias depois; retirar por atraso grave vale a qualquer hora.
+
+## Conciliação bancária
+
+Baixe o extrato no banco (OFX de preferência, ou CSV) e importe em **Conciliação bancária**. O sistema casa cada linha com Pix, cartões, contas recebidas e pagas. O que é único você confirma de uma vez; o resto, escolhe. Dá para baixar uma conta em aberto, lançar uma tarifa ou ignorar. A última aba mostra o que está no sistema e não apareceu no banco. Importar o mesmo extrato de novo não duplica.
+
+## Inteligência artificial (opcional, paga por uso)
+
+Serve para ler a **foto da nota de entrada** e avaliar o **motivo das diferenças de estoque**. Cadastre a chave da Anthropic em **Configurações, Inteligência artificial**. Sem a chave, a foto fica desligada e o motivo é avaliado por regras do próprio sistema. Nada é gravado sem alguém conferir. As fotos e os números do produto são enviados para fora da loja.
 
 ## Importar e exportar
 
@@ -154,6 +170,7 @@ Em **Estoque > Conferência**, o sistema monta todo dia uma lista curta (10 prod
 - **Entram primeiro:** diferença grande ou repetida nas últimas contagens, saldo negativo, muitos ajustes manuais, nunca contados e tempo vencido (30, 60 ou 120 dias, conforme o valor que o produto movimenta). Um em cada cinco é sorteado, para ninguém prever a lista.
 - **Contagem às cegas:** a tela não mostra o saldo nem diz se bateu. Diferença grande pede uma segunda contagem, por outra pessoa.
 - **Contagem do dia:** no menu **Contagem do dia** dá para lançar qualquer produto, mesmo fora da lista, e ver sistema, contado e diferença de cada um. **Baixar PDF** gera a folha do dia para anexar no grupo da loja. Só quem tem a permissão de ver diferenças vê a diferença e gera o PDF. Produto que espera a segunda contagem aparece sem os números, para não influenciar quem vai contar. Os valores em R$ só entram se você marcar.
+- **Motivo da diferença:** quem confere escreve o que aconteceu e o sistema diz se combina com os números, se falta confirmar ou se não combina.
 - **Decisão separada:** nada muda no estoque até alguém com a permissão "Ver diferenças das contagens e acertar o estoque" analisar e escolher a causa. Quem contou não decide, a não ser que só exista essa pessoa com a permissão.
 - **Resultados:** quanto do estoque está certo, quanto faltou e sobrou, causas e produtos que mais erram.
 
@@ -242,7 +259,7 @@ npm run senha -- 101 novaSenha
 - Ler a balança por cabo: funciona com etiqueta de balança ou peso digitado.
 - Buscar sozinho na SEFAZ as notas emitidas contra o CNPJ da loja: o XML vem do fornecedor.
 - Desfazer sozinho a baixa de um boleto estornado no Asaas: isso é raro e precisa ser conferido lá.
-- Conciliar extrato bancário, emitir MDF-e ou NFS-e, gerar SPED.
+- Buscar o extrato sozinho no banco (o arquivo OFX ou CSV é importado à mão), emitir MDF-e ou NFS-e, gerar SPED.
 - Enviar dados ao SIPEAGRO: o livro de controlados reúne as informações para o responsável técnico.
 
 As regras de receita (quais produtos exigem, validade, retenção) são configuráveis e precisam ser confirmadas com o responsável técnico e o órgão de defesa agropecuária do estado.

@@ -3,7 +3,7 @@ import { cnpjValido, limpaDoc } from '../../shared/documentos.ts';
 import { type Ajustes, nomePermissao, permissoesDe, TODAS_PERMISSOES } from '../../shared/permissoes.ts';
 import { cifrar, confere, criarPasse, criarSessao, entrar, montarUsuario, proximoCodigo, quemPodeAutorizar, SQL_USUARIO, sair, validarPin, validarSenha } from '../autenticacao.ts';
 import { COOKIE, type Rotas } from '../app.ts';
-import { CONFIG_PADRAO, gravarConfig, lerConfig } from '../config.ts';
+import { CONFIG_PADRAO, gravarConfig, lerConfig, lerNota } from '../config.ts';
 import { popularDemo } from '../demo.ts';
 import { agora, type Contexto, Erro, naoAchou, type Usuario } from '../nucleo.ts';
 import { definirMeta, metaDe } from '../servicos/metas.ts';
@@ -13,7 +13,7 @@ const publico = (u: Usuario) => ({ id: u.id, nome: u.nome, codigo: u.codigo, per
 const codigo = z.number().int().min(1, 'use de 1 a 6 números').max(999_999, 'use de 1 a 6 números');
 const senha = z.string().max(200);
 
-export function rotasAcesso({ app, bd, rota }: Rotas) {
+export function rotasAcesso({ app, bd, rota, ia }: Rotas) {
   const cookie = { path: '/', httpOnly: true, sameSite: 'strict' as const, secure: process.env.HTTPS === '1' };
   /** Quem entrou por HTTPS recebe um acesso que só viaja por HTTPS. Na rede da loja, sem HTTPS, continua como antes. */
   const cookieDe = (req: { protocol: string }) => ({ ...cookie, secure: cookie.secure || req.protocol === 'https' });
@@ -57,7 +57,7 @@ export function rotasAcesso({ app, bd, rota }: Rotas) {
     return {
       ...publico(c.usuario),
       config: {
-        pix_automatico: pix.modo !== 'manual', empresa, vendas: { pix_chave: v.pix_chave, mensagem_cupom: v.mensagem_cupom, aceite_caixa: v.aceite_caixa }, boletos: { provedor: b.provedor, ambiente: b.ambiente },
+        pix_automatico: pix.modo !== 'manual', loja_ficticia: !!lerNota(bd, 'loja_ficticia'), le_foto: ia.modo, empresa, vendas: { pix_chave: v.pix_chave, mensagem_cupom: v.mensagem_cupom, aceite_caixa: v.aceite_caixa }, boletos: { provedor: b.provedor, ambiente: b.ambiente },
         fiscal: { provedor: f.provedor, ambiente: f.ambiente, emitir_nfce_auto: f.emitir_nfce_auto, serie_nfce: f.serie_nfce, serie_nfe: f.serie_nfe, configurado: f.provedor === 'simulado' || !!f.token },
       },
     };

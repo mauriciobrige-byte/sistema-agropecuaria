@@ -1,4 +1,4 @@
-import { Download, FileUp, Plus, Receipt, Trash2 } from 'lucide-react';
+import { Camera, Download, FileUp, ImageUp, Plus, Receipt, Trash2, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { formataDoc, lerChave } from '../../../shared/documentos.ts';
@@ -7,6 +7,7 @@ import { type Embalagem, UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/
 import { avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, Janela, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { CampoChave, type Parc, Parcelas } from '../componentes/documentos.tsx';
 import { api, consulta, pegar } from '../lib/api.ts';
+import { usePode, useSessao } from '../lib/sessao.tsx';
 
 export function Compras() {
   const [t, setT] = useState('');
@@ -84,7 +85,20 @@ type It = { k: number; codigo: string | null; nomeNota: string; produto: any; no
 let seq = 0;
 const vazio = (): It => ({ k: ++seq, codigo: null, nomeNota: '', produto: null, novo: null, quantidade: 1000, fator: 1000, valor: null, acrescimo: 0, desconto: 0, lote: null, validade: null, preco: null });
 
+/** Foto de celular tem vários megas: 2.000 pontos bastam para ler a nota e o envio fica rápido. */
+async function encolher(f: File): Promise<string> {
+  const b = await createImageBitmap(f, { imageOrientation: 'from-image' });
+  const k = Math.min(1, 2000 / Math.max(b.width, b.height));
+  const t = document.createElement('canvas');
+  t.width = Math.round(b.width * k); t.height = Math.round(b.height * k);
+  const x = t.getContext('2d')!;
+  x.fillStyle = '#fff'; x.fillRect(0, 0, t.width, t.height); x.drawImage(b, 0, 0, t.width, t.height);
+  return t.toDataURL('image/jpeg', 0.88);
+}
+
 export function NovaCompra() {
+  const { eu } = useSessao();
+  const pode = usePode();
   const nav = useNavigate();
   const cats = useDados<any[]>('/categorias');
   const fis = useDados<any[]>('/perfis-fiscais');
@@ -95,18 +109,30 @@ export function NovaCompra() {
   const g = useGravar('Mercadoria lançada no estoque.', () => nav('/compras'));
   const mudar = (k: number, x: Partial<It>) => setItens((l) => l.map((i) => (i.k === k ? { ...i, ...x } : i)));
 
+  const receber = (r: any, xml: string | null) => {
+    setN({ ...r, xml, manual: !!r.foto });
+    setParc(r.parcelas);
+    setItens(r.itens.map((i: any) => ({
+      k: ++seq, codigo: i.codigo, nomeNota: i.nome, produto: i.produto, quantidade: i.quantidade, fator: i.fator, valor: i.valor, acrescimo: i.acrescimo, desconto: i.desconto, lote: i.lote, validade: i.validade, preco: null, varios: i.varios_lotes,
+      novo: i.produto ? null : { nome: i.nome.replace(/\s+/g, ' ').trim(), ean: i.ean, unidade: (UNIDADES as readonly string[]).includes(i.unidade) ? i.unidade : 'UN', ncm: /^\d{8}$/.test(i.ncm) ? i.ncm : null, cest: i.cest, origem: i.origem, categoria_id: null, perfil_fiscal_id: fis.data?.[0]?.id ?? null, controla_lote: !!i.lote, preco: 0 },
+    })));
+  };
+  const [fotos, setFotos] = useState<string[]>([]);
+  const juntar = async (fs: FileList | null) => {
+    if (!fs?.length) return;
+    try { const novas = await Promise.all([...fs].map(encolher)); setFotos((l) => [...l, ...novas].slice(0, 6)); } catch { avisarErro('Não consegui abrir esta foto. Use JPG ou PNG.'); }
+  };
+  const lerFotos = async () => {
+    setIndo(true);
+    try { const r = await api('POST', '/compras/ler-foto', { imagens: fotos }); receber(r, r.xml); setFotos([]); } catch (e) { avisarErro(e); } finally { setIndo(false); }
+  };
   const ler = async (f?: File) => {
     if (!f) return;
     setIndo(true);
     try {
       const xml = await f.text();
       const r = await api('POST', '/compras/ler-xml', { xml });
-      setN({ ...r, xml });
-      setParc(r.parcelas);
-      setItens(r.itens.map((i: any) => ({
-        k: ++seq, codigo: i.codigo, nomeNota: i.nome, produto: i.produto, quantidade: i.quantidade, fator: i.fator, valor: i.valor, acrescimo: i.acrescimo, desconto: i.desconto, lote: i.lote, validade: i.validade, preco: null, varios: i.varios_lotes,
-        novo: i.produto ? null : { nome: i.nome.replace(/\s+/g, ' ').trim(), ean: i.ean, unidade: (UNIDADES as readonly string[]).includes(i.unidade) ? i.unidade : 'UN', ncm: /^\d{8}$/.test(i.ncm) ? i.ncm : null, cest: i.cest, origem: i.origem, categoria_id: null, perfil_fiscal_id: fis.data?.[0]?.id ?? null, controla_lote: !!i.lote, preco: 0 },
-      })));
+      receber(r, xml);
     } catch (e) { avisarErro(e); } finally { setIndo(false); }
   };
   if (!n) return (
@@ -114,6 +140,10 @@ export function NovaCompra() {
       <div className="grade dois">
         <Cartao titulo="Com o XML da nota"><div className="pilha"><p>Peça ao fornecedor o arquivo XML (vem no e-mail junto com o DANFE). O sistema lê produtos, lotes, custos e boletos.</p>
           <label className="vazio" style={{ border: '2px dashed var(--linha2)', borderRadius: 12, cursor: 'pointer' }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void ler(e.dataTransfer.files[0]); }}><FileUp size={30} /><b>{indo ? 'Lendo…' : 'Clique para escolher ou arraste o XML aqui'}</b><input type="file" accept=".xml,text/xml" hidden onChange={(e) => void ler(e.target.files?.[0])} /></label></div></Cartao>
+        <Cartao titulo="Com a foto da nota"><div className="pilha">{eu.config.le_foto === 'nenhum' ? <><p>Tire a foto da nota e o sistema preenche fornecedor, produtos, quantidades e valores para você conferir.</p><Faixa>Para ligar, cadastre a chave da inteligência artificial {pode('config.gerir') ? <Link to="/configuracoes?aba=ia">em Configurações</Link> : 'em Configurações (peça ao dono)'}.</Faixa></> : <>
+          <p>Tire a foto de cima, com luz e a folha inteira. Nota com mais de uma página: mande todas.</p>
+          {fotos.length > 0 && <div className="linha">{fotos.map((f, k) => <div key={k} style={{ position: 'relative' }}><img src={f} alt={`Página ${k + 1}`} style={{ height: 110, borderRadius: 8, border: '1px solid var(--linha)' }} /><button className="bt p" style={{ position: 'absolute', top: 4, right: 4 }} aria-label={`Tirar página ${k + 1}`} onClick={() => setFotos(fotos.filter((_, i) => i !== k))}><X size={14} /></button></div>)}</div>}
+          <div className="linha">{fotos.length < 6 && <><label className="bt" style={{ cursor: 'pointer' }}><Camera size={16} />Tirar foto<input type="file" accept="image/*" capture="environment" hidden disabled={indo} onChange={(e) => { void juntar(e.target.files); }} /></label><label className="bt" style={{ cursor: 'pointer' }}><ImageUp size={16} />Escolher fotos<input type="file" accept="image/jpeg,image/png,image/webp" multiple hidden disabled={indo} onChange={(e) => { void juntar(e.target.files); }} /></label></>}{fotos.length > 0 && <button className="bt pri" disabled={indo} onClick={() => void lerFotos()}>{indo ? 'Lendo a nota…' : 'Ler a nota'}</button>}</div></>}</div></Cartao>
         <Cartao titulo="Sem XML"><div className="pilha"><p>Para compras de produtor rural, ferragens da esquina ou qualquer entrada sem nota eletrônica.</p><button className="bt" onClick={() => { setN({ manual: true, fornecedor: { id: null, nome: '' }, numero: '', serie: '', chave: '', emissao: hojeIso(), avisos: [], frete: 0 }); setItens([vazio()]); }}>Lançar à mão</button></div></Cartao>
       </div>
     </Pagina>
@@ -135,9 +165,9 @@ export function NovaCompra() {
     }]);
   };
   return (
-    <Pagina titulo={n.manual ? 'Nota sem XML' : `Nota ${n.numero} de ${n.fornecedor.nome}`} sub={!n.manual && `CNPJ ${formataDoc(n.fornecedor.doc)}, emitida em ${dataBr(n.emissao)}`} acoes={<button className="bt" onClick={() => { setN(null); setItens([]); setParc([]); }}>Escolher outra</button>}>
+    <Pagina titulo={n.foto ? 'Nota lida pela foto' : n.manual ? 'Nota sem XML' : `Nota ${n.numero} de ${n.fornecedor.nome}`} sub={!n.manual && `CNPJ ${formataDoc(n.fornecedor.doc)}, emitida em ${dataBr(n.emissao)}`} acoes={<button className="bt" onClick={() => { setN(null); setItens([]); setParc([]); }}>Escolher outra</button>}>
       {n.avisos.map((a: string) => <Faixa key={a} tipo="alerta">{a}</Faixa>)}
-      {n.manual && <Cartao><div className="form"><CampoChave rotulo="Chave de acesso (se tiver nota)" valor={n.chave} dica="Os 44 números do DANFE. Número, série e fornecedor entram sozinhos." aoMudar={(chave) => void pelaChave(n, chave, setN)} /><Campo rotulo="Fornecedor" classe="c6"><Escolher url="/fornecedores" placeholder="Buscar ou digitar um novo abaixo" valor={n.fornecedor.id ? n.fornecedor.nome : null} aoEscolher={(x) => setN({ ...n, fornecedor: x ? { id: x.id, nome: x.nome } : { id: null, nome: '' } })} /></Campo>{!n.fornecedor.id && <Campo rotulo="Ou nome do novo fornecedor" classe="c6"><Texto valor={n.fornecedor.nome} aoMudar={(nome) => setN({ ...n, fornecedor: { id: null, nome } })} /></Campo>}<Campo rotulo="Número da nota ou recibo" classe="c4"><Texto valor={n.numero} aoMudar={(numero) => setN({ ...n, numero })} /></Campo><Campo rotulo="Data" classe="c4"><Texto type="date" valor={n.emissao} aoMudar={(emissao) => setN({ ...n, emissao })} /></Campo><Campo rotulo="Frete pago à parte" classe="c4" dica="Entra no custo dos produtos"><Numero valor={n.frete} aoMudar={(v) => setN({ ...n, frete: v ?? 0 })} /></Campo></div></Cartao>}
+      {n.manual && <Cartao><div className="form"><CampoChave rotulo="Chave de acesso (se tiver nota)" valor={n.chave} dica="Os 44 números do DANFE. Número, série e fornecedor entram sozinhos." aoMudar={(chave) => void pelaChave(n, chave, setN)} /><Campo rotulo="Fornecedor" classe="c6"><Escolher url="/fornecedores" placeholder="Buscar ou digitar um novo abaixo" valor={n.fornecedor.id ? n.fornecedor.nome : null} aoEscolher={(x) => setN({ ...n, fornecedor: x ? { id: x.id, nome: x.nome } : { id: null, nome: '' } })} /></Campo>{!n.fornecedor.id && <Campo rotulo="Ou nome do novo fornecedor" classe="c6"><Texto valor={n.fornecedor.nome} aoMudar={(nome) => setN({ ...n, fornecedor: { ...n.fornecedor, id: null, nome } })} /></Campo>}<Campo rotulo="Número da nota ou recibo" classe="c4"><Texto valor={n.numero} aoMudar={(numero) => setN({ ...n, numero })} /></Campo><Campo rotulo="Data" classe="c4"><Texto type="date" valor={n.emissao} aoMudar={(emissao) => setN({ ...n, emissao })} /></Campo><Campo rotulo="Frete pago à parte" classe="c4" dica="Entra no custo dos produtos"><Numero valor={n.frete} aoMudar={(v) => setN({ ...n, frete: v ?? 0 })} /></Campo></div></Cartao>}
       {itens.map((i, k) => {
         const c = custo4(i, k);
         const un = i.produto?.unidade ?? i.novo?.unidade ?? 'UN';

@@ -1,3 +1,5 @@
+import { IA } from './servicos/ia.ts';
+import { rotasConciliacao } from './rotas/conciliacao.ts';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import cookie from '@fastify/cookie';
@@ -29,6 +31,7 @@ export type Rotas = {
   fiscal: Fiscal;
   boletos: Boletos;
   pix: Pix;
+  ia: IA;
   /** Rota autenticada. Sem `permissao` = qualquer usuário logado (use `null` para deixar isso explícito). */
   rota: <S extends ZodType>(metodo: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, permissao: Permissao | null, fn: (r: Req<z.infer<S>>) => unknown, esquema?: S) => void;
 };
@@ -37,7 +40,7 @@ export const COOKIE = 'sessao';
 /** Onde vale o passe de quem vende com o próprio código no computador de outra pessoa. */
 const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /vendedores', 'GET /pix', 'POST /pix/cobrar', 'GET /pix/cobrancas/:id', 'POST /pix/cobrancas/:id/simular', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id', 'GET /avisos', 'GET /chat', 'GET /chat/:id', 'GET /chat/pessoa/:id', 'POST /chat/pessoa/:id', 'POST /chat/pessoa/:id/visto', 'POST /chat', 'POST /chat/:id/visto']);
 
-export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Boletos; pix?: Pix; log?: boolean } = {}) {
+export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Boletos; pix?: Pix; ia?: IA; log?: boolean } = {}) {
   const app = Fastify({ logger: op.log ? { level: 'warn' } : false, bodyLimit: 15 * 1024 * 1024, 
     // Quem repassa o acesso de fora da loja (como o Tailscale) roda neste mesmo computador: só dele se aceita saber o endereço e o HTTPS de origem.
     trustProxy: process.env.PROXY === '1' ? true : 'loopback' });
@@ -45,6 +48,7 @@ export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Bolet
   const fiscal = op.fiscal ?? new Fiscal(bd);
   const boletos = op.boletos ?? new Boletos(bd);
   const pix = op.pix ?? new Pix(bd);
+  const ia = op.ia ?? new IA(bd);
 
   app.addHook('onSend', async (_req, res) => {
     res.header('x-content-type-options', 'nosniff').header('x-frame-options', 'DENY').header('referrer-policy', 'same-origin')
@@ -86,8 +90,8 @@ export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Bolet
       },
     });
   };
-  const r: Rotas = { app, bd, fiscal, boletos, pix, rota };
-  for (const registrar of [rotasAcesso, rotasCadastros, rotasEstoque, rotasVendas, rotasFinanceiro, rotasBoletos, rotasFiscal, rotasGestao, rotasSeguranca]) registrar(r);
+  const r: Rotas = { app, bd, fiscal, boletos, pix, ia, rota };
+  for (const registrar of [rotasAcesso, rotasCadastros, rotasEstoque, rotasVendas, rotasFinanceiro, rotasBoletos, rotasFiscal, rotasGestao, rotasSeguranca, rotasConciliacao]) registrar(r);
 
   const dist = fileURLToPath(new URL('../dist', import.meta.url));
   if (existsSync(dist)) await app.register(estatico, { root: dist });

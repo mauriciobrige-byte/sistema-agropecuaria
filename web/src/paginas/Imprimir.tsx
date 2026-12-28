@@ -6,7 +6,7 @@ import { dataBr, dataHoraBr, numero2, qtd, reais } from '../../../shared/numeros
 import { comoVendido, nomeForma, precoVenda } from '../../../shared/regras.ts';
 import { Campo, Carregando, Lista, Numero, useDados, Vazio } from '../componentes/base.tsx';
 import { useSessao } from '../lib/sessao.tsx';
-import { RelatorioMovimento, TIPO_MOV, tituloRelatorio } from './Fechamento.tsx';
+import { categorias, RelatorioCaixa, RelatorioMovimento, tituloRelatorio } from './Fechamento.tsx';
 
 /** Chama a impressora assim que o conteúdo estiver pronto. */
 function Folha({ pronto, tipo, children }: { pronto: boolean; tipo: 'cupom' | 'a4'; children: ReactNode }) {
@@ -82,11 +82,10 @@ function CaixaImp() {
   const r = useDados<any>(alvoCaixa(id, ps)).data;
   const c = r?.caixa;
   return <Folha pronto={!!r} tipo="cupom">{r && <><Topo /><hr /><div className="c forte">{tituloRelatorio(r).toUpperCase()}</div><div>Abertura {dataHoraBr(c.aberto_em)}</div><div>{r.tipo === 'fechamento' ? 'Fechamento' : 'Conferido'} {dataHoraBr(r.ate)}</div><hr />
-    <Par c="tot" a={`${r.vendas.n} vendas`} b={numero2(r.vendas.total)} />{r.formas.map((f: any) => <Par key={f.forma} a={nomeForma(f.forma)} b={numero2(f.valor)} />)}<hr />
-    <Par a="Fundo de troco" b={numero2(c.abertura)} />{r.tipos.map((t: any) => <Par key={t.tipo + t.forma} a={`${TIPO_MOV[t.tipo] ?? t.tipo} (${nomeForma(t.forma).toLowerCase()})`} b={numero2(t.valor)} />)}
-    {c.contagem && <><hr /><div className="forte">Contagem</div>{Object.entries(c.contagem).map(([f, v]) => <Par key={f} a={nomeForma(f)} b={`${numero2(v as number)} de ${numero2(c.esperado?.[f] ?? 0)}`} />)}{c.diferenca !== null && <Par c="tot" a="Diferença" b={numero2(c.diferenca)} />}</>}
-    {r.prazo.length > 0 && <><hr /><div className="forte">Vendas a prazo</div>{r.prazo.map((v: any) => <Par key={v.id} a={`${v.id} ${v.cliente}`} b={numero2(v.valor)} />)}</>}
-    {r.canceladas.length > 0 && <><hr /><div className="forte">Cancelamentos</div>{r.canceladas.map((v: any) => <div key={v.id}><Par a={`${v.id} ${v.cancelou}`} b={numero2(v.total)} /><div>{v.motivo}</div></div>)}</>}
+    <div className="forte">FECHAMENTO POR CATEGORIA</div>{categorias(r).map((x) => { const k = r.checklist?.find((y: any) => y.forma === x.forma); return <div key={x.forma} style={{ marginBottom: 4 }}><Par c="forte" a={nomeForma(x.forma)} b={numero2(x.sistema)} />{x.contado !== undefined && <Par a="  Contado" b={`${numero2(x.contado)}${x.contado === x.sistema ? '' : ` (${x.contado > x.sistema ? '+' : ''}${numero2(x.contado - x.sistema)})`}`} />}<div>{k ? (k.bateu ? `[X] Bateu${k.obs ? `: ${k.obs}` : ''}` : `[X] Não bateu: ${k.obs}`) : '[  ] Bateu   [  ] Não bateu'}</div></div>; })}
+    <hr /><div className="forte">BOLETO E CARTEIRA</div>{r.prazo.length ? <>{r.prazo.map((v: any) => <Par key={v.id} a={`${v.id} ${v.cliente}${v.formas ? ` (${v.formas.split(',').map(nomeForma).join(' e ').toLowerCase()})` : ''}`} b={numero2(v.valor)} />)}<Par c="forte" a="Total" b={numero2(r.prazo.reduce((s: number, v: any) => s + v.valor, 0))} /></> : <div>Nenhuma venda.</div>}
+    {r.precos && ([['VENDIDOS ABAIXO DO PREÇO', (x: any) => x.diferenca < 0], ['VENDIDOS ACIMA DO PREÇO', (x: any) => x.diferenca > 0]] as const).map(([t, f]) => <div key={t}><hr /><div className="forte">{t}</div>{r.precos.some(f) ? r.precos.filter(f).map((x: any, i: number) => <div key={i} style={{ marginBottom: 3 }}><div>{x.nome}, {qtd(x.quantidade)} {x.unidade}</div><Par a={`${numero2(x.tabela)} por ${numero2(x.cobrado)}`} b={`${x.diferenca > 0 ? '+' : ''}${numero2(x.diferenca)}`} /><div>{x.cliente ?? 'Cliente não identificado'}</div></div>) : <div>Nenhum.</div>}</div>)}
+    <hr /><div className="forte">SUPRIMENTOS E SANGRIAS</div>{r.entradas.some((m: any) => m.tipo === 'sangria' || m.tipo === 'suprimento') ? r.entradas.filter((m: any) => m.tipo === 'sangria' || m.tipo === 'suprimento').map((m: any) => <div key={m.id}><Par a={`${m.quando.slice(11, 16)} ${m.tipo === 'sangria' ? 'Sangria' : 'Suprimento'}`} b={numero2(m.valor)} /><div>{m.obs}</div></div>) : <div>Nenhum.</div>}
     {c.obs && <><hr /><div>{c.obs}</div></>}<div className="c" style={{ marginTop: 34, borderTop: '1px solid #000' }}>{c.operador}</div></>}</Folha>;
 }
 /** Relatório completo em A4: de um caixa ou do dia inteiro. */
@@ -94,7 +93,7 @@ function FechamentoImp({ dia }: { dia?: boolean }) {
   const { id } = useParams();
   const [ps] = useSearchParams();
   const r = useDados<any>(dia ? `/fechamento-do-dia?dia=${id}` : alvoCaixa(id, ps)).data;
-  return <Folha pronto={!!r} tipo="a4">{r && <div className="pilha"><Topo /><div className="linha entre"><h2>{tituloRelatorio(r)}</h2><span>{dia ? `Emitido em ${dataHoraBr(r.emitido)}` : `${dataHoraBr(r.caixa.aberto_em)} a ${dataHoraBr(r.ate)}`}</span></div><RelatorioMovimento r={r} papel /><div className="linha entre" style={{ marginTop: 40 }}><span style={{ borderTop: '1px solid #000', width: 240, textAlign: 'center' }}>{r.caixa?.operador ?? 'Caixa'}</span><span style={{ borderTop: '1px solid #000', width: 240, textAlign: 'center' }}>Conferido por</span></div></div>}</Folha>;
+  return <Folha pronto={!!r} tipo="a4">{r && <div className="pilha"><Topo /><div className="linha entre"><h2>{tituloRelatorio(r)}</h2><span>{dia ? `Emitido em ${dataHoraBr(r.emitido)}` : `${dataHoraBr(r.caixa.aberto_em)} a ${dataHoraBr(r.ate)}`}</span></div>{dia ? <RelatorioMovimento r={r} papel /> : <RelatorioCaixa r={r} papel />}<div className="linha entre" style={{ marginTop: 40 }}><span style={{ borderTop: '1px solid #000', width: 240, textAlign: 'center' }}>{r.caixa?.operador ?? 'Caixa'}</span><span style={{ borderTop: '1px solid #000', width: 240, textAlign: 'center' }}>Conferido por</span></div></div>}</Folha>;
 }
 
 function ConferenciaImp() {

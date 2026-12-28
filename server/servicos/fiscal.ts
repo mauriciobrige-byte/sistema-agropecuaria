@@ -276,6 +276,12 @@ export class Focus implements Provedor {
     const { http, j } = await this.chamar('POST', `/v2/${d.modelo === '65' ? 'nfce' : 'nfe'}/inutilizacao`, { cnpj: d.cnpj, serie: d.serie, numero_inicial: d.inicial, numero_final: d.final, justificativa: d.justificativa });
     return { ok: j.status === 'autorizado', mensagem: j.mensagem_sefaz ?? j.mensagem ?? `Resposta ${http}` };
   }
+  /** Nota que um fornecedor emitiu para a loja. Só vem inteira se a SEFAZ já entregou o XML completo ao emissor. */
+  async recebida(chave: string) {
+    const r = await this.buscar(`${this.base}/v2/nfes_recebidas/${chave}.xml`, { signal: AbortSignal.timeout(15_000), headers: { authorization: `Basic ${Buffer.from(`${this.token}:`).toString('base64')}` } });
+    const t = r.ok ? await r.text() : '';
+    return /<infNFe[\s>]/.test(t) ? t : null;
+  }
   async xml(n: Linha) {
     if (!n.url_xml) return null;
     try {
@@ -300,6 +306,11 @@ export class Fiscal {
     return this.criarProvedor(n.provedor, n.ambiente, lerConfig(this.bd).fiscal.token);
   }
 
+  async xmlRecebida(chave: string): Promise<string | null> {
+    const f = lerConfig(this.bd).fiscal;
+    const p = f.provedor === 'focus' && f.token ? this.criarProvedor('focus', f.ambiente, f.token) : null;
+    return p instanceof Focus ? p.recebida(chave) : null;
+  }
   /** Empresa com endereço completo recebe NF-e; o resto, NFC-e. */
   modeloDa(venda_id: number): '65' | '55' {
     const x = this.bd.um('SELECT c.* FROM vendas v JOIN clientes c ON c.id = v.cliente_id WHERE v.id = ?', venda_id);

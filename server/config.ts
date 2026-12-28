@@ -7,7 +7,7 @@ export const CONFIG_PADRAO = {
   },
   vendas: {
     exigir_cliente_acima: 0, orcamento_dias: 7, pix_chave: '', mensagem_cupom: 'Obrigado pela preferência!',
-    dias_atraso_bloqueio: 30, validade_notificacao_dias: 30, validade_agronomica_dias: 0, aceite_caixa: true,
+    dias_atraso_bloqueio: 30, /** O sistema muda o limite dos clientes sozinho? */ credito_sozinho: 'nao' as 'nao' | 'retirar' | 'tudo', validade_notificacao_dias: 30, validade_agronomica_dias: 0, aceite_caixa: true,
   },
   balanca: { digitos_codigo: 5, conteudo: 'preco' as 'preco' | 'peso' },
   financeiro: { multa: 200, juros_mes: 100, carencia_dias: 3, taxa_debito: 150, taxa_credito: 350, imposto_venda: 0 },
@@ -25,6 +25,8 @@ export const CONFIG_PADRAO = {
   boletos: { provedor: 'simulado' as 'simulado' | 'asaas', ambiente: 'homologacao' as 'homologacao' | 'producao', token: '', avisar_cliente: false },
   /** manual: o caixa confere no aplicativo do banco. asaas: o sistema espera o dinheiro cair. teste: só na loja fictícia. */
   pix: { modo: 'manual' as 'manual' | 'asaas' | 'teste' },
+  /** Lê a foto da nota de entrada e avalia o motivo das diferenças de estoque. teste: só na loja fictícia. */
+  ia: { provedor: 'nenhum' as 'nenhum' | 'claude' | 'teste', token: '' },
   /** Pasta fora do banco de dados, como a do Google Drive, que recebe uma cópia do sistema. */
   copia: { pasta: '' },
   /** Endereço do sistema para quem está fora da loja, pela rede privada. */

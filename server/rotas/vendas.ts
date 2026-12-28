@@ -171,12 +171,17 @@ export function rotasVendas({ bd, rota, fiscal, boletos }: Rotas) {
     const cx = caixa.caixaAberto(c);
     // Quem vende com o próprio código usa a gaveta de quem está logado, sem ver os valores dela.
     if (cx && cx.usuario_id !== c.usuario.id) return { aberto: { id: cx.id } };
-    return { aberto: cx ? cego(c, caixa.resumo(c, cx.id)) : null };
+    if (cx) return { aberto: cego(c, caixa.resumo(c, cx.id)) };
+    // Ninguém com o caixa aberto: dá para vender assim mesmo.
+    const outro = !!bd.um('SELECT 1 FROM caixas WHERE fechado_em IS NULL');
+    const { vendas: _v, ...espera } = caixa.semCaixa(bd);
+    return { aberto: null, vende_sem: !outro, espera: c.pode('caixa.operar') && caixa.recebeSemCaixa(c) && espera.n ? espera : null };
   });
   rota('POST', '/caixa/abrir', 'caixa.operar', ({ c, corpo }) => ({ id: caixa.abrir(c, corpo.valor) }), z.object({ valor: pos }));
-  rota('POST', '/caixa/movimento', 'caixa.sangria', ({ c, corpo }) => caixa.movimentar(c, corpo.tipo, corpo.valor, corpo.obs), z.object({ tipo: z.enum(['sangria', 'suprimento']), valor: int.min(1), obs: curto }));
+  rota('POST', '/caixa/movimento', 'caixa.sangria', ({ c, corpo }) => caixa.movimentar(c, corpo.tipo, corpo.valor, corpo.obs), z.object({ tipo: z.enum(['sangria', 'suprimento']), valor: int.min(1), obs: curto.min(4, 'diga o motivo') }));
   rota('POST', '/caixa/fechar', 'caixa.operar', ({ c, corpo }) => { const r = cego(c, fechamento.fechar(c, corpo.contagem, corpo.obs)); pedirCopia(); return r; }, z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
   rota('POST', '/caixa/conferir', 'caixa.operar', ({ c, corpo }) => fechamento.conferir(c, corpo.contagem, corpo.obs), z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
+  rota('PUT', '/caixas/conferencias/:id', 'caixa.operar', ({ c, id, corpo }) => fechamento.marcar(c, id, corpo.itens), z.object({ itens: z.array(z.object({ forma: z.enum(Object.keys(FORMAS) as [string, ...string[]]), bateu: z.boolean(), obs: texto.nullish() })).min(1).max(20) }));
   rota('GET', '/caixas/:id/vendas', null, ({ c, id }) => fechamento.vendasDoCaixa(c, id));
   rota('GET', '/caixas/:id/relatorio', null, ({ c, id, q }) => fechamento.relatorioCaixa(c, id, q.conferencia ? int.parse(Number(q.conferencia)) : null));
   rota('GET', '/fechamento-do-dia', null, ({ c, q }) => {

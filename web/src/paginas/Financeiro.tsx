@@ -2,7 +2,7 @@ import { ArrowDownToLine, ArrowUpFromLine, ClipboardCheck, Copy, Download, FileS
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { dataBr, dataHoraBr, pct, reais, somaDias, somaMeses } from '../../../shared/numeros.ts';
-import { nomeForma } from '../../../shared/regras.ts';
+import { MOTIVOS_CAIXA, nomeForma } from '../../../shared/regras.ts';
 import { Abas, avisar, avisarErro, Campo, CampoBusca, Cartao, Escolher, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { CampoBoleto } from '../componentes/documentos.tsx';
 import { baixarArquivo, consulta, paraCsv } from '../lib/api.ts';
@@ -116,7 +116,7 @@ export function Caixas() {
       {pode('contas.boletos') && hojePagar > 0 && <Faixa tipo="alerta">{hojePagar === 1 ? '1 boleto de empresa para pagar hoje.' : `${hojePagar} boletos de empresas para pagar hoje.`} <Link to="/pagar">Ver boletos</Link></Faixa>}
       {deAntes && <Faixa tipo="alerta">Este caixa está aberto desde {dataBr(c.aberto_em)}. Feche e abra um novo para cada dia ter o seu fechamento.</Faixa>}
       <Estado q={meu}>{c ? <Cartao titulo={`Seu caixa, aberto em ${dataHoraBr(c.aberto_em)}`}><div className="pilha"><ResumoCaixa c={c} />
-        {c.conferencias.length > 0 && <div className="linha"><span className="fraco">Conferências deste caixa:</span>{c.conferencias.map((x: any) => <button key={x.id} className="bt p num" onClick={() => setVer({ caixa: c.id, conferencia: x.id })}>{x.quando.slice(11, 16)}, {x.diferenca ? `diferença de ${reais(x.diferenca)}` : 'certo'}</button>)}</div>}</div></Cartao> : pode('caixa.operar') && <Faixa>Seu caixa está fechado. Abra para começar o dia.</Faixa>}</Estado>
+        {c.conferencias.length > 0 && <div className="linha"><span className="fraco">Conferências deste caixa:</span>{c.conferencias.map((x: any) => <button key={x.id} className="bt p num" onClick={() => setVer({ caixa: c.id, conferencia: x.id })}>{x.quando.slice(11, 16)}, {x.diferenca ? `diferença de ${reais(x.diferenca)}` : 'certo'}</button>)}</div>}</div></Cartao> : pode('caixa.operar') && <Faixa tipo={meu.data?.espera ? 'alerta' : 'info'}>Seu caixa está fechado. {meu.data?.espera ? `${meu.data.espera.n === 1 ? 'Há 1 venda feita' : `Há ${meu.data.espera.n} vendas feitas`} sem caixa aberto, de ${reais(meu.data.espera.total)}. Ao abrir, ${meu.data.espera.n === 1 ? 'ela entra' : 'elas entram'} nele.` : 'Abra para começar o dia.'}</Faixa>}</Estado>
       <Cartao titulo={pode('caixa.ver_todos') ? 'Todos os caixas' : 'Seus caixas'} dentro={false} acoes={<Periodo valor={p} aoMudar={setP} />}><div className="rolagem">{lista.data?.length ? <table><thead><tr><th>Operador</th><th>Abertura</th><th>Fechamento</th><th className="dir">Vendas</th><th className="dir">Diferença</th></tr></thead><tbody>{lista.data.map((x) => { const abre = x.fechado_em || pode('caixa.ver_todos'); return <tr key={x.id} className={abre ? 'toca' : ''} onClick={() => abre && setVer({ caixa: x.id })}><td className="forte">{x.operador}</td><td className="num">{dataHoraBr(x.aberto_em)}</td><td className="num">{x.fechado_em ? dataHoraBr(x.fechado_em) : <span className="selo info">Aberto</span>}</td><td className="dir num">{x.vendas !== null && reais(x.vendas)}</td><td className={`dir num ${x.diferenca < 0 ? 'ruim forte' : x.diferenca > 0 ? 'alerta forte' : ''}`}>{x.fechado_em && (x.diferenca ? reais(x.diferenca) : 'Certo')}</td></tr>; })}</tbody></table> : <Vazio>Nenhum caixa neste período.</Vazio>}</div></Cartao>
       {tela === 'abrir' && <AbrirCaixa aoFechar={() => setTela(null)} aoAbrir={() => { void meu.refetch(); void lista.refetch(); setTela(null); }} />}
       {(tela === 'sangria' || tela === 'suprimento') && <MovCaixa tipo={tela} aoFechar={() => setTela(null)} />}
@@ -132,7 +132,9 @@ function ResumoCaixa({ c }: { c: any }) {
 }
 function MovCaixa({ tipo, aoFechar }: { tipo: 'sangria' | 'suprimento'; aoFechar: () => void }) {
   const [v, setV] = useState<number | null>(null);
-  const [obs, setObs] = useState('');
+  const [motivo, setMotivo] = useState('');
+  const [mais, setMais] = useState('');
+  const outro = motivo === 'outro';
   const g = useGravar('Lançado no caixa.', aoFechar);
-  return <JanelaForm titulo={tipo === 'sangria' ? 'Tirar dinheiro do caixa (sangria)' : 'Colocar dinheiro no caixa (suprimento)'} aoFechar={aoFechar} gravando={g.isPending} botao="Lançar" aoGravar={() => g.mutate(['POST', '/caixa/movimento', { tipo, valor: v ?? 0, obs }])}><div className="pilha"><Campo rotulo="Valor"><Numero valor={v} aoMudar={setV} className="grande" required /></Campo><Campo rotulo="Motivo"><Texto valor={obs} aoMudar={setObs} required placeholder={tipo === 'sangria' ? 'Levado ao cofre' : 'Troco'} /></Campo></div></JanelaForm>;
+  return <JanelaForm titulo={tipo === 'sangria' ? 'Tirar dinheiro do caixa (sangria)' : 'Colocar dinheiro no caixa (suprimento)'} aoFechar={aoFechar} gravando={g.isPending} botao="Lançar" aoGravar={() => { if (!motivo) return avisarErro('Escolha o motivo.'); if (outro && mais.trim().length < 4) return avisarErro('Escreva o motivo.'); g.mutate(['POST', '/caixa/movimento', { tipo, valor: v ?? 0, obs: outro ? mais.trim() : mais.trim() ? `${motivo}: ${mais.trim()}` : motivo }]); }}><div className="pilha"><Campo rotulo="Valor"><Numero valor={v} aoMudar={setV} className="grande" required /></Campo><Campo rotulo="Motivo"><Lista vazio="Escolha" valor={motivo} aoMudar={setMotivo} opcoes={[...MOTIVOS_CAIXA[tipo].map((m) => [m, m] as const), ['outro', 'Outro motivo']]} /></Campo><Campo rotulo={outro ? 'Qual motivo' : 'Detalhe (opcional)'}><Texto valor={mais} aoMudar={setMais} required={outro} placeholder={tipo === 'sangria' ? 'Conta de água, nome de quem recebeu' : 'De onde veio'} /></Campo></div></JanelaForm>;
 }

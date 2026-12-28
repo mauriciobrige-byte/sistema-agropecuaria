@@ -5,6 +5,7 @@ import { Banco } from './banco.ts';
 import { hoje } from './nucleo.ts';
 import { rotinaCopia } from './servicos/copia.ts';
 import { conferidoHoje, verificar } from './servicos/seguranca.ts';
+import { rotinaCredito } from './servicos/credito.ts';
 import { rotinaDiaria } from './servicos/conferencia.ts';
 
 const bd = new Banco(process.env.BANCO || 'dados/loja.db');
@@ -44,6 +45,7 @@ async function rotina() {
     }
     if (ultimaLista !== hoje()) {
       rotinaDiaria(bd);
+      rotinaCredito(bd);
       ultimaLista = hoje();
     }
     // Uma fila com defeito não pode parar a outra.

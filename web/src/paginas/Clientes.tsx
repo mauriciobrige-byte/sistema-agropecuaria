@@ -9,6 +9,7 @@ import { avisarErro, Campo, CampoBusca, Cartao, Estado, Faixa, hojeIso, JanelaFo
 import { consulta, imprimir } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
 import { GerarBoletos, VerBoleto } from './Boletos.tsx';
+import { CreditoCliente } from './Credito.tsx';
 import { AbrirCaixa } from './Pdv.tsx';
 
 export function Clientes() {
@@ -22,7 +23,7 @@ export function Clientes() {
   const [novo, setNovo] = useState(false);
   const q = useDados<{ total: number; itens: any[] }>(`/clientes${consulta({ q: useAtraso(t), filtro, pagina: pag })}`);
   return (
-    <Pagina titulo={ve ? 'Clientes e contas' : 'Clientes'} acoes={pode('clientes.editar') && <><Link className="bt" to="/clientes/importar"><Upload size={16} />{pode('dados.exportar') ? 'Importar ou exportar' : 'Importar planilha'}</Link><button className="bt pri" onClick={() => setNovo(true)}><Plus size={17} />Novo cliente</button></>}>
+    <Pagina titulo={ve ? 'Clientes e contas' : 'Clientes'} acoes={pode('clientes.editar') && <>{pode('clientes.limite') && <Link className="bt" to="/credito">Limite de crédito</Link>}<Link className="bt" to="/clientes/importar"><Upload size={16} />{pode('dados.exportar') ? 'Importar ou exportar' : 'Importar planilha'}</Link><button className="bt pri" onClick={() => setNovo(true)}><Plus size={17} />Novo cliente</button></>}>
       <div className="linha"><CampoBusca valor={t} aoMudar={(v) => { setT(v); setPag(1); }} placeholder="Nome, telefone, CPF ou fazenda" />{ve && <Segmento valor={filtro} aoMudar={(f) => { setPs(f ? { filtro: f } : {}); setPag(1); }} opcoes={[['', 'Todos'], ['devendo', 'Devendo'], ['vencido', 'Vencidos']]} />}</div>
       <Estado q={q}><section className="cartao"><div className="rolagem">{q.data?.itens.length ? <table><thead><tr><th>Cliente</th><th>Telefone</th><th>Cidade</th>{ve && <><th className="dir">Limite</th><th className="dir">Deve</th><th className="dir">Vencido</th></>}</tr></thead><tbody>{q.data.itens.map((c) => <tr key={c.id} className="toca" onClick={() => nav(`/clientes/${c.id}`)}><td><Link to={`/clientes/${c.id}`} onClick={(e) => e.stopPropagation()}>{c.nome}</Link>{!!c.bloqueado && <> <span className="selo ruim">Bloqueado</span></>}{c.propriedade && <div className="mini fraco">{c.propriedade}</div>}</td><td className="num">{formataFone(c.telefone)}</td><td>{c.municipio}{c.uf && `/${c.uf}`}</td>{ve && <><td className="dir num">{c.limite ? reais(c.limite) : <span className="fraco">Só à vista</span>}</td><td className="dir num">{c.devendo ? reais(c.devendo) : ''}</td><td className="dir num forte ruim">{c.vencido ? reais(c.vencido) : ''}</td></>}</tr>)}</tbody></table> : <Vazio>Nenhum cliente encontrado.</Vazio>}</div><Paginas pagina={pag} total={q.data?.total ?? 0} tam={60} aoMudar={setPag} /></section></Estado>
       {novo && <FormCliente aoFechar={() => setNovo(false)} aoSalvar={(id) => nav(`/clientes/${id}`)} />}
@@ -88,6 +89,7 @@ export function FichaCliente() {
         {s.credito > 0 && <div className="cartao dado"><span className="fraco">Crédito a favor</span><b className="num bom">{reais(s.credito)}</b><span className="mini fraco">de trocas e devoluções</span></div>}
       </div>}
       {c.obs && <Faixa>{c.obs}</Faixa>}
+      {ve && pode('clientes.limite') && <CreditoCliente id={c.id} />}
       <div className="grade dois">
         {ve && <Cartao titulo="Contas em aberto" dentro={false}>{s.titulos.length ? <div className="rolagem"><table><thead><tr><th>Vencimento</th><th>Origem</th><th className="dir">Saldo</th><th className="dir">Juros</th></tr></thead><tbody>{s.titulos.map((t: any) => <tr key={t.id}><td className={`num ${t.atraso ? 'ruim forte' : ''}`}>{dataBr(t.vencimento)}</td><td>{t.venda_id ? <Link to={`/vendas/${t.venda_id}`}>{t.descricao}</Link> : t.descricao} {t.parcela && <span className="fraco">{t.parcela}</span>}{t.boleto && <div><button className="bt leve p" style={{ marginLeft: -10 }} onClick={() => setVer(bols.data?.find((b) => b.titulo_id === t.id)?.id ?? null)}><ScanBarcode size={14} />Ver boleto</button></div>}</td><td className="dir num">{reais(t.saldo)}</td><td className="dir num">{t.juros ? reais(t.juros) : ''}</td></tr>)}</tbody></table></div> : <Vazio>Não deve nada.</Vazio>}</Cartao>}
         <Cartao titulo="Costuma comprar" dentro={false}>{c.mais_comprados.length ? <div className="rolagem"><table><thead><tr><th>Produto</th><th className="dir">Vezes</th><th className="dir">Última</th></tr></thead><tbody>{c.mais_comprados.map((p: any) => <tr key={p.produto_id}><td><Link to={`/produtos/${p.produto_id}`}>{p.nome}</Link><div className="mini fraco num">{qtd(p.quantidade)} {p.unidade} no total</div></td><td className="dir num">{p.vezes}</td><td className="dir num">{dataBr(p.ultima)}</td></tr>)}</tbody></table></div> : <Vazio>Ainda não comprou.</Vazio>}</Cartao>

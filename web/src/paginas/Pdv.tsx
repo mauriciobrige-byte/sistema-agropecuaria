@@ -114,7 +114,9 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   // A mercadoria separada para esta própria venda conta como disponível.
   const doPedido = c.pedido ? `&pedido=${c.pedido.id}` : '';
   const q = useDados<{ exato: boolean; quantidade?: number; embalagem_id?: number; itens: Prod[] }>(`/produtos/busca?q=${encodeURIComponent(busca.trim())}${doPedido}`);
-  const cx = useDados<{ aberto: any }>('/caixa');
+  const cx = useDados<{ aberto: any; vende_sem?: boolean }>('/caixa');
+  /** Quem escolheu vender sem abrir não precisa responder de novo a cada venda. */
+  const [semCaixa, setSemCaixa] = useState(false);
   /** Quem não é caixa envia a venda; ela só vale quando o caixa aceita. */
   const envia = eu.config.vendas.aceite_caixa && !pode('vendas.aceitar');
   const livre = !pausado && !tela && !editar && !feita;
@@ -166,7 +168,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
     if (!c.itens.length) return;
     if (!envia) {
       if (!pode('caixa.operar')) return void salvarOrcamento();
-      if (!cx.data?.aberto) return setTela('caixa');
+      if (!cx.data?.aberto && !(semCaixa && cx.data?.vende_sem)) return setTela('caixa');
     }
     setTela(faltaReceita ? 'receita' : 'pagar');
   }
@@ -325,7 +327,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
       {tela === 'cliente' && <EscolherCliente atual={c.cliente} aoFechar={() => setTela(null)} aoEscolher={(cliente) => { setC({ ...c, cliente }); setTela(null); }} />}
       {tela === 'desconto' && <Desconto subtotal={subtotal} atual={desconto} aoFechar={() => setTela(null)} aoSalvar={(d) => { setC({ ...c, desconto: d }); setTela(null); }} />}
       {tela === 'mais' && <Mais c={c} aoFechar={() => setTela(null)} aoSalvar={(x) => { setC({ ...c, ...x }); setTela(null); }} />}
-      {tela === 'caixa' && <AbrirCaixa aoFechar={() => setTela(null)} aoAbrir={() => { void cx.refetch(); setTela(null); }} />}
+      {tela === 'caixa' && <AbrirCaixa semAbrir={cx.data?.vende_sem && c.itens.length ? () => { setSemCaixa(true); setTela(faltaReceita ? 'receita' : 'pagar'); } : undefined} aoFechar={() => setTela(null)} aoAbrir={() => { void cx.refetch(); setTela(null); }} />}
       {tela === 'receita' && <FormReceita itens={comReceita} valores={receitas} cliente={c.cliente} aoFechar={() => setTela(null)} aoSalvar={(r) => { setReceitas(r); setTela(null); avisar('Receita anotada na venda.'); }} />}
       {tela === 'espera' && <Janela titulo="Vendas em espera" aoFechar={() => setTela(null)}><div className="pilha p">{espera.map((e, n) => <div key={e.chave} className="linha fixa"><button className="bt cresce" style={{ justifyContent: 'space-between' }} onClick={() => { setEspera([...espera.filter((x) => x !== e), ...(c.itens.length ? [c] : [])]); setC(e); setReceitas({}); setTela(null); }}><span className="corta">{e.cliente?.nome ?? `Cliente ${n + 1}`}: {e.itens.map(nomeDe).join(', ')}</span><span className="num">{reais(e.itens.reduce((s, i) => s + totalDe(i), 0))}</span></button><button className="bt leve" aria-label="Descartar" onClick={() => setEspera(espera.filter((x) => x !== e))}><Trash2 size={16} /></button></div>)}{!espera.length && <p className="fraco">Nenhuma venda guardada.</p>}</div></Janela>}
       {tela === 'pagar' && <Pagar envia={envia} inicial={c.pedido?.pagamentos} total={total} cliente={c.cliente} pedido={corpo} chave={c.chave} aoFechar={() => setTela(null)} pedirCliente={() => setTela('cliente')} aoConcluir={(r) => { setFeita({ ...r, total, cliente: c.cliente, aceita: !!c.pedido && !envia }); tirar(); setTela(null); setVerCarrinho(false); void qc.invalidateQueries(); }} />}
@@ -423,10 +425,11 @@ function Mais({ c, aoFechar, aoSalvar }: { c: Carrinho; aoFechar: () => void; ao
   );
 }
 
-export function AbrirCaixa({ aoFechar, aoAbrir }: { aoFechar: () => void; aoAbrir: () => void }) {
+export function AbrirCaixa({ aoFechar, aoAbrir, semAbrir }: { aoFechar: () => void; aoAbrir: () => void; /** Vende agora e deixa para o próximo caixa. */ semAbrir?: () => void }) {
+  const espera = useDados<any>('/caixa').data?.espera;
   const [v, setV] = useState<number | null>(0);
   const [indo, setIndo] = useState(false);
-  return <JanelaForm titulo="Abrir o caixa" botao="Abrir caixa" gravando={indo} aoFechar={aoFechar} aoGravar={async () => { setIndo(true); try { await api('POST', '/caixa/abrir', { valor: v ?? 0 }); avisar('Caixa aberto. Boas vendas!'); aoAbrir(); } catch (e) { avisarErro(e); } finally { setIndo(false); } }}><Campo rotulo="Dinheiro para troco na gaveta"><Numero valor={v} aoMudar={setV} className="grande" autoFocus /></Campo></JanelaForm>;
+  return <JanelaForm titulo="Abrir o caixa" botao="Abrir caixa" extra={semAbrir && <button type="button" className="bt" onClick={semAbrir}>Vender sem abrir</button>} gravando={indo} aoFechar={aoFechar} aoGravar={async () => { setIndo(true); try { await api('POST', '/caixa/abrir', { valor: v ?? 0 }); avisar('Caixa aberto. Boas vendas!'); aoAbrir(); } catch (e) { avisarErro(e); } finally { setIndo(false); } }}><div className="pilha"><Campo rotulo="Dinheiro para troco na gaveta"><Numero valor={v} aoMudar={setV} className="grande" autoFocus /></Campo>{espera && <Faixa tipo="alerta">{espera.n === 1 ? '1 venda feita' : `${espera.n} vendas feitas`} sem caixa aberto {espera.n === 1 ? 'entra' : 'entram'} neste caixa: {espera.formas.map((f: any) => `${nomeForma(f.forma)} ${reais(f.valor)}`).join(', ')}.{espera.dinheiro > 0 && ` Não some os ${reais(espera.dinheiro)} em dinheiro no troco.`}</Faixa>}{semAbrir && <p className="fraco mini">Sem abrir, a venda vale agora e o dinheiro entra no próximo caixa que abrir.</p>}</div></JanelaForm>;
 }
 
 function FormReceita({ itens, valores, cliente, aoFechar, aoSalvar }: { itens: Item[]; valores: Record<string, any>; cliente: Cli | null; aoFechar: () => void; aoSalvar: (r: Record<string, any>) => void }) {

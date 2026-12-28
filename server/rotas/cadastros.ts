@@ -1,3 +1,4 @@
+import { analisar, aplicarSugestoes, historico, mudarLimite } from '../servicos/credito.ts';
 import { CLASSES } from '../../shared/reforma.ts';
 import { z } from 'zod';
 import { docValido, limpaDoc, UFS } from '../../shared/documentos.ts';
@@ -60,7 +61,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
 
   rota('GET', '/produtos', 'produtos.ver', ({ c, q }) => {
     const f = filtroBusca('p.busca', q.q ?? '');
-    const onde = [f.sql, q.inativos === '1' ? 'p.unido_id IS NULL' : 'p.ativo = 1'];
+    const onde = [f.sql, q.inativos === '1' ? 'p.unido_id IS NULL AND p.ativo = 0' : 'p.ativo = 1'];
     const args: (string | number)[] = [...f.args];
     if (q.categoria) { onde.push('p.categoria_id = ?'); args.push(Number(q.categoria)); }
     if (q.filtro === 'baixo') onde.push('p.controla_estoque = 1 AND p.estoque <= p.estoque_min');
@@ -85,6 +86,18 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     simular: z.boolean(), principal: z.object({ id: int.nullish(), nome: curto.nullish(), unidade: z.enum(UNIDADES).optional(), preco: pos.optional() }),
     itens: z.array(z.object({ id: int, fator: int.min(1, 'informe quanto tem em cada um'), nome: curto.nullish() })).min(1).max(30),
   }));
+  /** Produto parado sai da venda e das listas, mas o histórico fica. */
+  rota('POST', '/produtos/:id/ativo', 'produtos.editar', ({ c, id, corpo }) => {
+    const p = bd.um('SELECT nome, ativo, unido_id FROM produtos WHERE id = ?', id);
+    if (!p) throw naoAchou('Produto');
+    if (p.unido_id) throw new Erro('Este cadastro foi juntado a outro. Mude por lá.');
+    if (!!p.ativo === corpo.ativo) return;
+    bd.transacao(() => {
+      bd.atualizar('produtos', id, { ativo: Number(corpo.ativo), atualizado_em: agora() });
+      if (!corpo.ativo) bd.exec(`UPDATE conferencias SET status = 'retirado', fechada_em = ?, fechada_por = ?, obs = 'Produto desativado' WHERE produto_id = ? AND status = 'pendente'`, agora(), c.usuario.id, id);
+      c.auditar(corpo.ativo ? 'produto.reativado' : 'produto.desativado', 'produto', id, { produto: p.nome });
+    });
+  }, z.object({ ativo: z.boolean() }));
   rota('GET', '/produtos/:id', 'produtos.ver', ({ c, id }) => {
     const p = bd.um('SELECT p.*, c.nome AS categoria, o.nome AS granel_origem FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id LEFT JOIN produtos o ON o.id = p.granel_origem_id WHERE p.id = ?', id);
     if (!p) throw naoAchou('Produto');
@@ -189,6 +202,11 @@ export function rotasCadastros({ bd, rota }: Rotas) {
       FROM clientes c WHERE c.ativo = 1 AND ${f.sql}) WHERE 1=1 ${so}`;
     return { total: bd.valor(`SELECT COUNT(*) FROM (${base})`, hoje(), ...f.args), itens: bd.todos(`${base} ORDER BY ${ve && q.filtro ? 'vencido DESC, devendo DESC' : 'nome COLLATE NOCASE'} LIMIT ? OFFSET ?`, hoje(), ...f.args, Math.min(limite, 1000), pular).map((l) => semDivida(c, l)) };
   });
+  /* Limite de crédito pelo histórico do cliente */
+  rota('GET', '/credito', 'clientes.limite', () => { const l = analisar(bd); const p = { retirar: 0, reduzir: 1, aumentar: 2, observar: 3, manter: 4 }; return l.filter((x) => x.acao !== 'manter' || x.limite).sort((a, b) => p[a.acao] - p[b.acao] || b.vencido - a.vencido || b.compra_mes - a.compra_mes); });
+  rota('POST', '/credito/aplicar', 'clientes.limite', ({ c, corpo }) => aplicarSugestoes(c, corpo.ids), z.object({ ids: z.array(int).min(1).max(5000) }));
+  rota('GET', '/clientes/:id/credito', 'clientes.limite', ({ id }) => ({ ...(analisar(bd, id)[0] ?? {}), historico: historico(bd, id) }));
+  rota('POST', '/clientes/:id/limite', 'clientes.limite', ({ c, id, corpo }) => { mudarLimite(c, id, corpo.limite, corpo.motivo); }, z.object({ limite: pos, motivo: curto.min(5, 'explique o motivo') }));
   rota('GET', '/clientes/:id', 'clientes.ver', ({ c, id }) => {
     const cli = bd.um('SELECT * FROM clientes WHERE id = ?', id);
     if (!cli) throw naoAchou('Cliente');
@@ -222,6 +240,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     }
     if (id) bd.atualizar('clientes', id, dados);
     else id = bd.inserir('clientes', { ...dados, criado_em: agora() });
+    if (credito.includes('limite')) bd.inserir('limites', { cliente_id: id, quando: agora(), de: antes.limite, para: dados.limite, motivo: 'Alterado no cadastro', usuario_id: c.usuario.id });
     return { id };
   };
   rota('POST', '/clientes', 'clientes.editar', ({ c, corpo }) => salvarCliente(c, corpo), cliente);

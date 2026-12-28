@@ -14,6 +14,17 @@ const txt = (v: unknown) => (v === undefined || v === null || v === '' ? null : 
 const cent = (v: unknown) => Math.round(Number(v ?? 0) * 100) || 0;
 const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', parseTagValue: false, processEntities: { enabled: true, maxTotalExpansions: 5000 } });
 
+/** Qual produto da loja é este item da nota. O código pode ser o do saco ou o do fardo: já entra convertido para a unidade do estoque. */
+export function casarItem(c: Contexto, fornecedor_id: number | null, codigo: string | null, ean: string | null): { produto_id: number; fator: number } | null {
+  const v = fornecedor_id && codigo && c.bd.um('SELECT produto_id, fator FROM fornecedor_produtos WHERE fornecedor_id = ? AND codigo = ?', fornecedor_id, codigo);
+  if (v) return v as { produto_id: number; fator: number };
+  if (!ean) return null;
+  const e = c.bd.um('SELECT id, 1000 AS fator FROM produtos WHERE ean = ? AND unido_id IS NULL', ean) ?? c.bd.um('SELECT produto_id AS id, fator FROM produto_embalagens WHERE ean = ? AND ativo = 1', ean);
+  if (e) return { produto_id: e.id, fator: e.fator };
+  const x = porCodigoAntigo(c.bd, ean, 'ean');
+  return x ? { produto_id: x.produto.id as number, fator: x.fator } : null;
+}
+
 /** Lê o XML da NF-e do fornecedor e já sugere o produto correspondente de cada item. Não grava nada. */
 export function lerXml(c: Contexto, xml: string) {
   c.exigir('compras.gerir');
@@ -37,13 +48,10 @@ export function lerXml(c: Contexto, xml: string) {
   const e = nfe.emit ?? {};
   const docForn = limpaDoc(e.CNPJ ?? e.CPF);
   const forn = c.bd.um('SELECT * FROM fornecedores WHERE doc = ?', docForn);
-  const antigo = (ean: string) => { const x = porCodigoAntigo(c.bd, ean, 'ean'); return x && { id: x.produto.id as number, fator: x.fator }; };
   const itens = lista<any>(nfe.det).map((d, n) => {
     const p = d.prod;
     const ean = [p.cEAN, p.cEANTrib].find((x: string) => x && eanValido(String(x))) ?? null;
-    const vinculo = forn && c.bd.um('SELECT produto_id, fator FROM fornecedor_produtos WHERE fornecedor_id = ? AND codigo = ?', forn.id, String(p.cProd));
-    // O código da nota pode ser o do saco ou o do fardo: já entra convertido para a unidade do estoque.
-    const porEan = !vinculo && ean ? c.bd.um('SELECT id, 1000 AS fator FROM produtos WHERE ean = ? AND unido_id IS NULL', ean) ?? c.bd.um('SELECT produto_id AS id, fator FROM produto_embalagens WHERE ean = ? AND ativo = 1', ean) ?? antigo(ean) : null;
+    const casa = casarItem(c, forn?.id ?? null, String(p.cProd), ean);
     const imposto = JSON.stringify(d.imposto ?? {});
     const soma = (tag: string) => cent(new RegExp(`"${tag}":"([\\d.]+)"`).exec(imposto)?.[1]);
     const r = lista<any>(p.rastro)[0];
@@ -51,7 +59,7 @@ export function lerXml(c: Contexto, xml: string) {
       n: n + 1, codigo: String(p.cProd), nome: String(p.xProd), ean, ncm: String(p.NCM ?? ''), cest: p.CEST ? String(p.CEST) : null, unidade: String(p.uCom ?? 'UN').toUpperCase().slice(0, 6),
       quantidade: Math.round(Number(p.qCom) * 1000), valor: cent(p.vProd), acrescimo: cent(p.vFrete) + cent(p.vSeg) + cent(p.vOutro) + soma('vIPI') + soma('vICMSST') + soma('vFCPST'), desconto: cent(p.vDesc),
       lote: r?.nLote ? String(r.nLote) : null, validade: r?.dVal ? String(r.dVal).slice(0, 10) : null, varios_lotes: lista(p.rastro).length > 1,
-      origem: /"orig":"(\d)"/.exec(imposto)?.[1] ?? '0', produto_id: (vinculo?.produto_id ?? porEan?.id ?? null) as number | null, fator: (vinculo?.fator ?? porEan?.fator ?? 1000) as number,
+      origem: /"orig":"(\d)"/.exec(imposto)?.[1] ?? '0', produto_id: casa?.produto_id ?? null, fator: casa?.fator ?? 1000,
     };
   });
   const ide = nfe.ide ?? {};

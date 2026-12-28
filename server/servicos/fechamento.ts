@@ -1,4 +1,5 @@
-import { ehPrazo } from '../../shared/regras.ts';
+import { totalItem } from '../../shared/numeros.ts';
+import { ehPrazo, nomeForma } from '../../shared/regras.ts';
 import type { Banco, Linha } from '../banco.ts';
 import { agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
 import { exigirCaixa, resumo } from './caixa.ts';
@@ -34,8 +35,15 @@ export function movimentacao(bd: Banco, e: Escopo): Linha {
   }
   const prazo = bd.todos(`SELECT v.id, v.concluida_em AS quando, c.nome AS cliente, c.telefone, u.nome AS vendedor, v.retirado_por, v.total, SUM(p.valor) AS valor, GROUP_CONCAT(DISTINCT p.forma) AS formas FROM vendas v JOIN venda_pagamentos p ON p.venda_id = v.id AND p.forma IN ('boleto','carteira','prazo') LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id WHERE ${ok} GROUP BY v.id ORDER BY v.id`, ...aV)
     .map((v): Linha => ({ ...v, parcelas: bd.todos(`SELECT parcela, vencimento, valor FROM titulos WHERE venda_id = ? AND status <> 'cancelado' ORDER BY vencimento`, v.id) }));
+  // Preço diferente do cadastro: compara o que o cliente pagou pelo item, já com o desconto da venda, com o preço de tabela do dia.
+  const precos = bd.todos(`SELECT i.venda_id, i.nome, i.emb_nome, i.unidade, i.emb_unidade, i.emb_fator, i.quantidade, i.preco_tabela, i.preco, i.total, c.nome AS cliente, u.nome AS vendedor FROM venda_itens i JOIN vendas v ON v.id = i.venda_id LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id WHERE ${ok} ORDER BY i.id`, ...aV)
+    .map((i): Linha => {
+      const vendida = i.emb_fator ? (i.quantidade / i.emb_fator) * 1000 : i.quantidade;
+      const tabela = totalItem(i.preco_tabela, vendida);
+      return { venda_id: i.venda_id, nome: i.emb_nome ? `${i.nome} (${i.emb_nome})` : i.nome, quantidade: vendida, unidade: i.emb_unidade ?? i.unidade, tabela, cobrado: i.total, diferenca: i.total - tabela, cliente: i.cliente, vendedor: i.vendedor };
+    }).filter((i) => i.diferenca !== 0);
   return {
-    de, ate, emitido: agora(), vendas,
+    de, ate, emitido: agora(), vendas, precos,
     formas: bd.todos(`SELECT p.forma, COUNT(*) AS n, SUM(p.valor) AS valor FROM venda_pagamentos p JOIN vendas v ON v.id = p.venda_id WHERE ${ok} GROUP BY p.forma ORDER BY valor DESC`, ...aV),
     vendedores: bd.todos(`SELECT u.nome, COUNT(*) AS n, SUM(v.total) AS total FROM vendas v JOIN usuarios u ON u.id = v.vendedor_id WHERE ${ok} GROUP BY u.id ORDER BY total DESC`, ...aV),
     prazo, tipos: [...tipos.values()], entradas,
@@ -100,12 +108,30 @@ export function fechar(c: Contexto, contagem: Record<string, number>, obs: strin
   return resumo(c, cx.id);
 }
 
+const checklistDe = (bd: Banco, id: number) => bd.todos('SELECT k.forma, k.bateu, k.obs, k.quando, u.nome AS usuario FROM caixa_checklist k LEFT JOIN usuarios u ON u.id = k.usuario_id WHERE k.conferencia_id = ?', id);
+/** O caixa marca, forma por forma, se bateu. Quem abriu a gaveta marca; quem confere os caixas pode corrigir. */
+export function marcar(c: Contexto, conferencia_id: number, itens: { forma: string; bateu: boolean; obs?: string | null }[]) {
+  const k = c.bd.um('SELECT k.id, k.caixa_id, k.relatorio, x.usuario_id FROM caixa_conferencias k JOIN caixas x ON x.id = k.caixa_id WHERE k.id = ?', conferencia_id);
+  if (!k) throw naoAchou('Conferência');
+  if (k.usuario_id !== c.usuario.id) c.exigir('caixa.ver_todos');
+  const ruim = itens.find((i) => !i.bateu && !i.obs?.trim());
+  if (ruim) throw new Erro(`Diga o que aconteceu em ${nomeForma(ruim.forma)}, já que não bateu.`);
+  // Marcar que bateu com diferença na contagem só vale com explicação.
+  const cx = JSON.parse(k.relatorio).caixa;
+  const torto = itens.find((i) => i.bateu && !i.obs?.trim() && cx.contagem?.[i.forma] !== undefined && cx.contagem[i.forma] !== (cx.esperado?.[i.forma] ?? 0));
+  if (torto) throw new Erro(`Em ${nomeForma(torto.forma)}, a contagem deu diferença. Explique por que considera que bateu.`);
+  c.bd.transacao(() => {
+    for (const i of itens) c.bd.exec('INSERT INTO caixa_checklist (conferencia_id, forma, bateu, obs, quando, usuario_id) VALUES (?,?,?,?,?,?) ON CONFLICT(conferencia_id, forma) DO UPDATE SET bateu = excluded.bateu, obs = excluded.obs, quando = excluded.quando, usuario_id = excluded.usuario_id', k.id, i.forma, Number(i.bateu), i.obs?.trim() || null, agora(), c.usuario.id);
+    c.auditar('caixa.checklist', 'caixa', k.caixa_id, { bateu: itens.filter((i) => i.bateu).map((i) => nomeForma(i.forma) + (i.obs?.trim() ? ` (${i.obs.trim()})` : '')).join(', ') || null, nao_bateu: itens.filter((i) => !i.bateu).map((i) => `${nomeForma(i.forma)}: ${i.obs}`).join('; ') || null });
+  });
+}
+
 export function relatorioCaixa(c: Contexto, id: number, conferencia: number | null): Linha {
   const r = resumo(c, id); // já confere se a pessoa pode ver este caixa
   const g = conferencia
     ? c.bd.um('SELECT id, relatorio FROM caixa_conferencias WHERE id = ? AND caixa_id = ?', conferencia, id)
     : r.fechado_em && c.bd.um(`SELECT id, relatorio FROM caixa_conferencias WHERE caixa_id = ? AND tipo = 'fechamento'`, id);
-  if (g) return JSON.parse(g.relatorio);
+  if (g) return { ...JSON.parse(g.relatorio), conferencia_id: g.id, checklist: checklistDe(c.bd, g.id), marca: r.usuario_id === c.usuario.id || c.pode('caixa.ver_todos') };
   if (conferencia) throw naoAchou('Conferência');
   if (!r.fechado_em && !c.pode('caixa.ver_todos')) throw new Erro('Conte a gaveta primeiro: faça a conferência parcial ou feche o caixa.', 403);
   // Caixa aberto visto por quem confere, ou fechado antes de o relatório existir.

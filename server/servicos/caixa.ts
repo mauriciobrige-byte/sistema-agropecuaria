@@ -1,5 +1,5 @@
-import { reais } from '../../shared/numeros.ts';
-import type { Linha } from '../banco.ts';
+import { dataHoraBr, reais } from '../../shared/numeros.ts';
+import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
 
@@ -10,13 +10,39 @@ export function exigirCaixa(c: Contexto): Linha {
   return cx;
 }
 
+/** Ninguém está com o caixa aberto na loja: a venda vale e fica para o próximo que abrir. Com um caixa aberto por outra pessoa, não. */
+export function caixaOuProximo(c: Contexto): Linha | null {
+  const cx = caixaAberto(c);
+  if (!cx && c.bd.um('SELECT 1 FROM caixas WHERE fechado_em IS NULL')) return exigirCaixa(c);
+  return cx ?? null;
+}
+/** Vendas feitas sem caixa aberto, esperando o próximo. */
+export function semCaixa(bd: Banco) {
+  const vendas = bd.todos(`SELECT id, total, concluida_em FROM vendas WHERE status = 'concluida' AND espera_caixa = 1 ORDER BY id`);
+  const formas = bd.todos<{ forma: string; valor: number }>(`SELECT p.forma, SUM(p.valor) AS valor FROM venda_pagamentos p JOIN vendas v ON v.id = p.venda_id WHERE v.status = 'concluida' AND v.espera_caixa = 1 GROUP BY p.forma`);
+  return { n: vendas.length, total: vendas.reduce((s, v) => s + v.total, 0), dinheiro: formas.find((f) => f.forma === 'dinheiro')?.valor ?? 0, formas, vendas };
+}
+/** Quem só envia vendas ao caixa não fica com o dinheiro das que foram feitas sem ele. */
+export const recebeSemCaixa = (c: Contexto) => c.pode('vendas.aceitar') || !lerConfig(c.bd).vendas.aceite_caixa;
+function adotar(c: Contexto, caixa_id: number) {
+  const { vendas } = semCaixa(c.bd);
+  for (const v of vendas) {
+    c.bd.atualizar('vendas', v.id, { caixa_id, espera_caixa: 0 });
+    for (const p of c.bd.todos('SELECT forma, valor FROM venda_pagamentos WHERE venda_id = ? ORDER BY id', v.id)) lancar(c, caixa_id, 'venda', p.forma, p.valor, { tipo: 'venda', id: v.id, obs: `Vendida sem caixa aberto em ${dataHoraBr(v.concluida_em)}` });
+  }
+  return vendas.length;
+}
+
 export function abrir(c: Contexto, valor: number) {
   c.exigir('caixa.operar');
   if (valor < 0) throw new Erro('O fundo de troco não pode ser negativo.');
   if (caixaAberto(c)) throw new Erro('Este caixa já está aberto.');
-  const id = c.bd.inserir('caixas', { usuario_id: c.dono_caixa, aberto_em: agora(), abertura: valor });
-  c.auditar('caixa.abertura', 'caixa', id, { valor });
-  return id;
+  return c.bd.transacao(() => {
+    const id = c.bd.inserir('caixas', { usuario_id: c.dono_caixa, aberto_em: agora(), abertura: valor });
+    const vendas = recebeSemCaixa(c) ? adotar(c, id) : 0;
+    c.auditar('caixa.abertura', 'caixa', id, { valor, ...(vendas ? { vendas_sem_caixa: vendas } : {}) });
+    return id;
+  });
 }
 
 export function lancar(c: Contexto, caixa_id: number, tipo: string, forma: string, valor: number, ref: { tipo?: string; id?: number; obs?: string } = {}) {
@@ -42,7 +68,7 @@ export function resumo(c: Contexto, id: number): Linha {
 export function movimentar(c: Contexto, tipo: 'sangria' | 'suprimento', valor: number, obs: string) {
   c.exigir('caixa.sangria');
   if (valor <= 0) throw new Erro('Informe um valor maior que zero.');
-  if (!obs.trim()) throw new Erro('Diga o motivo, para a conferência do caixa.');
+  if (obs.trim().length < 4) throw new Erro('Diga o motivo, para a conferência do caixa.');
   const cx = exigirCaixa(c);
   const limite = lerConfig(c.bd).seguranca.sangria_limite;
   if (tipo === 'sangria' && limite && valor > limite) c.exigirOutraPessoa('caixa.sangria', `Sangria acima de ${reais(limite)} precisa que outra pessoa confira o dinheiro e libere.`);
