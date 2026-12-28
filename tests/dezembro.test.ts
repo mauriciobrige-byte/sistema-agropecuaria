@@ -136,10 +136,11 @@ test('aceites saem na ordem do envio, e reenviar uma recusada vai para o fim', a
   vendas.recusar(l.dono, a, 'Preço errado');
   envia({ pedido_id: a });
   assert.deepEqual(await ordem(), [b, a]);
-  // Esquecida de ontem não segura estoque; reenviada hoje, volta a segurar.
+  // Esquecida de ontem continua segurando o estoque; liberada, solta; reenviada, volta a segurar.
   l.bd.exec('UPDATE vendas SET enviada_em = ?, criado_em = ? WHERE id = ?', '2020-01-01 10:00:00', '2020-01-01 10:00:00', b);
-  assert.equal(reservado(l.bd, p), 1000);
+  assert.equal(reservado(l.bd, p), 2000);
   vendas.recusar(l.dono, b, 'Ficou de ontem');
+  assert.equal(reservado(l.bd, p), 1000);
   envia({ pedido_id: b });
   assert.equal(reservado(l.bd, p), 2000);
 });

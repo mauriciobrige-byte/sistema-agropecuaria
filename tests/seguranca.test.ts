@@ -143,7 +143,7 @@ test('ajuste e sangria grandes precisam de outra pessoa, e todo ajuste pede moti
   assert.throws(() => caixa.movimentar(g, 'sangria', 50_001, 'Cofre'), /dinheiro suficiente/);
 });
 
-test('venda enviada ao caixa separa a mercadoria, só no dia, e não atrapalha ela mesma', () => {
+test('venda enviada ao caixa separa a mercadoria até o caixa resolver, e não atrapalha ela mesma', () => {
   const l = loja();
   const [bruno, vera] = ['Bruno', 'Vera'].map((n) => new Contexto(l.bd, usuario(l.bd, n, 'Vendedor'))) as [Contexto, Contexto];
   const ana = new Contexto(l.bd, usuario(l.bd, 'Ana', 'Caixa'));
@@ -164,12 +164,14 @@ test('venda enviada ao caixa separa a mercadoria, só no dia, e não atrapalha e
   vendas.enviarAoCaixa(bruno, pede(3, { pedido_id: v }));
   vendas.finalizar(ana, pede(3, { pedido_id: v, pagamentos: [{ forma: 'pix', valor: 13_500 }] }));
   assert.equal(l.p(id).estoque, 0);
-  // Venda esquecida de ontem avisa, mas não segura mais a mercadoria.
+  // Venda esquecida de ontem avisa e continua segurando a mercadoria, até o caixa não receber.
   const o = l.prod({ nome: 'Foice', preco: 3_000 }, 1_000, 10_000);
   const velha = vendas.enviarAoCaixa(bruno, { itens: [{ produto_id: o, quantidade: 1_000 }] });
   assert.equal(avisos(ana).esquecidas, 0);
   l.bd.exec('UPDATE vendas SET enviada_em = ? WHERE id = ?', '2020-01-01 10:00:00', velha);
   assert.deepEqual([avisos(ana).esquecidas, avisos(bruno).esquecidas, avisos(vera).esquecidas], [1, 1, 0]);
+  assert.throws(() => vendas.enviarAoCaixa(vera, { itens: [{ produto_id: o, quantidade: 1_000 }] }), /nada livre/);
+  vendas.recusar(ana, velha, 'Cliente não voltou');
   vendas.enviarAoCaixa(vera, { itens: [{ produto_id: o, quantidade: 1_000 }] });
   l.conferir();
 });

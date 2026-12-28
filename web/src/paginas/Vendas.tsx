@@ -145,7 +145,7 @@ export function Aceites() {
     <Pagina titulo="Vendas para aceitar" sub="Na ordem em que foram enviadas: a mais antiga primeiro. A venda só entra no sistema depois que você aceitar." acoes={<Link className="bt pri" to="/vender"><ShoppingCart size={17} />Nova venda</Link>}>
       {cx.data && !cx.data.aberto && <Faixa tipo="alerta">O caixa está fechado. Dá para liberar a edição, mas para receber é preciso abrir. {pode('caixa.operar') && <button className="bt p" onClick={() => setAbrir(true)}>Abrir caixa</button>}</Faixa>}
       {abrir && <AbrirCaixa aoFechar={() => setAbrir(false)} aoAbrir={() => { void cx.refetch(); setAbrir(false); }} />}
-      {!!esquecidas && <Faixa tipo="ruim">{esquecidas === 1 ? '1 venda ficou' : `${esquecidas} vendas ficaram`} sem aceite de outro dia. A mercadoria não está mais separada. Receba, libere a edição ou cancele cada uma.</Faixa>}
+      {!!esquecidas && <Faixa tipo="ruim">{esquecidas === 1 ? '1 venda ficou' : `${esquecidas} vendas ficaram`} sem aceite de outro dia. A mercadoria continua fora do estoque. Receba, libere a edição ou use “Não receber” em cada uma.</Faixa>}
       <Estado q={q}>{q.data?.length ? <section className="cartao"><Tabela><table><thead><tr><th>Ordem</th><th>Enviada às</th><th>Venda</th><th>Produtos</th><th>Pagamento</th><th className="dir">Total</th><th /></tr></thead><tbody>
         {q.data.map((v, i) => <tr key={v.id}>
           <td className="num forte">{i + 1}º</td>

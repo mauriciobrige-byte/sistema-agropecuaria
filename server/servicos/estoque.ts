@@ -95,15 +95,20 @@ export function sair(c: Contexto, produto_id: number, tipo: string, quantidade: 
   return partes;
 }
 
-/** Quanto está separado para vendas de hoje que esperam o caixa. No dia seguinte, a venda esquecida deixa de segurar a mercadoria. */
+/** Quanto já foi vendido e espera o caixa. Sai do que se mostra na hora do envio e só volta se o caixa não receber, liberar a edição ou alguém cancelar. */
 export const reservado = (bd: Banco, produto_id: number, exceto: number | null = null) =>
-  bd.valor(`SELECT COALESCE(SUM(i.quantidade), 0) FROM vendas v JOIN venda_itens i ON i.venda_id = v.id WHERE v.status = 'aguardando' AND v.enviada_em >= ? AND i.produto_id = ? AND v.id <> ?`, hoje(), produto_id, exceto ?? 0);
+  bd.valor(`SELECT COALESCE(SUM(i.quantidade), 0) FROM vendas v JOIN venda_itens i ON i.venda_id = v.id WHERE v.status = 'aguardando' AND i.produto_id = ? AND v.id <> ?`, produto_id, exceto ?? 0);
+/** O mesmo, de todos os produtos de uma vez, para as listas. */
+export const NA_FILA = `(SELECT i.produto_id, SUM(i.quantidade) AS quantidade FROM vendas v JOIN venda_itens i ON i.venda_id = v.id WHERE v.status = 'aguardando' GROUP BY i.produto_id)`;
+/** Granel vendido além do que está solto vai abrir saco ao receber: esses sacos também já têm dono. */
+const sacosPrometidos = (bd: Banco, saco_id: number, exceto: number | null) => bd.todos('SELECT id, estoque, granel_fator FROM produtos WHERE granel_origem_id = ? AND granel_fator > 0', saco_id)
+  .reduce((s, g) => s + Math.ceil(Math.max(0, reservado(bd, g.id, exceto) - Math.max(0, g.estoque)) / g.granel_fator) * 1000, 0);
 /** Quanto dá para vender agora, contando os sacos fechados que podem ser abertos. */
 export function livre(bd: Banco, p: Linha, exceto: number | null = null) {
   const lotes = p.controla_lote ? bd.valor('SELECT COALESCE(SUM(quantidade), 0) FROM lotes WHERE produto_id = ? AND (validade IS NULL OR validade >= ?)', p.id, hoje()) : p.estoque;
   const s = p.granel_origem_id && p.granel_fator ? bd.um('SELECT id, estoque FROM produtos WHERE id = ?', p.granel_origem_id) : null;
   const sacos = s ? Math.floor(Math.max(0, s.estoque - reservado(bd, s.id, exceto)) / 1000) * p.granel_fator : 0;
-  return { tem: (lotes + sacos) as number, reservado: reservado(bd, p.id, exceto) };
+  return { tem: (lotes + sacos) as number, reservado: reservado(bd, p.id, exceto) + sacosPrometidos(bd, p.id, exceto) };
 }
 /** A mercadoria separada para a venda de um colega não sai para outra, a não ser que alguém libere. */
 export function respeitarReserva(c: Contexto, itens: { produto_id: number; quantidade: number }[], exceto: number | null) {
@@ -115,7 +120,7 @@ export function respeitarReserva(c: Contexto, itens: { produto_id: number; quant
     const l = livre(c.bd, p, exceto);
     // Falta de estoque mesmo sem reserva é avisada na saída.
     if (!l.reservado || quer > l.tem || quer <= l.tem - l.reservado) continue;
-    const v = c.bd.todos(`SELECT DISTINCT v.id FROM vendas v JOIN venda_itens i ON i.venda_id = v.id WHERE v.status = 'aguardando' AND v.enviada_em >= ? AND i.produto_id = ? AND v.id <> ? ORDER BY v.id LIMIT 4`, hoje(), id, exceto ?? 0).map((x) => x.id);
+    const v = c.bd.todos(`SELECT DISTINCT v.id FROM vendas v JOIN venda_itens i ON i.venda_id = v.id WHERE v.status = 'aguardando' AND i.produto_id IN (SELECT ? UNION SELECT id FROM produtos WHERE granel_origem_id = ?) AND v.id <> ? ORDER BY v.id LIMIT 4`, id, id, exceto ?? 0).map((x) => x.id);
     c.exigir('vendas.estoque_negativo', `"${p.nome}": ${l.tem - l.reservado > 0 ? `só ${fmtQtd(l.tem - l.reservado)} ${p.unidade} livre(s)` : 'nada livre'}. ${fmtQtd(l.reservado)} ${p.unidade} já estão separados para a venda ${v.join(', ')}, que espera o caixa.`);
   }
 }
@@ -223,7 +228,11 @@ export function movimentacao(c: Contexto, id: number, de: string, ate: string) {
   const soma = (g: string) => linhas.reduce((s, m) => s + (m.grupo === g ? m.quantidade : 0), 0);
   const inicio = c.bd.valor('SELECT COALESCE(SUM(quantidade), 0) FROM movimentos WHERE produto_id = ? AND quando < ?', id, de) as number;
   const entrou = soma('entrou'), saiu = soma('saiu'), corrigido = soma('corrigido');
-  return { produto: p, inicio, entrou, saiu, corrigido, fim: inicio + entrou + saiu + corrigido, linhas };
+  // Venda que o caixa ainda não recebeu não é saída de verdade, mas já tirou a mercadoria do que se vê. Aqui aparece para onde ela foi e se voltou.
+  const fila = c.bd.todos(`SELECT v.id, v.enviada_em, v.status, v.cancelada_em, v.cancelamento, SUM(i.quantidade) AS quantidade, u.nome AS vendedor, k.nome AS quem FROM vendas v JOIN venda_itens i ON i.venda_id = v.id JOIN usuarios u ON u.id = v.vendedor_id LEFT JOIN usuarios k ON k.id = v.cancelada_por
+    WHERE i.produto_id = ? AND v.enviada_em IS NOT NULL AND v.concluida_em IS NULL AND v.status IN ('aguardando','recusada','cancelada') AND (v.status = 'aguardando' OR v.enviada_em BETWEEN ? AND ?) GROUP BY v.id ORDER BY v.enviada_em DESC LIMIT 200`, id, de, fim)
+    .map(({ status, ...v }): Linha => ({ ...v, situacao: status === 'aguardando' ? 'esperando' : status === 'recusada' ? 'editando' : 'voltou' }));
+  return { produto: { ...p, reservado: reservado(c.bd, id) }, inicio, entrou, saiu, corrigido, fim: inicio + entrou + saiu + corrigido, linhas, fila };
 }
 
 /* ---------- Inventário ---------- */
@@ -275,10 +284,10 @@ export function concluirInventario(c: Contexto, id: number) {
 function analisar(c: Contexto, dias: number, cobertura: number): (Linha & { sugerido: number; acaba_em: number | null; prazo: number })[] {
   const desde = c.bd.valor<string>(`SELECT date(?, ?)`, hoje(), `-${dias} days`);
   const linhas = c.bd.todos(`
-    SELECT p.id, p.codigo, p.nome, p.unidade, p.estoque, p.estoque_min, p.estoque_max, p.ultimo_custo4, p.granel_origem_id,
+    SELECT p.id, p.codigo, p.nome, p.unidade, p.estoque - COALESCE(r.quantidade, 0) AS estoque, p.estoque_min, p.estoque_max, p.ultimo_custo4, p.granel_origem_id,
       COALESCE((SELECT -SUM(m.quantidade) FROM movimentos m WHERE m.produto_id = p.id AND m.tipo IN ('venda','abertura','devolucao','cancelamento') AND m.quando >= ?), 0) AS saida,
       f.id AS fornecedor_id, f.nome AS fornecedor, f.telefone, COALESCE(f.prazo_entrega, 7) AS prazo
-    FROM produtos p
+    FROM produtos p LEFT JOIN ${NA_FILA} r ON r.produto_id = p.id
     LEFT JOIN fornecedores f ON f.id = (SELECT fp.fornecedor_id FROM fornecedor_produtos fp WHERE fp.produto_id = p.id ORDER BY fp.ultima_compra DESC LIMIT 1)
     WHERE p.ativo = 1 AND p.controla_estoque = 1 AND p.granel_origem_id IS NULL`, desde);
   return linhas.map((l) => {
@@ -318,8 +327,8 @@ export function sinalizar(c: Contexto, d: { produto_id: number; quantidade: numb
   return c.bd.inserir('pedidos_estoque', { ...dados, produto_id: p.id, criado_em: agora(), usuario_id: c.usuario.id });
 }
 export function listaPedidos(c: Contexto, fechados = false) {
-  return c.bd.todos(`SELECT x.*, p.codigo, p.nome, p.unidade, p.estoque, p.estoque_min, ${c.pode('produtos.ver_custo') ? 'p.ultimo_custo4' : 'NULL AS ultimo_custo4'}, u.nome AS usuario, q.nome AS comprador, f.id AS fornecedor_id, f.nome AS fornecedor, f.telefone
-    FROM pedidos_estoque x JOIN produtos p ON p.id = x.produto_id LEFT JOIN usuarios u ON u.id = x.usuario_id LEFT JOIN usuarios q ON q.id = x.pedido_por
+  return c.bd.todos(`SELECT x.*, p.codigo, p.nome, p.unidade, p.estoque - COALESCE(r.quantidade, 0) AS estoque, p.estoque_min, ${c.pode('produtos.ver_custo') ? 'p.ultimo_custo4' : 'NULL AS ultimo_custo4'}, u.nome AS usuario, q.nome AS comprador, f.id AS fornecedor_id, f.nome AS fornecedor, f.telefone
+    FROM pedidos_estoque x JOIN produtos p ON p.id = x.produto_id LEFT JOIN ${NA_FILA} r ON r.produto_id = p.id LEFT JOIN usuarios u ON u.id = x.usuario_id LEFT JOIN usuarios q ON q.id = x.pedido_por
     LEFT JOIN fornecedores f ON f.id = (SELECT fp.fornecedor_id FROM fornecedor_produtos fp WHERE fp.produto_id = p.id ORDER BY fp.ultima_compra DESC LIMIT 1)
     WHERE x.status ${fechados ? `IN ('recebido','cancelado') ORDER BY x.fechado_em DESC LIMIT 200` : `IN ('sinalizado','pedido') ORDER BY x.urgente DESC, x.id`}`);
 }

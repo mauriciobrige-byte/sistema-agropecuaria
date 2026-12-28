@@ -28,7 +28,8 @@ export function rotasCadastros({ bd, rota }: Rotas) {
   };
   const paraVenda = (c: Contexto, p: Linha, pedido: number | null = null) => {
     const separado = estoque.reservado(bd, p.id, pedido);
-    const s = p.granel_origem_id ? bd.um('SELECT nome, unidade, estoque FROM produtos WHERE id = ?', p.granel_origem_id) : null;
+    const s = p.granel_origem_id ? bd.um('SELECT id, nome, unidade, estoque FROM produtos WHERE id = ?', p.granel_origem_id) : null;
+    if (s) s.estoque -= estoque.reservado(bd, s.id, pedido);
     return {
       ...semCusto(c, p), promocao: promocaoVigente(bd, p), fechado: s, embalagens: embalagensDe(bd, p.id),
       reservado: separado,
@@ -65,8 +66,8 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     const onde = [f.sql, q.inativos === '1' ? 'p.unido_id IS NULL AND p.ativo = 0' : 'p.ativo = 1'];
     const args: (string | number)[] = [...f.args];
     if (q.categoria) { onde.push('p.categoria_id = ?'); args.push(Number(q.categoria)); }
-    if (q.filtro === 'baixo') onde.push('p.controla_estoque = 1 AND p.estoque <= p.estoque_min');
-    if (q.filtro === 'zerado') onde.push('p.controla_estoque = 1 AND p.estoque <= 0');
+    if (q.filtro === 'baixo') onde.push(`p.controla_estoque = 1 AND p.estoque - COALESCE((SELECT quantidade FROM ${estoque.NA_FILA} WHERE produto_id = p.id), 0) <= p.estoque_min`);
+    if (q.filtro === 'zerado') onde.push(`p.controla_estoque = 1 AND p.estoque - COALESCE((SELECT quantidade FROM ${estoque.NA_FILA} WHERE produto_id = p.id), 0) <= 0`);
     if (q.filtro === 'receita') onde.push(`p.exige_receita <> 'nao'`);
     if (q.filtro === 'sem_fiscal') onde.push('(p.ncm IS NULL OR p.perfil_fiscal_id IS NULL)');
     if (q.filtro === 'fracionados') onde.push('p.fracionado = 1');
@@ -75,7 +76,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     const w = onde.join(' AND ');
     return {
       total: bd.valor(`SELECT COUNT(*) FROM produtos p WHERE ${w}`, ...args),
-      itens: comEmbalagens(bd, bd.todos(`SELECT p.*, c.nome AS categoria FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id WHERE ${w} ORDER BY p.nome LIMIT ? OFFSET ?`, ...args, Math.min(limite, 1000), pular).map((p) => semCusto(c, p))),
+      itens: comEmbalagens(bd, bd.todos(`SELECT p.*, c.nome AS categoria, COALESCE(r.quantidade, 0) AS reservado FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id LEFT JOIN ${estoque.NA_FILA} r ON r.produto_id = p.id WHERE ${w} ORDER BY p.nome LIMIT ? OFFSET ?`, ...args, Math.min(limite, 1000), pular).map((p) => semCusto(c, p))),
     };
   });
   rota('GET', '/produtos/proximo-codigo', 'produtos.editar', ({ c }) => ({ codigo: proximoCodigo(c) }));

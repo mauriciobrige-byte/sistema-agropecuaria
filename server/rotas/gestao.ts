@@ -1,3 +1,4 @@
+import { NA_FILA } from '../servicos/estoque.ts';
 import { mudancas } from '../servicos/mudancas.ts';
 import { createReadStream } from 'node:fs';
 import { z } from 'zod';
@@ -98,7 +99,7 @@ export function rotasGestao({ bd, rota, ia }: Rotas) {
     const f = filtroBusca('busca', q.q ?? '');
     if (!f.args.length) return { produtos: [], clientes: [], vendas: [] };
     return {
-      produtos: c.pode('produtos.ver') ? bd.todos(`SELECT id, nome, codigo, preco, estoque, unidade FROM produtos WHERE ativo=1 AND ${f.sql} ORDER BY nome LIMIT 7`, ...f.args) : [],
+      produtos: c.pode('produtos.ver') ? bd.todos(`SELECT id, nome, codigo, preco, estoque - COALESCE((SELECT quantidade FROM ${NA_FILA} WHERE produto_id = produtos.id), 0) AS estoque, unidade FROM produtos WHERE ativo=1 AND ${f.sql} ORDER BY nome LIMIT 7`, ...f.args) : [],
       clientes: c.pode('clientes.ver') ? bd.todos(`SELECT id, nome, telefone, municipio FROM clientes WHERE ativo=1 AND ${f.sql} ORDER BY nome LIMIT 7`, ...f.args) : [],
       vendas: c.pode('vendas.ver_todas') && /^\d+$/.test(q.q!) ? bd.todos(`SELECT id, total, concluida_em FROM vendas WHERE id = ? AND status IN ('concluida','cancelada')`, Number(q.q)) : [],
     };

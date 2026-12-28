@@ -99,8 +99,8 @@ A tela **Vender** só **envia** a venda para o caixa, seja quem for: vendedor, c
 
 **Um caixa por vez:** com o caixa aberto por uma pessoa, ninguém abre outro. Dono e gerente que receberem uma venda lançam nesse mesmo caixa.
 
-- **No envio**, o sistema já confere preço, desconto, receita, cliente e estoque, e **separa a mercadoria**: ninguém mais vende o que está separado, a não ser com liberação. A reserva vale até o fim do dia.
-- **Venda esquecida:** se passar de um dia para o outro sem aceite, aparece em vermelho no Relatório individual e em **Aceite do caixa**, e solta a mercadoria.
+- **No envio**, o sistema já confere preço, desconto, receita, cliente e estoque, e **separa a mercadoria**: ela já sai do número que aparece em todas as telas, e ninguém mais vende o que está separado, a não ser com liberação. Se o caixa não receber, liberar a edição ou a venda for cancelada, ela volta na hora. Recebida, a saída é gravada uma vez só.
+- **Venda esquecida:** se passar de um dia para o outro sem aceite, aparece em vermelho no Relatório individual e em **Aceite do caixa**, e a mercadoria continua fora do estoque até alguém receber, liberar ou cancelar.
 - **Vendedor e estoquista** não veem **Aceite do caixa** nem **Caixa**. O que eles enviaram e o que voltou para corrigir aparece no alto de **Vendas**.
 - **No caixa**, em **Aceite do caixa**, a pessoa confere, escolhe o pagamento e recebe. Produtos, preço, desconto, frete e cliente não mudam ali, nem com o dono.
 - **Para mudar a venda**, o caixa aperta **Liberar edição** e escreve o motivo. Ela volta para quem vendeu, que ajusta e manda de novo, com o mesmo número. Enquanto está com o caixa, o vendedor não mexe: ele usa **Pedir para editar**, e o pedido aparece na fila do caixa.
