@@ -20,15 +20,11 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-node preparar.mjs
-if errorlevel 1 goto erro
 rem O navegador abre sozinho quando o sistema estiver pronto.
 set ABRIR=1
-call npm run start
-pause
-exit /b 0
-
-:erro
-echo.
-echo  Nao foi possivel preparar o sistema. Confira a internet e tente de novo.
-pause
+rem O bloco entre parenteses e lido de uma vez: a atualizacao pode trocar este arquivo com ele aberto.
+(
+  node iniciar.mjs
+  pause
+  exit /b 0
+)

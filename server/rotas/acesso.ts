@@ -1,3 +1,4 @@
+import { VERSAO } from '../servicos/atualizacao.ts';
 import { z } from 'zod';
 import { cnpjValido, limpaDoc } from '../../shared/documentos.ts';
 import { type Ajustes, nomePermissao, permissoesDe, TODAS_PERMISSOES } from '../../shared/permissoes.ts';
@@ -20,7 +21,7 @@ export function rotasAcesso({ app, bd, rota, ia }: Rotas) {
   const vazio = () => !bd.valor('SELECT COUNT(*) FROM usuarios');
   const agente = (h: Record<string, unknown>) => String(h['user-agent'] ?? '');
 
-  app.get('/api/inicio', async () => ({ primeira_vez: vazio(), loja: lerConfig(bd).empresa.nome }));
+  app.get('/api/inicio', async () => ({ primeira_vez: vazio(), loja: lerConfig(bd).empresa.nome, versao: VERSAO }));
   app.get('/api/saude', async () => ({ ok: bd.valor('SELECT 1') === 1 }));
 
   app.post('/api/primeiro-acesso', async (req, res) => {

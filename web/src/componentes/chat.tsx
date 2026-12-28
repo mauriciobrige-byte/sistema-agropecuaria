@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ChevronLeft, MessageCircle, ScanBarcode, SendHorizontal, ShoppingBasket, X } from 'lucide-react';
+import { ChevronLeft, MessageCircle, RefreshCw, ScanBarcode, SendHorizontal, ShoppingBasket, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
 import { dataHoraBr, reais } from '../../../shared/numeros.ts';
@@ -69,6 +69,11 @@ export function Chat() {
   useEffect(() => { if (boletos) tocar(); }, [boletos]);
   // Quem está em outra aba ou programa vê o número no título da janela.
   useEffect(() => { const t = document.title.replace(/^\(\d+\) /, ''); const n = total + espera + (boletos ? 1 : 0); document.title = n ? `(${n}) ${t}` : t; }, [total, espera, boletos, pathname]);
+  // O sistema foi atualizado com esta tela aberta: ela ainda é a antiga até recarregar.
+  const versao = useDados<{ versao: string }>('/inicio', { cada: 60_000 }).data?.versao;
+  const minha = useRef<string | null>(null);
+  if (versao && !minha.current) minha.current = versao;
+  const velha = !!versao && versao !== minha.current;
   if (!d || pathname.startsWith('/imprimir')) return null;
   const atualizar = () => { void qc.invalidateQueries({ predicate: (q) => /^\/(avisos|chat)/.test(String(q.queryKey[0])) }); };
   const adiar = (p: Pendente) => { setAdiados((a) => ({ ...a, [p.vendedor_id]: p.ultima })); setTimeout(() => setAdiados((a) => { const { [p.vendedor_id]: _, ...r } = a; return r; }), 120_000); };
@@ -79,7 +84,8 @@ export function Chat() {
   const pilula = d.lado === 'caixa' && d.destaque && espera > vistas && pathname !== '/aceites' && !search.includes('pedido=');
   return (
     <>
-      {(cartoes.length > 0 || diretas.length > 0 || pilula || d.boletos) && <div className={`flutua ${pathname === '/vender' ? 'na-venda' : ''}`}>
+      {(cartoes.length > 0 || diretas.length > 0 || pilula || d.boletos || velha) && <div className={`flutua ${pathname === '/vender' ? 'na-venda' : ''}`}>
+        {velha && <div className="espera"><RefreshCw size={20} /><span className="cresce">O sistema foi atualizado.{pathname === '/vender' && ' Termine a venda e recarregue.'}</span><button className="bt p" onClick={() => location.reload()}>Recarregar</button></div>}
         {d.boletos && <CartaoBoletos b={d.boletos} aoMudar={atualizar} />}
         {pilula && <div className="espera"><ShoppingBasket size={20} /><Link to="/aceites" className="cresce">{espera} {espera === 1 ? 'venda esperando' : 'vendas esperando'} você aceitar{d.esquecidas > 0 && `, ${d.esquecidas} de outro dia`}</Link><button className="bt leve p" aria-label="Lembrar depois" onClick={() => setVistas(espera)}><X size={16} /></button></div>}
         {diretas.slice(0, 3).map((p) => <CartaoChat key={`d${p.pessoa_id}`} p={{ ...p, vendedor_id: 0, vendedor: p.autor, venda_id: null, venda_status: null }} pessoa={p.pessoa_id} lado="caixa" aoMudar={atualizar} aoAdiar={() => adiarDireta(p)} />)}

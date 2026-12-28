@@ -1,3 +1,4 @@
+import { podeAtualizar, temNova } from './atualizacao.ts';
 import { quantosAvisos } from './oportunidades.ts';
 import { esquecidas, ladoDe } from './chat.ts';
 import { alertaCopia } from './copia.ts';
@@ -234,6 +235,7 @@ export function painel(c: Contexto) {
   if (c.pode('clientes.receber')) r.boletos_problema = bd.valor(`SELECT COUNT(*) FROM boletos WHERE status = 'recusado'`);
   const lado = ladoDe(c.usuario);
   if (lado) r.esquecidas = esquecidas(c, lado);
+  if (c.pode('config.gerir')) r.atualizacao = temNova(bd) && podeAtualizar(bd) ? 1 : 0;
   if (c.pode('caixa.ver_todos')) {
     r.pix_soltos = pixSoltos(bd).length;
     r.quebras = cfg.seguranca.quebra_alerta ? bd.valor('SELECT COUNT(*) FROM caixas WHERE fechado_em >= ? AND ABS(diferenca) >= ?', somaDias(h, -6), cfg.seguranca.quebra_alerta) : 0;

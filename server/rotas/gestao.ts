@@ -1,3 +1,4 @@
+import { atualizar, estado, procurar } from '../servicos/atualizacao.ts';
 import { NA_FILA } from '../servicos/estoque.ts';
 import { mudancas } from '../servicos/mudancas.ts';
 import { createReadStream } from 'node:fs';
@@ -83,6 +84,9 @@ export function rotasGestao({ bd, rota, ia }: Rotas) {
     const { de, ate } = periodo(q);
     return bd.todos(`SELECT a.*, u.nome AS usuario, x.nome AS autorizador FROM auditoria a LEFT JOIN usuarios u ON u.id = a.usuario_id LEFT JOIN usuarios x ON x.id = a.autorizador_id WHERE a.quando BETWEEN ? AND ? ${q.acao ? 'AND a.acao LIKE ?' : ''} ORDER BY a.id DESC LIMIT 500`, de, `${ate} 23:59:59`, ...(q.acao ? [`${q.acao}%`] : []));
   });
+  rota('GET', '/atualizacao', 'config.gerir', () => estado(bd));
+  rota('POST', '/atualizacao/procurar', 'config.gerir', () => procurar(bd));
+  rota('POST', '/atualizacao', 'config.gerir', ({ c }) => atualizar(c));
   rota('POST', '/backup', 'config.backup', ({ c }) => {
     c.auditar('backup.baixar');
     if (!bd.backup(hoje())) throw new Erro('Backup indisponível neste ambiente.');

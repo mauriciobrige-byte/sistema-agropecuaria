@@ -48,3 +48,21 @@ jobs:
           npm run typecheck
           if ($LASTEXITCODE) { exit 1 }
           npm test
+  # Versão nova no package.json, com tudo aprovado acima: publica para a loja atualizar pelo botão.
+  publicar:
+    needs: windows
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          V=$(node -p "require('./package.json').version")
+          if gh release view "v$V" >/dev/null 2>&1; then echo "A versão $V já foi publicada."; exit 0; fi
+          awk -v v="## $V" '$0==v{p=1;next} /^## /{p=0} p' NOVIDADES.md | sed '/^$/d' > /tmp/novidades.txt
+          test -s /tmp/novidades.txt || { echo "Faltam as novidades da versão $V em NOVIDADES.md"; exit 1; }
+          git archive --prefix=sistema-agropecuaria/ -o sistema-agropecuaria.zip HEAD
+          gh release create "v$V" sistema-agropecuaria.zip --title "Versão $V" --notes-file /tmp/novidades.txt --target "$GITHUB_SHA"

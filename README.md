@@ -37,7 +37,7 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 
 **Celular fora da loja:** use um programa de rede privada, como Tailscale ou NetBird, no computador principal e no celular, com a mesma conta. O endereço aparece em **Conectar celular > Fora da loja**. Confira o plano: a versão gratuita do Tailscale não é para uso comercial. Nunca abra a porta do sistema no roteador.
 
-**Atualizar para uma versão nova:** feche a janela preta, copie os arquivos novos por cima dos antigos, sem apagar a pasta `dados`, e abra o `Iniciar.bat`. Ele percebe a mudança e prepara tudo de novo.
+**Atualizar para uma versão nova:** em **Configurações > Atualizações**, clique em **Atualizar agora**. Veja [Atualizações](#atualizações).
 
 **Impressão:** cupom de 80 mm, etiquetas e recibos saem pela impressora configurada no navegador. Para não aparecer a janela de impressão a cada venda, abra o Chrome com `--kiosk-printing`.
 
@@ -294,6 +294,19 @@ Em **Configurações > Vendas e Pix**, escolha **Automática pelo Asaas**. Usa a
 - Se o cliente pagar e a venda não for concluída, o valor aparece em **Segurança > Pix sem venda**.
 
 > Escrito pela documentação do Asaas e testado com respostas simuladas. **Ainda não recebeu um Pix real.** Teste primeiro no ambiente de teste do Asaas e depois com um valor pequeno.
+
+## Atualizações
+
+O sistema está em uso. Tudo o que for mudado daqui para a frente entra como **atualização**, e nenhuma atualização apaga ou muda o que já foi lançado: clientes, produtos, estoque, vendas, caixa, contas, notas, usuários e configurações.
+
+- **Como atualizar:** o administrador entra em **Configurações > Atualizações**. O sistema procura uma versão nova uma vez por dia e mostra o que muda. **Atualizar agora** tira o sistema do ar por alguns minutos.
+- **Onde ficam os dados:** na pasta `dados`, separada do programa. A atualização só troca o programa, e um pacote que tentasse mexer nessa pasta é recusado.
+- **Antes de abrir a versão nova**, o sistema guarda uma cópia (`dados/backups/antes-da-atualizacao-...db`, as 10 últimas), aplica a mudança em outra cópia e compara todos os registros que já existiam, um por um. Se um só tiver sumido ou mudado, a versão nova não entra.
+- **Se algo falhar** (sem internet, falta de luz, defeito na versão nova), ele volta sozinho para a versão que funcionava, e a tela diz o motivo.
+- **Não instale em outra pasta.** Se abrir o programa em uma pasta nova no mesmo computador, ele avisa onde está a loja em vez de abrir uma vazia.
+- **Sem o botão:** com a janela preta fechada, copie os arquivos novos por cima dos antigos, sem apagar `dados`, e abra o `Iniciar.bat`. A cópia e a comparação são as mesmas.
+
+**Para quem publica uma versão:** mude `version` no `package.json`, escreva as novidades em `NOVIDADES.md` e envie ao `main`. Depois que todos os testes passam no Windows, o GitHub publica sozinho. Nunca altere um `server/esquema-*.sql` já publicado: crie o próximo e acrescente em `tests/esquemas-publicados.json`. Quem pode gravar neste repositório pode mudar o programa da loja: dê essa permissão a pouca gente. Para ver e baixar, ninguém precisa dela.
 
 ## Cópia de segurança
 

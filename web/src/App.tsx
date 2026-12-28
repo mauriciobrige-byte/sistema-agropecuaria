@@ -100,7 +100,7 @@ const MENU: { nome: string; icone: Item['icone']; abas: Item[] }[] = [
     { para: '/auditoria', nome: 'Auditoria', icone: History, perm: 'auditoria.ver' },
   ] },
   { nome: 'Configurações', icone: Settings, abas: [
-    { para: '/configuracoes', nome: 'Loja', icone: Settings, perm: ['config.gerir', 'config.backup'] },
+    { para: '/configuracoes', nome: 'Loja', icone: Settings, perm: ['config.gerir', 'config.backup'], selo: 'atualizacao' },
     { para: '/usuarios', nome: 'Usuários', icone: UserCog, perm: 'usuarios.gerir' },
     { para: '/dados', nome: 'Importar e exportar', icone: FileSpreadsheet, perm: ['dados.exportar', 'produtos.editar', 'financeiro.editar'] },
     { para: '/conectar', nome: 'Conectar celular', icone: Smartphone },

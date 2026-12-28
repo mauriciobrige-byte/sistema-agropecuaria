@@ -1,1 +1,3 @@
 *.bat text eol=crlf
+*.gz binary
+tests/loja-1.0.0.db.gz export-ignore

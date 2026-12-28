@@ -31,13 +31,17 @@ export class Banco {
     this.funcoes();
     const { user_version: versao } = this.con.prepare('PRAGMA user_version').get() as { user_version: number };
     if (versao > MIGRACOES.length) throw new Error('Este banco foi criado por uma versão mais nova do sistema. Atualize o sistema.');
-    for (let v = versao; v < MIGRACOES.length; v++) {
-      this.transacao(() => {
+    if (versao === MIGRACOES.length) return;
+    // Quem abre pelo Iniciar.bat já guardou a cópia no ensaio. Aqui cobre quem abriu de outro jeito.
+    if (versao && this.pasta && !process.env.LANCADOR && !arquivo.endsWith('.ensaio')) this.backup(`v${versao}-${Date.now()}`, 'antes-da-atualizacao', 10);
+    // Tudo ou nada: ou o banco chega inteiro na versão nova, ou continua como estava.
+    this.transacao(() => {
+      for (let v = versao; v < MIGRACOES.length; v++) {
         this.con.exec(MIGRACOES[v]!);
         if (v === 0) this.sementes();
         this.con.exec(`PRAGMA user_version = ${v + 1}`);
-      });
-    }
+      }
+    });
   }
 
   /** Funções que os gatilhos da trilha usam (esquema-7.sql). */
