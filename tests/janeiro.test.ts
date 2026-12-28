@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { precoVenda, quantidadePorValor } from '../shared/regras.ts';
 import { lerExtrato, valorExtrato } from '../shared/extrato.ts';
 import { criarApp } from '../server/app.ts';
 import type { Banco, Linha } from '../server/banco.ts';
@@ -8,7 +9,7 @@ import { Contexto, hoje } from '../server/nucleo.ts';
 import * as caixa from '../server/servicos/caixa.ts';
 import * as conc from '../server/servicos/conciliacao.ts';
 import { enviar } from '../server/servicos/autorizacao-compra.ts';
-import { lerMedida } from '../shared/numeros.ts';
+import { lerMedida, totalItem } from '../shared/numeros.ts';
 import { lancar as contar, contagensDoDia, detalhe } from '../server/servicos/conferencia.ts';
 import { analisar, aplicarSugestoes, historico, rotinaCredito } from '../server/servicos/credito.ts';
 import { conferir, fechar, marcar, relatorioCaixa } from '../server/servicos/fechamento.ts';
@@ -312,4 +313,18 @@ test('venda fracionada: 200g vale 0,2kg, e quem autoriza é o cadastro do produt
   for (const q of [200, 500, 800]) assert.ok(vende(sim, q));
   assert.ok(vende(nao, 1000));
   assert.throws(() => vende(nao, 200), /Autorize no cadastro/);
+});
+
+test('venda por valor: calcula a quantidade sem passar do que o cliente pediu', () => {
+  assert.equal(quantidadePorValor({ preco: 220 }, 1500), 6818);
+  for (const preco of [1, 99, 220, 890, 8990, 123_456]) for (const v of [100, 1500, 2000, 9999]) {
+    const q = quantidadePorValor({ preco }, v);
+    assert.ok(totalItem(preco, q) <= v && v - totalItem(preco, q) <= Math.ceil(preco / 1000) + 1, `${preco} ${v}`);
+  }
+  // O valor alcança o atacado: vale o preço de atacado.
+  const atacado = { preco: 1000, preco_atacado: 800, qtd_atacado: 10_000 };
+  const q = quantidadePorValor(atacado as any, 10_000);
+  assert.deepEqual([q, totalItem(precoVenda(atacado as any, null, q).preco, q)], [12_500, 10_000]);
+  assert.equal(quantidadePorValor({ preco: 220 }, 1500, 300), 5000);
+  assert.deepEqual([quantidadePorValor({ preco: 0 }, 100), quantidadePorValor({ preco: 500_000 }, 1)], [0, 0]);
 });

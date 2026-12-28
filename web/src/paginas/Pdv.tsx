@@ -3,8 +3,8 @@ import { ArrowLeft, Banknote, Clock, CreditCard, FileText, MessageCircle, Minus,
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formataDoc, linkWhats, UFS } from '../../../shared/documentos.ts';
-import { aplicaPct, dataBr, lerMedida, lerNumero, lerQtd, numero2, pct, qtd, ratear, reais, somaDias, somaMeses, totalItem } from '../../../shared/numeros.ts';
-import { ehPrazo, comoVendido, type Embalagem, type Forma, nomeForma, palavrasNoNome, paraEstoque, precoVenda, type Promocao, RECEITAS, type TipoReceita } from '../../../shared/regras.ts';
+import { aplicaPct, dataBr, lerMedida, lerNumero, lerQtd, lerReais, numero2, pct, qtd, ratear, reais, somaDias, somaMeses, totalItem } from '../../../shared/numeros.ts';
+import { ehPrazo, comoVendido, type Embalagem, type Forma, nomeForma, palavrasNoNome, paraEstoque, precoVenda, quantidadePorValor, type Promocao, RECEITAS, type TipoReceita } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, Escolher, Faixa, hojeIso, Janela, JanelaForm, Lista, Marcar, Numero, Segmento, Texto, useAtraso, useDados } from '../componentes/base.tsx';
 import { api, imprimir, pegar, usarPasse } from '../lib/api.ts';
 import { type Eu, SessaoCtx, usePode, useSessao } from '../lib/sessao.tsx';
@@ -14,6 +14,14 @@ import { PixAutomatico } from '../componentes/pix.tsx';
 import { FormCliente } from './Clientes.tsx';
 
 /** "3*", "2,5x" ou "200g*" na frente do produto. */
+const VALOR = /^\s*(?:r\$\s*([\d.,]+)|([\d.,]+)\s*reais)\s*(?:\*|x\s|de\s)?\s*(.*)$/i;
+/** Separa o que veio na frente do nome: "15 reais de milho", "r$15 milho", "200g*milho", "3*enxada". */
+function separar(t: string): [string | null, string] {
+  const v = VALOR.exec(t);
+  if (v) return [`R$ ${v[1] ?? v[2]}`, v[3]!];
+  const m = QUANTO.exec(t);
+  return m ? [m[1]!, m[2]!] : [null, t];
+}
 const QUANTO = /^\s*([\d.,]+\s*(?:kg|g|ml|l)?)\s*[*x]\s*(.*)$/i;
 type Prod = { id: number; nome: string; codigo: string; unidade: string; preco: number; preco_atacado: number | null; qtd_atacado: number | null; estoque: number; disponivel: number; reservado: number; controla_estoque: number; fracionado: number; exige_receita: TipoReceita; promocao: Promocao | null; carencia: string | null; indicacao: string | null; local: string | null; proximo_lote: { lote: string; validade: string | null } | null; embalagens?: Embalagem[] };
 /** `quantidade` e `preco` são da embalagem escolhida (`e`), ou da unidade do produto quando vai solto. */
@@ -110,9 +118,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   const campo = useRef<HTMLInputElement>(null);
   const termo = useAtraso(t, 160);
   // "3*arame", "2,5*milho" ou "200g*milho": quantidade antes do produto.
-  const partes = QUANTO.exec(termo);
-  const mult = partes?.[1] ?? null;
-  const busca = partes ? partes[2]! : termo;
+  const [mult, busca] = separar(termo);
   // A mercadoria separada para esta própria venda conta como disponível.
   const doPedido = c.pedido ? `&pedido=${c.pedido.id}` : '';
   const q = useDados<{ exato: boolean; quantidade?: number; embalagem_id?: number; itens: Prod[] }>(`/produtos/busca?q=${encodeURIComponent(busca.trim())}${doPedido}`);
@@ -138,7 +144,9 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   };
   /** Granel digitado sem peso abre a janela para informar o peso ou o valor em reais. */
   const escolher = (o: Opcao, pedida?: number | string | null) => {
-    const quantidade = typeof pedida === 'string' ? (o.e ? lerQtd(pedida) : lerMedida(pedida, o.p.unidade)) : pedida;
+    const emReais = typeof pedida === 'string' && pedida.startsWith('R$') ? lerReais(pedida) : null;
+    if (emReais !== null && (o.e || !o.p.fracionado)) return avisarErro(o.e ? `Para lançar por valor, escolha ${o.p.nome} solto.` : `${o.p.nome} é vendido inteiro. Para vender por valor, autorize a venda fracionada no cadastro do produto.`);
+    const quantidade = emReais !== null ? quantidadePorValor(o.p, emReais) : typeof pedida === 'string' ? (o.e ? lerQtd(pedida) : lerMedida(pedida, o.p.unidade)) : pedida;
     if (pedida && !quantidade) return avisarErro(`“${pedida}” não serve para ${nomeDe(o)}, vendido por ${o.e?.unidade ?? o.p.unidade}.`);
     if (quantidade) adicionar(o, quantidade);
     else if (!o.e && o.p.fracionado) { setEditar({ chave: '', ...o, quantidade: 1000, preco: null }); setT(''); }
@@ -147,9 +155,8 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   const confirmar = async () => {
     const texto = campo.current?.value.trim() ?? '';
     if (!texto) { if (c.itens.length) abrirPagamento(); return; }
-    const m = QUANTO.exec(texto);
-    const n = m?.[1] ?? null;
-    const b = (m ? m[2]! : texto).trim();
+    const [n, resto] = separar(texto);
+    const b = resto.trim();
     if (!b) return;
     try {
       // Leitor de código de barras é mais rápido que a busca da tela: consulta na hora.
@@ -267,7 +274,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
           <div className="buscar"><ScanBarcode size={24} color="var(--verde)" />
             <input ref={campo} value={t} placeholder="Passe o código de barras ou digite o nome" aria-label="Produto" autoComplete="off" onChange={(e) => { setT(e.target.value); setSel(0); }}
               onKeyDown={(e) => { if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(sel + 1, lista.length - 1)); } else if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(0, sel - 1)); } else if (e.key === 'Enter') { e.preventDefault(); void confirmar(); } }} />
-            {mult && <span className="selo info num">{mult} ×</span>}
+            {mult && <span className="selo info num">{mult.startsWith('R$') ? mult : `${mult} ×`}</span>}
           </div>
           {busca.trim() ? (
             <div className="achados">
@@ -325,7 +332,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
           </div>
         </div>
       </div>
-      <div className="atalhos">{[['F2', 'produto'], ['F3', 'cliente'], ['F4', 'desconto'], ['F6', 'quantidade e preço'], ['F7', 'guardar venda'], ['F8', 'orçamento'], ['F9', envia ? 'enviar ao caixa' : 'receber'], ['F10', 'trocar vendedor'], ['3*nome', 'várias unidades']].map(([a, b]) => <span key={a}><kbd>{a}</kbd> {b}</span>)}</div>
+      <div className="atalhos">{[['F2', 'produto'], ['F3', 'cliente'], ['F4', 'desconto'], ['F6', 'quantidade e preço'], ['F7', 'guardar venda'], ['F8', 'orçamento'], ['F9', envia ? 'enviar ao caixa' : 'receber'], ['F10', 'trocar vendedor'], ['3*nome', 'várias unidades'], ['15 reais de…', 'por valor']].map(([a, b]) => <span key={a}><kbd>{a}</kbd> {b}</span>)}</div>
 
       {editar && <EditarItem item={editar} aoFechar={() => setEditar(null)} aoSalvar={(e, quantidade, preco) => { if (editar.chave) mudar(editar.chave, (x) => ({ ...x, e, quantidade, preco })); else adicionar({ p: editar.p, e }, quantidade); setEditar(null); }} />}
       {tela === 'cliente' && <EscolherCliente atual={c.cliente} aoFechar={() => setTela(null)} aoEscolher={(cliente) => { setC({ ...c, cliente }); setTela(null); }} />}
@@ -369,15 +376,24 @@ function EditarItem({ item, aoFechar, aoSalvar }: { item: Item; aoFechar: () => 
   const fim = preco ?? auto;
   const menor = solto ? MENOR[item.p.unidade] : undefined;
   const [emMenor, setEmMenor] = useState(false);
+  const [porValor, setPorValor] = useState(false);
+  /** O valor manda: a quantidade é calculada e refeita se o preço mudar. */
+  const comValor = (v: number | null, p = preco) => { setValor(v); setQ(v ? quantidadePorValor(item.p, v, p) || null : null); };
   const usar = (v: number) => { setQ(v); setValor(null); setVp((x) => x + 1); };
   return (
-    <JanelaForm titulo={item.p.nome} aoFechar={aoFechar} botao={item.chave ? 'Atualizar' : 'Adicionar'} aoGravar={() => { if (!quantidade || quantidade <= 0) return avisarErro('Informe a quantidade.'); if (!solto && quantidade % 1000) return avisarErro('Informe uma quantidade inteira.'); aoSalvar(e, quantidade, preco === auto ? null : preco); }}>
+    <JanelaForm titulo={item.p.nome} aoFechar={aoFechar} botao={item.chave ? 'Atualizar' : 'Adicionar'} aoGravar={() => { if (!quantidade || quantidade <= 0) return avisarErro(porValor && valor ? 'Este valor é pequeno demais para este produto.' : porValor ? 'Informe o valor.' : 'Informe a quantidade.'); if (!solto && quantidade % 1000) return avisarErro('Informe uma quantidade inteira.'); aoSalvar(e, quantidade, preco === auto ? null : preco); }}>
       <div className="form">
-        {!!item.p.embalagens?.length && <div className="jeitos">{[null, ...item.p.embalagens].map((x) => <button type="button" key={x?.id ?? 0} aria-pressed={x?.id === e?.id} onClick={() => { setE(x); setPreco(null); setValor(null); setQ(x || !item.p.fracionado ? 1000 : null); setVp((n) => n + 1); }}><b>{x?.nome ?? (item.p.fracionado ? `Solto, por ${item.p.unidade}` : item.p.unidade)}</b><span className="num">{reais(precoVenda(item.p, x, 0).preco)}</span></button>)}</div>}
-        <Campo rotulo={`Quantidade (${emMenor ? menor : un})`} classe="c6" dica={menor && !!quantidade && (emMenor ? `${qtd(quantidade)} ${un}` : `${quantidade} ${menor}`)}><Numero key={`q${vp}${emMenor}`} casas={emMenor ? 0 : 3} ler={solto ? (t) => (emMenor && /^[\d.,\s]*$/.test(t) ? lerNumero(t, 0) : lerMedida(t, item.p.unidade)) : undefined} valor={quantidade} aoMudar={(v) => { setQ(v); setValor(null); }} className="grande" autoFocus /></Campo>
-        {solto ? <Campo rotulo="Ou o valor em R$" classe="c6" dica="“Me vê vinte reais de milho”"><Numero valor={valor} aoMudar={(v) => { setValor(v); if (v && fim) { setQ(Math.round((v * 1000) / fim)); setVp((x) => x + 1); } }} className="grande" /></Campo> : <Campo rotulo="Preço unitário" classe="c6" dica={`Preço automático: ${reais(auto)}`}><Numero valor={fim} aoMudar={(v) => setPreco(v)} className="grande" /></Campo>}
+        {!!item.p.embalagens?.length && <div className="jeitos">{[null, ...item.p.embalagens].map((x) => <button type="button" key={x?.id ?? 0} aria-pressed={x?.id === e?.id} onClick={() => { setE(x); setPreco(null); setValor(null); setQ(x || !item.p.fracionado ? 1000 : null); setPorValor(false); setVp((n) => n + 1); }}><b>{x?.nome ?? (item.p.fracionado ? `Solto, por ${item.p.unidade}` : item.p.unidade)}</b><span className="num">{reais(precoVenda(item.p, x, 0).preco)}</span></button>)}</div>}
+        {solto && <div style={{ gridColumn: '1 / -1' }}><Segmento valor={porValor ? 'v' : 'q'} aoMudar={(v) => { setPorValor(v === 'v'); setValor(null); if (v === 'v') setQ(null); setVp((n) => n + 1); }} opcoes={[['q', menor ? 'Por peso ou medida' : 'Por quantidade'], ['v', 'Por valor (R$)']]} /></div>}
+        {porValor ? <>
+          <Campo rotulo="Quanto o cliente quer gastar (R$)" classe="c6" dica="Digite o valor e o sistema calcula a quantidade."><Numero key={`v${vp}`} valor={valor} aoMudar={(v) => comValor(v)} className="grande" autoFocus /></Campo>
+          <div className="c6" aria-live="polite"><span className="fraco">Dá para levar</span><div className="num" style={{ fontSize: 30, fontWeight: 750 }}>{quantidade ? `${qtd(quantidade)} ${un}` : '—'}</div>{menor && !!quantidade && <span className="fraco num">{quantidade.toLocaleString('pt-BR')} {menor}</span>}</div>
+          <div className="linha" style={{ gridColumn: '1 / -1' }}>{[5, 10, 15, 20, 50].map((v) => <button type="button" key={v} className="bt p" onClick={() => { comValor(v * 100); setVp((n) => n + 1); }}>R$ {v}</button>)}</div>
+        </> : <>        <Campo rotulo={`Quantidade (${emMenor ? menor : un})`} classe="c6" dica={menor && !!quantidade && (emMenor ? `${qtd(quantidade)} ${un}` : `${quantidade} ${menor}`)}><Numero key={`q${vp}${emMenor}`} casas={emMenor ? 0 : 3} ler={solto ? (t) => (emMenor && /^[\d.,\s]*$/.test(t) ? lerNumero(t, 0) : lerMedida(t, item.p.unidade)) : undefined} valor={quantidade} aoMudar={(v) => { setQ(v); setValor(null); }} className="grande" autoFocus /></Campo>
+        {!solto && <Campo rotulo="Preço unitário" classe="c6" dica={`Preço automático: ${reais(auto)}`}><Numero valor={fim} aoMudar={(v) => setPreco(v)} className="grande" /></Campo>}
         {menor && <div className="linha" style={{ gridColumn: '1 / -1' }}><Segmento valor={emMenor ? 'm' : 'M'} aoMudar={(v) => setEmMenor(v === 'm')} opcoes={[['M', `Digitar em ${un.toLowerCase()}`], ['m', `em ${menor}`]]} />{PORCOES.map((v) => <button type="button" key={v} className="bt p" onClick={() => usar(v)}>{v} {menor}</button>)}</div>}
-        {solto && !!item.chave && <Campo rotulo={`Preço por ${item.p.unidade}`} classe="c6" dica={`Preço automático: ${reais(auto)}`}><Numero valor={fim} aoMudar={(v) => setPreco(v)} /></Campo>}
+        </>}
+        {solto && !!item.chave && <Campo rotulo={`Preço por ${item.p.unidade}`} classe="c6" dica={`Preço automático: ${reais(auto)}`}><Numero valor={fim} aoMudar={(v) => { setPreco(v); if (porValor) comValor(valor, v); }} /></Campo>}
         <div className="linha entre"><span className="fraco">{qtd(quantidade ?? 0)} {un} × {reais(fim)}{e && <><br />Sai do estoque: {qtd(paraEstoque(e, quantidade ?? 0))} {item.p.unidade}</>}</span><b className="num" style={{ fontSize: 24 }}>{reais(totalItem(fim, quantidade ?? 0))}</b></div>
         {item.p.indicacao && <p className="fraco mini pre">{item.p.indicacao}</p>}
       </div>

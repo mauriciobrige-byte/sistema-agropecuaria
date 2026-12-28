@@ -1,4 +1,4 @@
-import { aplicaPct } from './numeros.ts';
+import { aplicaPct, totalItem } from './numeros.ts';
 
 export type Promocao = { tipo: 'preco' | 'percentual'; valor: number };
 type BasePreco = { preco: number; preco_atacado?: number | null; qtd_atacado?: number | null; promocao?: Promocao | null };
@@ -25,6 +25,21 @@ export function precoVenda(p: BasePreco, e: Pick<Embalagem, 'fator' | 'preco'> |
   }
   // Promoção em % vale para todos os tamanhos; a de preço fixo é só da unidade do produto.
   return precoAutomatico({ preco: e.preco, promocao: p.promocao?.tipo === 'percentual' ? p.promocao : null }, qtdMil);
+}
+/** "Me vê 15 reais de milho": a maior quantidade que não passa do valor, já com atacado e promoção. `fixo` é o preço que a pessoa mudou. */
+export function quantidadePorValor(p: BasePreco, valor: number, fixo?: number | null): number {
+  const preco = (q: number) => fixo ?? precoVenda(p, null, q).preco;
+  let q = 0;
+  // A quantidade pode alcançar o preço de atacado, que rende mais: refaz a conta com ele.
+  for (let vez = 0; vez < 3; vez++) {
+    const u = preco(q);
+    if (!(u > 0) || !(valor > 0)) return 0;
+    const nova = Math.round((valor * 1000) / u);
+    if (nova === q) break;
+    q = nova;
+  }
+  while (q > 0 && totalItem(preco(q), q) > valor) q--;
+  return q;
 }
 /** Embalagens vendidas para a unidade do estoque: 3 sacos de 25 viram 75 KG. */
 export const paraEstoque = (e: Pick<Embalagem, 'fator'> | null | undefined, qtdMil: number) => (e ? Math.round((qtdMil * e.fator) / 1000) : qtdMil);

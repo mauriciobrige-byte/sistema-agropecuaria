@@ -131,7 +131,11 @@ Toda mercadoria só entra no estoque depois de autorizada, venha a nota da foto,
 
 ## Venda fracionada
 
-No cadastro do produto, marque **Autorizar venda fracionada deste produto**. Sem a marca, ele só sai em quantidade inteira. Produto por KG, litro ou metro já nasce marcado: desmarque se não quiser. A venda não pede senha. Na venda, `200g*milho` e `0,2*milho` dão o mesmo resultado, e a janela de peso tem 100, 200, 500 e 800 g prontos. Em Produtos, o filtro **Venda fracionada autorizada** mostra quais são.
+No cadastro do produto, marque **Autorizar venda fracionada deste produto**. Sem a marca, ele só sai em quantidade inteira. Produto por KG, litro ou metro já nasce marcado: desmarque se não quiser. A venda não pede senha. Na venda, `200g*milho` e `0,2*milho` dão o mesmo resultado, e a janela de peso tem 100, 200, 500 e 800 g prontos.
+
+**Por valor:** escreva `15 reais de milho` (ou `r$15 milho`), ou abra o produto e escolha **Por valor (R$)**. O sistema calcula quantos quilos, litros ou metros dão aquele valor, com atacado e promoção, sem passar do que o cliente pediu. Em produto caro, pode dar alguns centavos a menos, porque a menor medida é 1 grama.
+
+Em Produtos, o filtro **Venda fracionada autorizada** mostra quais são.
 
 ## Limite de crédito
 
