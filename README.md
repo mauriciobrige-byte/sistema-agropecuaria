@@ -147,6 +147,10 @@ Em **Avisos de preço** ficam:
 
 **Deixar assim** esconde o aviso por 30 dias. Os dois limites mudam em Configurações, Balança e estoque.
 
+## Como vai a loja
+
+Primeira opção do menu **Gestão**. Junta lucro previsto, vendas, margem, dinheiro dos próximos 30 dias, clientes em atraso, estoque, produtos principais em falta e perdas. Cada um sai como **Bom**, **Atenção** ou **Ruim**, com a explicação e o botão para resolver. Mostra quanto a loja precisa vender para pagar as contas do mês e quanto falta por dia. **Só funciona direito com as despesas lançadas** (aluguel, salários, energia). Os limites usados estão no fim da página.
+
 ## Produtos ABC
 
 Em **Produtos ABC**, cada produto recebe uma classe pelo peso no resultado: **A** soma os primeiros 80%, **B** vai até 95% e **C** é o resto. Dá para ver por faturamento, lucro ou número de vendas, por categoria e por período (90 dias de início). Mostra quais da classe A estão sem estoque e quais não venderam nada. Imprime e abre no Excel.

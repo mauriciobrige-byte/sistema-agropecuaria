@@ -4,7 +4,7 @@ import { cifrar, montarUsuario, SQL_USUARIO } from './autenticacao.ts';
 import { Banco } from './banco.ts';
 import { CONFIG_PADRAO, gravarConfig, gravarNota } from './config.ts';
 import { popularDemo } from './demo.ts';
-import { somaDias } from '../shared/numeros.ts';
+import { somaDias, somaMeses } from '../shared/numeros.ts';
 import { agora, Contexto, hoje } from './nucleo.ts';
 import { salvarProduto } from './servicos/compras.ts';
 import { entrar } from './servicos/estoque.ts';
@@ -26,6 +26,13 @@ for (const [k, cli] of bd.todos(`SELECT id FROM clientes WHERE ativo = 1 AND id 
     const vence = somaDias(hoje(), -n), titulo = bd.inserir('titulos', { tipo: 'receber', cliente_id: cli.id, descricao: 'Conta antiga (exemplo)', emissao: somaDias(vence, -30), vencimento: vence, valor: 45000, pago: 45000, status: 'pago', criado_em: agora() });
     bd.inserir('baixas', { titulo_id: titulo, data: k < 2 ? vence : somaDias(vence, 25), quando: agora(), principal: 45000, forma: 'pix' });
   }
+// Despesas fixas de seis meses, já pagas, para a página Como vai a loja ter do que tirar o lucro.
+for (let k = 0; k < 6; k++) for (const [cat, valor, dia] of [['Aluguel', 220000, 5], ['Salários e encargos', 410000, 6], ['Contabilidade', 60000, 10]] as const) {
+  const vence = `${somaMeses(`${hoje().slice(0, 7)}-01`, -k).slice(0, 7)}-${String(dia).padStart(2, '0')}`;
+  if (vence > hoje()) continue;
+  const t = bd.inserir('titulos', { tipo: 'pagar', categoria_id: bd.valor('SELECT id FROM categorias_fin WHERE nome = ?', cat), descricao: `${cat} (exemplo)`, emissao: vence, vencimento: vence, valor, pago: valor, status: 'pago', criado_em: agora() });
+  bd.inserir('baixas', { titulo_id: t, data: vence, quando: agora(), principal: valor, forma: 'pix' });
+}
 // Mercadoria encalhada e um preço apertado, para a página Avisos de preço ter o que mostrar.
 {
   const c = new Contexto(bd, montarUsuario(bd.um(`${SQL_USUARIO} WHERE u.id = ?`, id)!));

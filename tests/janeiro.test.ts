@@ -15,6 +15,7 @@ import { analisar, aplicarSugestoes, historico, rotinaCredito } from '../server/
 import { conferir, fechar, marcar, relatorioCaixa } from '../server/servicos/fechamento.ts';
 import { Fiscal, Focus } from '../server/servicos/fiscal.ts';
 import { classificar, curvaAbc } from '../server/servicos/abc.ts';
+import { diasAbertos, saude } from '../server/servicos/saude.ts';
 import * as op from '../server/servicos/oportunidades.ts';
 import { IA } from '../server/servicos/ia.ts';
 import { explicar, responderNota } from '../server/servicos/motivos.ts';
@@ -369,4 +370,30 @@ test('produtos ABC: classes por faturamento, lucro e vezes, sem cancelada, com f
   assert.equal(curvaAbc(l.dono, { por: 'vezes', de: h, ate: h }).linhas[0]!.nome, 'Medio');
   const a = await api(l.bd), c = await a.entrar(usuario(l.bd, 'Ana', 'Vendedor').codigo);
   assert.equal((await a.chamar('GET', '/abc', undefined, c)).status, 403);
+});
+
+test('como vai a loja: lucro com ponto de equilíbrio, atraso, falta e mês passado', () => {
+  assert.equal(diasAbertos('2026-12-21', '2026-12-31'), 10); // um domingo no meio
+  const l = loja(), h = hoje(), mes = h.slice(0, 7), bd = l.bd;
+  const de = (s: ReturnType<typeof saude>, k: string) => s.indicadores.find((x) => x.chave === k)!;
+  const vazia = saude(l.dono, mes);
+  assert.deepEqual([vazia.geral, de(vazia, 'lucro').situacao, vazia.sem_despesas], ['sem', 'sem', true]);
+  const p = l.prod({ nome: 'Ração', preco: 1000 }, 100_000, 60_000);
+  vendas.finalizar(l.dono, { itens: [{ produto_id: p, quantidade: 100_000 }], pagamentos: [{ forma: 'dinheiro', valor: 100_000 }] });
+  const cat = bd.valor<number>(`SELECT id FROM categorias_fin WHERE tipo = 'pagar' AND grupo = 'despesa' LIMIT 1`);
+  const luz = bd.inserir('titulos', { tipo: 'pagar', categoria_id: cat, descricao: 'Aluguel', vencimento: h, valor: 20_000, emissao: h, criado_em: h });
+  let s = saude(l.dono, mes);
+  assert.equal(de(s, 'lucro').dados.equilibrio, 50_000); // 40% de sobra para pagar 200
+  assert.deepEqual([de(s, 'lucro').situacao, de(s, 'margem').dados.margem, de(s, 'falta').situacao], ['bom', 4000, 'atencao']);
+  bd.atualizar('titulos', luz, { valor: 1000 });
+  assert.deepEqual([de(saude(l.dono, mes), 'lucro').situacao, de(saude(l.dono, mes), 'lucro').dados.equilibrio, saude(l.dono, mes).incompletas], ['atencao', null, true]); // despesa pequena demais não vira elogio
+  bd.atualizar('titulos', luz, { valor: 9_000_000 });
+  s = saude(l.dono, mes);
+  assert.deepEqual([de(s, 'lucro').situacao, de(s, 'caixa').situacao, s.geral], ['ruim', 'ruim', 'ruim']);
+  const cli = l.cliente();
+  for (const [v, d] of [[3000, -10], [7000, 10]] as const) bd.inserir('titulos', { tipo: 'receber', cliente_id: cli, descricao: 'x', vencimento: somaDiasIso(d), valor: v, emissao: h, criado_em: h });
+  assert.deepEqual([de(saude(l.dono, mes), 'atraso').dados.pct, de(saude(l.dono, mes), 'atraso').situacao], [3000, 'ruim']);
+  const passado = saude(l.dono, '2020-02');
+  assert.deepEqual([passado.corrente, passado.indicadores.map((x) => x.chave)], [false, ['lucro', 'vendas', 'margem', 'perdas']]);
+  assert.throws(() => saude(new Contexto(bd, usuario(bd, 'Ana', 'Vendedor')), mes));
 });

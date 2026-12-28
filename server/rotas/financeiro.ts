@@ -1,3 +1,4 @@
+import { saude } from '../servicos/saude.ts';
 import { type Criterio, CRITERIOS, curvaAbc } from '../servicos/abc.ts';
 import { z } from 'zod';
 import { pct, reais, somaDias, somaMeses } from '../../shared/numeros.ts';
@@ -141,6 +142,7 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
   rota('GET', '/financeiro/movimento', 'financeiro.ver', ({ c, q }) => { const p = periodo(q); return livroCaixa(c, p.de, p.ate); });
   rota('GET', '/painel', null, ({ c }) => painel(c));
   rota('GET', '/relatorios', null, ({ c }) => Object.entries(RELATORIOS).filter(([, r]) => [r.permissao ?? 'relatorios.ver'].flat().some((p) => c.pode(p)) && (!r.tambem || c.pode(r.tambem))).map(([id, r]) => ({ id, nome: r.nome, descricao: r.descricao, grupo: r.grupo, periodo: r.periodo })));
+  rota('GET', '/como-vai', 'financeiro.ver', ({ c, q }) => { const h = hoje().slice(0, 7), m = q.mes ?? h; return saude(c, /^\d{4}-(0[1-9]|1[0-2])$/.test(m) && m <= h ? m : h); });
   rota('GET', '/abc', 'relatorios.ver', ({ c, q }) => { const p = periodo(q); return curvaAbc(c, { ...p, por: z.enum(Object.keys(CRITERIOS) as [Criterio, ...Criterio[]]).catch('faturamento').parse(q.por), categoria_id: Number(q.categoria) || null }); });
   rota('GET', '/relatorios/comparar', 'relatorios.ver', ({ c, q }) => compararVendas(c, { vendedor_id: Number(q.vendedor) || null, categoria_id: Number(q.categoria) || null }));
   /** Quem não vê relatórios da loja enxerga só a própria comissão. */

@@ -19,6 +19,9 @@ export function Financeiro() {
   return <Pagina titulo="Financeiro" acoes={(aba === 'pagar' || aba === 'receber') && (pode('financeiro.editar') || pode('dados.exportar')) && <Link className="bt" to={`/dados?tipo=${aba}`}><FileSpreadsheet size={16} />Importar ou exportar</Link>}><Abas valor={aba} aoMudar={setAba} opcoes={[['pagar', 'Contas a pagar'], ['receber', 'Contas a receber'], ['movimento', 'Entradas e saídas'], ['fluxo', 'Previsão'], ['resultado', 'Resultado do mês']]} />{aba === 'movimento' ? <Movimento /> : aba === 'fluxo' ? <Fluxo /> : aba === 'resultado' ? <Resultado /> : <Contas key={aba} tipo={aba} />}</Pagina>;
 }
 
+export const PaginaResultado = () => <Pagina titulo="Resultado do mês" sub="Quanto vendeu, quanto custou, quanto gastou e quanto sobrou."><Resultado /></Pagina>;
+export const PaginaPrevisao = () => <Pagina titulo="Previsão de dinheiro" sub="O que já está lançado para entrar e sair nos próximos dias."><Fluxo /></Pagina>;
+
 function Contas({ tipo }: { tipo: 'pagar' | 'receber' }) {
   const pode = usePode();
   const [sit, setSit] = useState<'abertas' | 'vencidas' | 'pagas'>('abertas');

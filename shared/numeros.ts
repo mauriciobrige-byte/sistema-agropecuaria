@@ -85,3 +85,5 @@ export function somaMeses(iso: string, meses: number): string {
 }
 export const diasEntre = (de: string, ate: string) =>
   Math.round((Date.parse(`${ate.slice(0, 10)}T12:00:00Z`) - Date.parse(`${de.slice(0, 10)}T12:00:00Z`)) / 86_400_000);
+/** Lucro sobre a venda, em centésimos de %. */
+export const margemPct = (lucro: number, venda: number) => (venda > 0 ? Math.round((lucro / venda) * 10_000) : 0);
