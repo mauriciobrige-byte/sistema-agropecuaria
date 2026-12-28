@@ -169,6 +169,47 @@ export function ajustar(c: Contexto, d: { produto_id: number; motivo: string; qu
   });
 }
 
+/**
+ * Acerta o saldo para o que há de verdade, sem dizer que entrou ou saiu mercadoria: não conta como compra, venda nem perda.
+ * Fica registrado quem mudou, de quanto para quanto e por quê. Com lote, a pessoa diz quanto há de cada um.
+ */
+export function corrigirSaldo(c: Contexto, d: { produto_id: number; saldo?: number | null; lotes?: { lote_id: number; quantidade: number }[]; lote_novo?: { lote: string; validade?: string | null; quantidade: number } | null; motivo: string }) {
+  c.exigir('estoque.ajustar');
+  c.exigir('estoque.divergencias', 'Mudar o saldo do estoque precisa da autorização de quem confere as diferenças.');
+  const p = produto(c, d.produto_id);
+  if (!p.controla_estoque) throw new Erro('Este produto não controla estoque.');
+  if (p.unido_id) throw new Erro('Este cadastro foi juntado a outro. Corrija por lá.');
+  const passos: { q: number; lote_id?: number; lote?: string; validade?: string | null }[] = [];
+  if (p.controla_lote) {
+    const atuais = new Map(c.bd.todos('SELECT id, lote, validade, quantidade FROM lotes WHERE produto_id = ?', p.id).map((l) => [l.id as number, l]));
+    for (const x of d.lotes ?? []) {
+      const l = atuais.get(x.lote_id);
+      if (!l) throw naoAchou('Lote');
+      passos.push({ q: x.quantidade - l.quantidade, lote_id: l.id, lote: l.lote, validade: l.validade });
+    }
+    if (d.lote_novo?.quantidade) passos.push({ q: d.lote_novo.quantidade, lote: d.lote_novo.lote, validade: d.lote_novo.validade });
+  } else {
+    if (d.saldo === null || d.saldo === undefined) throw new Erro('Informe quanto há no estoque.');
+    if (!p.fracionado && d.saldo % 1000) throw new Erro(`"${p.nome}" é contado inteiro.`);
+    passos.push({ q: d.saldo - p.estoque });
+  }
+  const mudou = passos.filter((x) => x.q);
+  if (!mudou.length) throw new Erro('O saldo já é esse. Nada mudou.');
+  const valor = custoTotal(p.custo4 || p.preco * 100, mudou.reduce((s, x) => s + Math.abs(x.q), 0));
+  const limite = lerConfig(c.bd).seguranca.ajuste_limite;
+  if (limite && valor > limite) c.exigirOutraPessoa('estoque.divergencias', `Esta correção vale ${reais(valor)}. Acima de ${reais(limite)}, outra pessoa precisa conferir e liberar.`);
+  return c.bd.transacao(() => {
+    for (const x of mudou) {
+      const ref = { tipo: 'correcao', obs: d.motivo };
+      if (x.q > 0) entrar(c, p.id, 'correcao', { quantidade: x.q, lote: x.lote, validade: x.validade }, ref);
+      else sair(c, p.id, 'correcao', -x.q, ref, { lote_id: x.lote_id, aceitaVencido: true });
+    }
+    const depois = produto(c, p.id).estoque;
+    c.auditar('estoque.correcao', 'produto', p.id, { produto: p.nome, de: `${fmtQtd(p.estoque)} ${p.unidade}`, para: `${fmtQtd(depois)} ${p.unidade}`, motivo: d.motivo });
+    return { de: p.estoque, para: depois };
+  });
+}
+
 /* ---------- Inventário ---------- */
 export function contarInventario(c: Contexto, inventario_id: number, produto_id: number, contado: number) {
   c.exigir('estoque.inventario');

@@ -54,7 +54,7 @@ export function FichaProduto() {
   const p = q.data;
   if (!p) return <Estado q={q}>{null}</Estado>;
   const Def = ({ n, v }: { n: string; v: ReactNode }) => (v ? <div><span className="fraco">{n}</span><span className="dir">{v}</span></div> : null);
-  const nomes: Record<string, string> = { venda: 'Venda', compra: 'Compra', abertura: 'Abertura de embalagem', cancelamento: 'Venda cancelada', devolucao: 'Devolução', implantacao: 'Estoque inicial', ajuste: 'Correção', perda: 'Perda', vencido: 'Vencido', uso: 'Uso interno', inventario: 'Inventário', bonificacao: 'Bonificação', cancelamento_compra: 'Compra cancelada' };
+  const nomes: Record<string, string> = { venda: 'Venda', compra: 'Compra', abertura: 'Abertura de embalagem', cancelamento: 'Venda cancelada', devolucao: 'Devolução', implantacao: 'Estoque inicial', correcao: 'Saldo corrigido', nota_saida: 'Saída por nota', nota_cancelada: 'Nota desfeita', ajuste: 'Correção', perda: 'Perda', vencido: 'Vencido', uso: 'Uso interno', inventario: 'Inventário', bonificacao: 'Bonificação', cancelamento_compra: 'Compra cancelada' };
   return (
     <Pagina titulo={<>{p.nome} {!p.ativo && <span className="selo">Desativado</span>}</>} sub={[`Código ${p.codigo}`, p.ean && `Barras ${p.ean}`, p.categoria, p.marca].filter(Boolean).join(' · ')} acoes={<>
       <button className="bt" onClick={() => imprimir(`etiquetas?ids=${p.id}`)}><Printer size={16} />Etiqueta</button>

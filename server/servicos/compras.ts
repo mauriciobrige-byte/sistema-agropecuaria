@@ -1,7 +1,7 @@
 import { XMLParser } from 'fast-xml-parser';
 import { lerBoleto } from '../../shared/boleto.ts';
-import { chaveValida, eanValido, limpaDoc } from '../../shared/documentos.ts';
-import { precoPorMargem, ratear } from '../../shared/numeros.ts';
+import { chaveValida, eanValido, limpaDoc, cnpjValido, cpfValido, lerChave } from '../../shared/documentos.ts';
+import { precoPorMargem, ratear, reais } from '../../shared/numeros.ts';
 import type { Embalagem } from '../../shared/regras.ts';
 import { type Banco, type Linha, normaliza } from '../banco.ts';
 import { lerConfig } from '../config.ts';
@@ -78,7 +78,38 @@ export type ItemCompra = {
 export type DadosCompra = {
   fornecedor_id?: number | null; fornecedor?: Linha | null; numero?: string; serie?: string; chave?: string | null; emissao?: string; frete?: number; desconto?: number;
   itens: ItemCompra[]; parcelas?: Parcela[]; xml?: string | null; obs?: string;
+  /** true: exige os dados da nota. false: entrada sem nota fiscal. */ com_nota?: boolean; total_nota?: number | null; fornecedor_doc?: string | null;
 };
+
+/** Com nota fiscal, nada fica em branco: diz de uma vez tudo o que falta, e confere com a chave, que tem os números oficiais. */
+export function conferirNota(c: Contexto, d: DadosCompra) {
+  if (d.com_nota === false && limpaDoc(d.chave)) throw new Erro('Esta entrada tem chave de nota. Lance como “Com nota fiscal”.');
+  if (!d.com_nota) return;
+  const forn = d.fornecedor_id ? c.bd.um('SELECT nome, doc FROM fornecedores WHERE id = ?', d.fornecedor_id) : d.fornecedor;
+  const doc = limpaDoc(forn?.doc) || limpaDoc(d.fornecedor_doc), k = lerChave(d.chave ?? '');
+  const falta = [
+    !limpaDoc(d.chave) ? 'chave de acesso (44 números)' : !k && 'chave de acesso correta', !d.numero?.trim() && 'número', !d.serie?.trim() && 'série', !d.emissao && 'data de emissão',
+    !forn?.nome && 'fornecedor', !(cnpjValido(doc) || cpfValido(doc)) && 'CNPJ ou CPF do fornecedor', !d.xml && !d.total_nota && 'valor total da nota',
+    ...d.itens.filter((i) => !i.produto_id && !/^\d{8}$/.test(limpaDoc(i.novo?.ncm))).map((i) => `NCM de “${i.novo?.nome ?? 'produto novo'}”`),
+  ].filter(Boolean);
+  if (falta.length) throw new Erro(`Para lançar com nota fiscal, falta: ${falta.join(', ')}.`, 422, 'NOTA', { falta });
+  const difere = (o: string) => { throw new Erro(`${o} não é o mesmo da chave de acesso. Confira com o papel.`, 422, 'NOTA'); };
+  if (Number(d.numero) !== Number(k!.numero)) difere('O número');
+  if (Number(d.serie) !== Number(k!.serie)) difere('A série');
+  if (d.emissao!.slice(0, 7) !== k!.mes) difere('O mês da emissão');
+  if (d.emissao! > hoje()) throw new Erro('A data de emissão está no futuro.');
+  // Nas séries 890 a 899 quem assina é a Secretaria da Fazenda: o documento da chave não é o do vendedor.
+  if (!(Number(k!.serie) >= 890 && Number(k!.serie) <= 899) && doc.padStart(14, '0') !== k!.cnpj) difere('O CNPJ do fornecedor');
+  if (!d.xml) {
+    const soma = d.itens.reduce((s, i) => s + i.valor + (i.acrescimo ?? 0) - (i.desconto ?? 0), 0) - (d.desconto ?? 0);
+    // O frete pode estar no total da nota ou ter sido pago à parte.
+    if (![soma, soma + (d.frete ?? 0)].some((x) => Math.abs(x - d.total_nota!) <= 5)) throw new Erro(`Os itens somam ${reais(soma)}, mas a nota é de ${reais(d.total_nota!)}. Falta item, imposto ou desconto.`, 422, 'NOTA');
+  }
+}
+/** Quanto de cada item desta entrada já voltou para o fornecedor, em nota que vale ou ainda vai sair. */
+export const devolvidoDaCompra = (bd: Banco, compra_id: number) => new Map(bd.todos(`SELECT json_extract(i.value, '$.item_id') AS item, SUM(json_extract(i.value, '$.quantidade')) AS q FROM notas n, json_each(n.dados, '$.itens') i
+  WHERE n.finalidade = 'avulsa' AND n.status NOT IN ('cancelada','descartada') AND json_extract(n.dados, '$.compra_id') = ? GROUP BY 1`, compra_id).map((x) => [x.item as number, x.q as number]));
+
 type Parcela = { vencimento: string; valor: number; documento?: string; paga?: boolean; codigo_barras?: string | null };
 type Cabecalho = Pick<DadosCompra, 'fornecedor_id' | 'fornecedor' | 'numero' | 'serie' | 'chave' | 'emissao' | 'parcelas' | 'xml'>;
 
@@ -95,6 +126,13 @@ function acharFornecedor(c: Contexto, d: Cabecalho): number {
     return ja.id;
   }
   return c.bd.inserir('fornecedores', { nome: f.nome, fantasia: f.fantasia, doc, ie: f.ie, telefone: f.telefone, ...endereco, municipio: f.municipio, uf: f.uf, busca: normaliza(f.nome, f.fantasia, doc), criado_em: agora() });
+}
+function completarDoc(c: Contexto, id: number, doc?: string | null) {
+  const d = limpaDoc(doc);
+  if (!d || c.bd.valor('SELECT doc FROM fornecedores WHERE id = ?', id)) return;
+  const outro = c.bd.um('SELECT nome FROM fornecedores WHERE doc = ?', d);
+  if (outro) throw new Erro(`Este CNPJ já é do fornecedor ${outro.nome}. Escolha ele na lista.`);
+  c.bd.atualizar('fornecedores', id, { doc: d });
 }
 /** A mesma nota não entra duas vezes; uma cancelada pode ser relançada. */
 function liberarChave(c: Contexto, chave?: string | null) {
@@ -148,7 +186,9 @@ export function lancar(c: Contexto, d: DadosCompra) {
   c.exigir('compras.gerir');
   if (!d.itens.length) throw new Erro('A compra não tem itens.');
   return c.bd.transacao(() => {
+    conferirNota(c, d);
     const forn = acharFornecedor(c, d);
+    completarDoc(c, forn, d.fornecedor_doc);
     liberarChave(c, d.chave);
     const produtos = d.itens.reduce((s, i) => s + i.valor, 0);
     const fretes = ratear(d.frete ?? 0, d.itens.map((i) => i.valor));
@@ -158,7 +198,7 @@ export function lancar(c: Contexto, d: DadosCompra) {
     const compra = c.bd.inserir('compras', {
       fornecedor_id: forn, numero: d.numero, serie: d.serie, chave: d.chave || null, emissao: d.emissao || hoje(), entrada_em: agora(), produtos,
       acrescimos: d.itens.reduce((s, i) => s + (i.acrescimo ?? 0), 0) + (d.frete ?? 0), desconto: d.itens.reduce((s, i) => s + (i.desconto ?? 0), 0) + (d.desconto ?? 0),
-      total, usuario_id: c.usuario.id, obs: d.obs, xml: d.xml || null,
+      total, usuario_id: c.usuario.id, obs: d.obs, xml: d.xml || null, sem_nota: Number(d.com_nota === false),
     });
     d.itens.forEach((i, k) => {
       let pid = i.produto_id ?? null;
@@ -172,7 +212,7 @@ export function lancar(c: Contexto, d: DadosCompra) {
       if (quantidade <= 0) throw new Erro(`Item ${k + 1}: quantidade inválida.`);
       const custo4 = Math.round((custos[k]! * 100_000) / quantidade);
       const lote_id = estoque.entrar(c, pid!, 'compra', { quantidade, custo4, lote: i.lote, validade: i.validade }, { tipo: 'compra', id: compra });
-      c.bd.inserir('compra_itens', { compra_id: compra, produto_id: pid, quantidade, custo4, total: custos[k], lote_id });
+      c.bd.inserir('compra_itens', { compra_id: compra, produto_id: pid, quantidade, custo4, total: custos[k], lote_id, valor: i.valor - (i.desconto ?? 0) - descs[k]!, outras: i.acrescimo ?? 0 });
       if (i.codigo_fornecedor) {
         c.bd.exec(`INSERT INTO fornecedor_produtos (fornecedor_id, codigo, produto_id, fator, ultimo_custo4, ultima_compra) VALUES (?,?,?,?,?,?)
           ON CONFLICT(fornecedor_id, codigo) DO UPDATE SET produto_id=excluded.produto_id, fator=excluded.fator, ultimo_custo4=excluded.ultimo_custo4, ultima_compra=excluded.ultima_compra`, forn, i.codigo_fornecedor, pid, fator, custo4, hoje());
@@ -199,6 +239,7 @@ export function cancelar(c: Contexto, id: number, motivo: string) {
     const k = c.bd.um('SELECT * FROM compras WHERE id = ?', id);
     if (!k) throw naoAchou('Compra');
     if (k.status === 'cancelada') throw new Erro('Esta compra já foi cancelada.');
+    if (devolvidoDaCompra(c.bd, id).size) throw new Erro('Parte desta mercadoria já foi devolvida ao fornecedor. Cancele antes a nota de devolução.');
     if (c.bd.valor(`SELECT COUNT(*) FROM titulos WHERE compra_id = ? AND pago > 0`, id)) throw new Erro('Há parcela paga. Estorne o pagamento antes.');
     for (const i of c.bd.todos('SELECT * FROM compra_itens WHERE compra_id = ?', id)) {
       estoque.sair(c, i.produto_id, 'cancelamento_compra', i.quantidade, { tipo: 'compra', id, obs: motivo }, { lote_id: i.lote_id ?? undefined, aceitaVencido: true });

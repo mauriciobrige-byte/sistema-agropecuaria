@@ -125,6 +125,13 @@ A contagem é às cegas: o valor esperado só aparece depois. Cada conferência 
 
 **Cancelamentos:** o motivo é obrigatório. O relatório usa o dia do cancelamento, não o da venda, e mostra quem cancelou e quem autorizou.
 
+## Lançar com ou sem nota, devolver e corrigir o saldo
+
+- **Com nota fiscal:** pelo XML, pela foto ou digitando. O sistema exige chave de acesso, número, série, data, fornecedor com CNPJ ou CPF, NCM dos produtos novos e o total da nota batendo com os itens. Número, série, mês e CNPJ são conferidos com a chave.
+- **Sem nota fiscal:** só fornecedor, produtos, quantidade e valor. A entrada fica marcada como "Sem nota fiscal".
+- **Devolver ao fornecedor:** em **Notas de entrada > Devolver mercadoria**. Escolha a entrada, a quantidade e o motivo. A nota de devolução sai com a chave da nota de compra, e a mercadoria sai do estoque. Se a nota for cancelada, a mercadoria volta. O boleto do fornecedor não muda sozinho. Confirme CFOP e impostos com o contador antes da primeira nota de verdade.
+- **Corrigir o saldo:** em **Estoque > Ajustar estoque**. Muda só o número do sistema: não conta como entrada, saída nem perda. Pede motivo, aparece no relatório de alterações e precisa da permissão de quem confere as diferenças.
+
 ## Entrada de mercadoria com autorização
 
 Toda mercadoria só entra no estoque depois de autorizada, venha a nota da foto, do XML ou digitada. O estoquista prepara e aperta **Enviar para autorização**. Quem tem a permissão "Autorizar a entrada de mercadoria no estoque" (dono e gerente) abre em **Notas de entrada**, compara com a foto e autoriza ou recusa com motivo. A recusada volta para ser corrigida. Quem autoriza também pode liberar na hora, com a senha dele, no computador do estoquista.

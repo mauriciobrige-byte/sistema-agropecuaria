@@ -12,7 +12,7 @@ const MOTIVO: Record<string, [string, string]> = {
   diferenca: ['Deu diferença na última contagem', 'ruim'], negativo: ['Saldo negativo no sistema', 'ruim'], ajustes: ['Muitos ajustes manuais', 'ruim'],
   nunca: ['Nunca foi contado', 'alerta'], tempo: ['Muito tempo sem contar', 'alerta'], surpresa: ['Sorteado', 'info'], pedido: ['Incluído por alguém', ''], juntado: ['Cadastros juntados', 'info'],
 };
-const MOV: Record<string, string> = { ajuste: 'Correções manuais', perda: 'Perdas lançadas', uso: 'Uso interno', vencido: 'Descartes por validade', cancelamento: 'Vendas canceladas', devolucao: 'Devoluções', inventario: 'Acertos de contagem' };
+const MOV: Record<string, string> = { correcao: 'Saldo corrigido', ajuste: 'Correções manuais', perda: 'Perdas lançadas', uso: 'Uso interno', vencido: 'Descartes por validade', cancelamento: 'Vendas canceladas', devolucao: 'Devoluções', inventario: 'Acertos de contagem' };
 const Dif = ({ v, un }: { v: number; un?: string }) => <span className={`num forte ${v < 0 ? 'ruim' : v > 0 ? 'alerta' : 'bom'}`}>{v === 0 ? 'Certo' : <>{v > 0 ? 'Sobram ' : 'Faltam '}{qtd(Math.abs(v))} {un}</>}</span>;
 
 type Ver = 'contar' | 'diferencas' | 'resultados';

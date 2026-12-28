@@ -9,7 +9,7 @@ type Params = SQLInputValue | boolean | undefined;
 
 const ler = (arq: string) => readFileSync(new URL(arq, import.meta.url), 'utf8');
 /** Cada item leva o banco da versão N para a N+1. Nunca altere um item já publicado: acrescente outro. */
-const MIGRACOES: string[] = [ler('./esquema.sql'), ler('./esquema-2.sql'), ler('./esquema-3.sql'), ler('./esquema-4.sql'), ler('./esquema-5.sql'), ler('./esquema-6.sql'), ler('./esquema-7.sql'), ler('./esquema-8.sql'), ler('./esquema-9.sql'), ler('./esquema-10.sql'), ler('./esquema-11.sql')];
+const MIGRACOES: string[] = [ler('./esquema.sql'), ler('./esquema-2.sql'), ler('./esquema-3.sql'), ler('./esquema-4.sql'), ler('./esquema-5.sql'), ler('./esquema-6.sql'), ler('./esquema-7.sql'), ler('./esquema-8.sql'), ler('./esquema-9.sql'), ler('./esquema-10.sql'), ler('./esquema-11.sql'), ler('./esquema-12.sql')];
 
 export class Banco {
   readonly con: DatabaseSync;

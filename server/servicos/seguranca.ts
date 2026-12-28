@@ -11,7 +11,7 @@ type Tipo = 'dinheiro' | 'qtd' | 'custo' | 'fator' | 'sim' | 'pessoa' | 'nada';
 export const ACOES: Record<string, [string, Tipo, boolean?]> = {
   'mov.venda': ['Venda', 'qtd'], 'mov.compra': ['Compra', 'qtd'], 'mov.implantacao': ['Estoque inicial', 'qtd'], 'mov.abertura': ['Abertura de embalagem', 'qtd'],
   'mov.cancelamento': ['Volta de venda cancelada', 'qtd'], 'mov.cancelamento_compra': ['Compra cancelada', 'qtd', true], 'mov.devolucao': ['Devolução de cliente', 'qtd'],
-  'mov.ajuste': ['Correção manual', 'qtd', true], 'mov.perda': ['Perda, quebra ou furto', 'qtd', true], 'mov.vencido': ['Descarte por validade', 'qtd', true], 'mov.uso': ['Uso na própria loja', 'qtd', true],
+  'mov.correcao': ['Saldo corrigido', 'qtd', true], 'mov.ajuste': ['Correção manual', 'qtd', true], 'mov.perda': ['Perda, quebra ou furto', 'qtd', true], 'mov.vencido': ['Descarte por validade', 'qtd', true], 'mov.uso': ['Uso na própria loja', 'qtd', true],
   'mov.bonificacao': ['Bonificação recebida', 'qtd', true], 'mov.inventario': ['Acerto de contagem', 'qtd', true], 'mov.nota_saida': ['Saída com nota avulsa', 'qtd', true], 'mov.nota_cancelada': ['Nota avulsa cancelada', 'qtd'],
   'saldo.direto': ['Saldo alterado sem movimento', 'qtd', true], 'lote.direto': ['Lote alterado sem movimento', 'qtd', true], 'lote.validade': ['Validade do lote alterada', 'nada', true],
   'produto.novo': ['Produto cadastrado', 'dinheiro'], 'produto.preco': ['Preço alterado', 'dinheiro', true], 'produto.atacado': ['Preço de atacado alterado', 'dinheiro', true], 'produto.custo': ['Custo alterado', 'custo'],

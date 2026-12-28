@@ -54,7 +54,7 @@ export function analisarRisco(bd: Banco) {
     classe.set(p.id, soma < total * 0.8 ? 'A' : soma < total * 0.95 ? 'B' : 'C');
     soma += peso.get(p.id)!;
   }
-  const manuais = new Map(bd.todos(`SELECT m.produto_id, COUNT(*) AS n, SUM(ABS(m.quantidade)) AS q FROM movimentos m WHERE m.tipo IN ('ajuste','perda','uso') AND m.quando >= ?
+  const manuais = new Map(bd.todos(`SELECT m.produto_id, COUNT(*) AS n, SUM(ABS(m.quantidade)) AS q FROM movimentos m WHERE m.tipo IN ('ajuste','correcao','perda','uso') AND m.quando >= ?
       AND m.quando > COALESCE((SELECT MAX(k.quando) FROM conferencia_contagens k WHERE k.produto_id = m.produto_id), '') GROUP BY m.produto_id`, somaDias(h, -60)).map((x) => [x.produto_id as number, x]));
   const ciclo = { A: cfg.conferencia_a, B: cfg.conferencia_b, C: cfg.conferencia_c };
   const extra = { A: 200, B: 100, C: 0 };
@@ -169,7 +169,7 @@ export function detalhe(c: Contexto, id: number) {
   const anteriores = bd.todos(`SELECT t.*, u.nome AS usuario FROM (${CONTAGENS}) t LEFT JOIN usuarios u ON u.id = t.usuario_id WHERE t.produto_id = ? AND t.quando < ? ORDER BY t.quando DESC LIMIT 6`, x.produto_id, primeira);
   const desde = anteriores[0]?.quando ?? somaDias(hoje(), -90);
   const pistas = bd.todos(`SELECT m.tipo, u.nome AS usuario, COUNT(*) AS n, SUM(m.quantidade) AS quantidade FROM movimentos m LEFT JOIN usuarios u ON u.id = m.usuario_id
-    WHERE m.produto_id = ? AND m.quando > ? AND m.tipo IN ('ajuste','perda','uso','vencido','cancelamento','devolucao','inventario') GROUP BY m.tipo, m.usuario_id ORDER BY n DESC LIMIT 12`, x.produto_id, desde);
+    WHERE m.produto_id = ? AND m.quando > ? AND m.tipo IN ('ajuste','correcao','perda','uso','vencido','cancelamento','devolucao','inventario') GROUP BY m.tipo, m.usuario_id ORDER BY n DESC LIMIT 12`, x.produto_id, desde);
   const vendido = bd.valor(`SELECT COALESCE(-SUM(quantidade),0) FROM movimentos WHERE produto_id = ? AND quando > ? AND tipo = 'venda'`, x.produto_id, desde);
   const entrou = bd.valor(`SELECT COALESCE(SUM(quantidade),0) FROM movimentos WHERE produto_id = ? AND quando > ? AND tipo IN ('compra','abertura') AND quantidade > 0`, x.produto_id, desde);
   if (!c.pode('produtos.ver_custo')) { x.valor = null; for (const l of [...contagens, ...anteriores]) delete l.custo4; }
@@ -204,7 +204,7 @@ export function decidir(c: Contexto, id: number, d: { acao: 'acertar' | 'manter'
         if (!d.causa || !Object.hasOwn(CAUSAS, d.causa)) throw new Erro('Diga o que causou a diferença.');
         const k = contagens.at(-1)!;
         // Venda e compra feitas depois não atrapalham (vale a diferença). Outro acerto, sim: seria corrigir duas vezes.
-        if (c.bd.um(`SELECT 1 FROM movimentos WHERE produto_id = ? AND id > ? AND tipo IN ('ajuste','perda','uso','vencido','inventario','bonificacao')`, p.id, k.movimento_id)) throw new Erro('O estoque deste produto foi ajustado depois da contagem. Peça uma nova contagem.', 409);
+        if (c.bd.um(`SELECT 1 FROM movimentos WHERE produto_id = ? AND id > ? AND tipo IN ('ajuste','correcao','perda','uso','vencido','inventario','bonificacao')`, p.id, k.movimento_id)) throw new Erro('O estoque deste produto foi ajustado depois da contagem. Peça uma nova contagem.', 409);
         acertarContagem(c, p, k.contado - k.sistema, { tipo: 'conferencia', id, obs: `Conferência: ${CAUSAS[d.causa as Causa]}` });
         c.bd.atualizar('conferencias', id, { status: 'acertado', causa: d.causa, ...fim });
       }

@@ -42,6 +42,10 @@ export function rotasFiscal({ bd, rota, fiscal }: Rotas) {
     operacao: z.enum(Object.keys(OPERACOES_NOTA) as [OperacaoNota, ...OperacaoNota[]]), natureza: curto.max(60).optional(), cliente_id: int.nullish(), fornecedor_id: int.nullish(), chave_ref: opc, obs: opc, frete: pos.optional(), icms_cst: opc.refine((v) => !v || /^\d{2,3}$/.test(v), 'use 2 ou 3 números'), baixar_estoque: z.boolean(),
     itens: z.array(z.object({ produto_id: int, quantidade: int.min(1), total: int.min(1, 'informe o valor'), cfop: opc })).min(1, 'adicione um produto').max(500),
   }));
+  rota('POST', '/compras/:id/devolver', 'compras.gerir', async ({ c, id, corpo }) => resumo(await fiscal.enviar(fiscal.devolverCompra(c, id, corpo))), z.object({
+    itens: z.array(z.object({ item_id: int, quantidade: int.min(1) })).min(1, 'escolha o que vai devolver').max(500), motivo: curto.min(5, 'explique o motivo'), outras: pos.nullish(), frete: pos.optional(),
+    fornecedor: z.object({ ie: opc, cep: opc, logradouro: opc, numero: opc, bairro: opc, municipio: opc, uf: opc }).nullish(),
+  }));
   rota('POST', '/notas/:id/descartar', 'fiscal.gerir', ({ c, id }) => fiscal.descartar(c, id));
   rota('POST', '/notas/:id/reenviar', 'fiscal.emitir', async ({ id }) => resumo(await fiscal.enviar(id)));
   /** Quem pode cancelar a venda também cancela a nota dela. Nota sem venda ou de devolução, só quem cuida das notas. */

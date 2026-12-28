@@ -17,7 +17,7 @@ export function Estoque() {
   const aba = (abas.some((a) => a[0] === ps.get('aba')) ? ps.get('aba') : abas[0]![0]) as Aba;
   const [ajuste, setAjuste] = useState(false);
   return (
-    <Pagina titulo="Estoque" acoes={pode('estoque.ajustar') && <button className="bt" onClick={() => setAjuste(true)}>Ajustar ou lançar perda</button>}>
+    <Pagina titulo="Estoque" acoes={pode('estoque.ajustar') && <button className="bt" onClick={() => setAjuste(true)}>Ajustar estoque</button>}>
       <Abas valor={aba} aoMudar={(a) => setPs({ aba: a })} opcoes={abas.map((a) => [a[0], a[1]] as const)} />
       {aba === 'baixo' ? <Baixo /> : aba === 'pedidos' ? <Pedidos /> : aba === 'comprar' ? <Comprar /> : aba === 'validade' ? <Validade /> : aba === 'conferencia' ? <Conferencia /> : aba === 'inventario' ? <Inventarios /> : <Movimento />}
       {ajuste && <AjusteEstoque aoFechar={() => setAjuste(false)} />}
@@ -117,28 +117,56 @@ function Validade() {
   );
 }
 
+/** Duas coisas diferentes: acertar o número do sistema, ou contar que a mercadoria se perdeu, foi usada ou veio de brinde. */
 export function AjusteEstoque({ produto, inicial, aoFechar }: { produto?: any; inicial?: { motivo: string; lote: any }; aoFechar: () => void }) {
+  const [modo, setModo] = useState<'saldo' | 'lancar'>(inicial ? 'lancar' : 'saldo');
   const [p, setP] = useState<any>(produto ?? null);
   const [motivo, setMotivo] = useState(inicial?.motivo ?? 'perda');
-  const entrada = motivo === 'bonificacao' || motivo === 'ajuste_mais';
+  const entrada = motivo === 'bonificacao';
   const [n, setN] = useState<number | null>(inicial?.lote.quantidade ?? null);
   const [d, setD] = useState({ lote: '', validade: '', lote_id: String(inicial?.lote.id ?? ''), obs: '' });
+  const [porLote, setPorLote] = useState<Record<number, number | null>>({});
+  const [novo, setNovo] = useState<{ lote: string; validade: string; quantidade: number | null } | null>(null);
   const f = useDados<any>(p ? `/produtos/${p.id}` : null, { manter: false });
-  const g = useGravar('Estoque atualizado.', aoFechar);
+  const g = useGravar(modo === 'saldo' ? 'Saldo corrigido.' : 'Estoque atualizado.', aoFechar);
+  const x = f.data;
+  const limpar = () => { setN(null); setPorLote({}); setNovo(null); };
+  const comLote = !!x?.controla_lote;
+  const fica = !x ? null : comLote ? x.lotes.reduce((s: number, l: any) => s + (porLote[l.id] ?? l.quantidade), 0) + (novo?.quantidade ?? 0) : n;
+  const gravar = () => {
+    if (!p || !x) return avisarErro('Escolha o produto.');
+    if (modo === 'saldo') {
+      if (!comLote && n === null) return avisarErro('Informe quanto há no estoque.');
+      return g.mutate(['POST', '/estoque/corrigir', { produto_id: p.id, motivo: d.obs, ...(comLote ? { lotes: Object.entries(porLote).filter(([, v]) => v !== null).map(([id, quantidade]) => ({ lote_id: Number(id), quantidade })), lote_novo: novo?.quantidade ? { ...novo, validade: novo.validade || null } : null } : { saldo: n }) }]);
+    }
+    if (!n) return avisarErro('Informe a quantidade.');
+    g.mutate(['POST', '/estoque/ajuste', { produto_id: p.id, motivo, quantidade: entrada ? n : -n, lote: entrada ? d.lote : null, validade: entrada ? d.validade || null : null, lote_id: !entrada && d.lote_id ? Number(d.lote_id) : null, obs: d.obs }]);
+  };
   return (
-    <JanelaForm titulo="Ajustar estoque" aoFechar={aoFechar} gravando={g.isPending} botao="Lançar" aoGravar={() => { if (!p || !n) return avisarErro('Escolha o produto e a quantidade.'); g.mutate(['POST', '/estoque/ajuste', { produto_id: p.id, motivo: motivo === 'ajuste_mais' ? 'ajuste' : motivo, quantidade: entrada ? n : -n, lote: entrada ? d.lote : null, validade: entrada ? d.validade || null : null, lote_id: !entrada && d.lote_id ? Number(d.lote_id) : null, obs: d.obs }]); }}>
-      <div className="form">
-        <Campo rotulo="Produto"><Escolher url="/produtos" placeholder="Buscar produto" valor={p?.nome} aoEscolher={(x) => { setP(x); setD({ ...d, lote_id: '' }); }} /></Campo>
-        <Campo rotulo="O que aconteceu" classe="c6"><Lista valor={motivo} aoMudar={setMotivo} opcoes={[['perda', 'Perda, quebra ou furto (sai)'], ['vencido', 'Descarte por validade (sai)'], ['uso', 'Uso na própria loja (sai)'], ['ajuste', 'Correção para menos (sai)'], ['ajuste_mais', 'Correção para mais (entra)'], ['bonificacao', 'Bonificação recebida (entra)']]} /></Campo>
-        <Campo rotulo="Quantidade" classe="c6" dica={f.data && `Saldo atual: ${qtd(f.data.estoque)} ${f.data.unidade}`}><QtdEstoque key={p?.id ?? 0} p={f.data ?? p} valor={n} aoMudar={setN} required /></Campo>
-        {!!f.data?.controla_lote && (entrada ? <><Campo rotulo="Lote" classe="c6"><Texto valor={d.lote} aoMudar={(lote) => setD({ ...d, lote })} required /></Campo><Campo rotulo="Validade" classe="c6"><Texto type="date" valor={d.validade} aoMudar={(validade) => setD({ ...d, validade })} /></Campo></> : <Campo rotulo="Lote"><Lista vazio="O que vence primeiro" valor={d.lote_id} aoMudar={(lote_id) => setD({ ...d, lote_id })} opcoes={f.data.lotes.map((l: any) => [l.id, `${l.lote}, vence ${dataBr(l.validade) || 'sem data'}, saldo ${qtd(l.quantidade)}`])} /></Campo>)}
-        <Campo rotulo="Por quê?" dica="Aparece no relatório de alterações do estoque"><Texto valor={d.obs} aoMudar={(obs) => setD({ ...d, obs })} required /></Campo>
+    <JanelaForm titulo="Ajustar estoque" aoFechar={aoFechar} gravando={g.isPending} botao={modo === 'saldo' ? 'Corrigir saldo' : 'Lançar'} aoGravar={gravar}>
+      <div className="pilha">
+        {!inicial && <Segmento valor={modo} aoMudar={(m) => { setModo(m); limpar(); }} opcoes={[['saldo', 'Corrigir o saldo'], ['lancar', 'Lançar perda ou uso']]} />}
+        <p className="fraco">{modo === 'saldo' ? 'Muda só o número do sistema. Não conta como entrada, saída, compra nem perda.' : 'A mercadoria saiu ou entrou de verdade. A perda conta no resultado da loja.'}</p>
+        <div className="form">
+          <Campo rotulo="Produto"><Escolher url="/produtos" placeholder="Buscar produto" valor={p?.nome} aoEscolher={(y) => { setP(y); setD({ ...d, lote_id: '' }); limpar(); }} /></Campo>
+          {modo === 'saldo' ? <>
+            {x && !comLote && <Campo rotulo="Quanto há de verdade" dica={`O sistema mostra ${qtd(x.estoque)} ${x.unidade}`}><QtdEstoque key={p.id} p={x} rotulo="Quanto há de verdade" valor={n} aoMudar={setN} required /></Campo>}
+            {x && comLote && <div className="pilha">{x.lotes.map((l: any) => <div key={l.id} className="linha entre fixa"><span className="cresce"><b>Lote {l.lote}</b><div className="mini fraco">{l.validade ? `Vence ${dataBr(l.validade)}, ` : ''}o sistema mostra {qtd(l.quantidade)} {x.unidade}</div></span><div style={{ width: 120 }}><Numero casas={3} aria-label={`Quanto há do lote ${l.lote}`} placeholder={qtd(l.quantidade)} valor={porLote[l.id] ?? null} aoMudar={(v) => setPorLote({ ...porLote, [l.id]: v })} /></div></div>)}
+              {novo ? <div className="form"><Campo rotulo="Outro lote" classe="c4"><Texto valor={novo.lote} aoMudar={(lote) => setNovo({ ...novo, lote })} required /></Campo><Campo rotulo="Validade" classe="c4"><Texto type="date" valor={novo.validade} aoMudar={(validade) => setNovo({ ...novo, validade })} /></Campo><Campo rotulo="Quanto há" classe="c4"><Numero casas={3} valor={novo.quantidade} aoMudar={(quantidade) => setNovo({ ...novo, quantidade })} /></Campo></div> : <div><button type="button" className="bt p" onClick={() => setNovo({ lote: '', validade: '', quantidade: null })}>Há um lote que não está na lista</button></div>}</div>}
+            {x && fica !== null && fica !== x.estoque && <Faixa>De <b className="num">{qtd(x.estoque)}</b> para <b className="num">{qtd(fica)} {x.unidade}</b> (diferença de {fica > x.estoque && '+'}{qtd(fica - x.estoque)}).</Faixa>}
+          </> : <>
+            <Campo rotulo="O que aconteceu" classe="c6"><Lista valor={motivo} aoMudar={setMotivo} opcoes={[['perda', 'Perda, quebra ou furto (sai)'], ['vencido', 'Descarte por validade (sai)'], ['uso', 'Uso na própria loja (sai)'], ['bonificacao', 'Bonificação recebida (entra)']]} /></Campo>
+            <Campo rotulo="Quantidade" classe="c6" dica={x && `Saldo atual: ${qtd(x.estoque)} ${x.unidade}`}><QtdEstoque key={p?.id ?? 0} p={x ?? p} valor={n} aoMudar={setN} required /></Campo>
+            {comLote && (entrada ? <><Campo rotulo="Lote" classe="c6"><Texto valor={d.lote} aoMudar={(lote) => setD({ ...d, lote })} required /></Campo><Campo rotulo="Validade" classe="c6"><Texto type="date" valor={d.validade} aoMudar={(validade) => setD({ ...d, validade })} /></Campo></> : <Campo rotulo="Lote"><Lista vazio="O que vence primeiro" valor={d.lote_id} aoMudar={(lote_id) => setD({ ...d, lote_id })} opcoes={x.lotes.map((l: any) => [l.id, `${l.lote}, vence ${dataBr(l.validade) || 'sem data'}, saldo ${qtd(l.quantidade)}`])} /></Campo>)}
+          </>}
+          <Campo rotulo="Por quê?" dica="Aparece no relatório de alterações do estoque"><Texto valor={d.obs} aoMudar={(obs) => setD({ ...d, obs })} required minLength={modo === 'saldo' ? 5 : 3} /></Campo>
+        </div>
       </div>
     </JanelaForm>
   );
 }
 
-const TIPOS = [['venda', 'Vendas'], ['compra', 'Compras'], ['abertura', 'Abertura de embalagem'], ['devolucao', 'Devoluções'], ['perda', 'Perdas'], ['vencido', 'Vencidos'], ['uso', 'Uso interno'], ['ajuste', 'Correções'], ['inventario', 'Inventário']] as const;
+const TIPOS = [['venda', 'Vendas'], ['compra', 'Compras'], ['abertura', 'Abertura de embalagem'], ['devolucao', 'Devoluções'], ['perda', 'Perdas'], ['vencido', 'Vencidos'], ['uso', 'Uso interno'], ['correcao', 'Saldo corrigido'], ['nota_saida', 'Saídas por nota'], ['ajuste', 'Correções'], ['inventario', 'Inventário']] as const;
 function Movimento() {
   const [p, setP] = useState(periodoPadrao('hoje'));
   const [tipo, setTipo] = useState('');

@@ -15,6 +15,7 @@ import { bool, curto, data, int, opc, periodo, pos, texto } from './comum.ts';
 
 export function rotasEstoque({ bd, rota, ia, fiscal }: Rotas) {
   rota('POST', '/estoque/ajuste', 'estoque.ajustar', ({ c, corpo }) => estoque.ajustar(c, corpo), z.object({ produto_id: int, motivo: z.enum(Object.keys(estoque.MOTIVOS_AJUSTE) as [string, ...string[]]), quantidade: int, lote: opc, validade: data.nullish(), lote_id: int.nullish(), obs: curto.optional() }));
+  rota('POST', '/estoque/corrigir', 'estoque.ajustar', ({ c, corpo }) => estoque.corrigirSaldo(c, corpo), z.object({ produto_id: int, saldo: pos.nullish(), lotes: z.array(z.object({ lote_id: int, quantidade: pos })).max(500).optional(), lote_novo: z.object({ lote: curto.min(1, 'informe o lote'), validade: data.nullish(), quantidade: pos }).nullish(), motivo: curto.min(5, 'explique o motivo') }));
   rota('POST', '/estoque/abrir-saco', 'estoque.ajustar', ({ c, corpo }) => bd.transacao(() => {
     estoque.abrirSaco(c, corpo.produto_id, corpo.sacos);
     c.auditar('estoque.abertura', 'produto', corpo.produto_id, { sacos: corpo.sacos });
@@ -81,8 +82,8 @@ export function rotasEstoque({ bd, rota, ia, fiscal }: Rotas) {
     const args: string[] = [];
     if (q.de && q.ate) { const p = periodo(q); onde.push('k.entrada_em BETWEEN ? AND ?'); args.push(p.de, `${p.ate} 23:59:59`); }
     if (q.tipo === 'mercadoria' || q.tipo === 'despesa') { onde.push('k.tipo = ?'); args.push(q.tipo); }
-    if (q.q) { const f = filtroBusca(`f.busca || ' ' || COALESCE(k.numero,'') || ' ' || COALESCE(k.chave,'')`, q.q); onde.push(f.sql); args.push(...f.args); }
-    return bd.todos(`SELECT k.id, k.tipo, k.numero, k.chave, k.emissao, k.entrada_em, k.total, k.status, k.xml IS NOT NULL AS tem_xml, f.nome AS fornecedor, x.nome AS categoria, (SELECT COUNT(*) FROM compra_itens i WHERE i.compra_id = k.id) AS itens
+    if (q.q) { const f = filtroBusca(`f.busca || ' ' || COALESCE(k.numero,'') || ' ' || COALESCE(k.chave,'')`, q.q), g = filtroBusca('p.busca', q.q); onde.push(`((${f.sql}) OR k.id IN (SELECT i.compra_id FROM compra_itens i JOIN produtos p ON p.id = i.produto_id WHERE ${g.sql}))`); args.push(...f.args, ...g.args); }
+    return bd.todos(`SELECT k.id, k.tipo, k.numero, k.chave, k.emissao, k.entrada_em, k.total, k.status, k.sem_nota, k.xml IS NOT NULL AS tem_xml, f.nome AS fornecedor, x.nome AS categoria, (SELECT COUNT(*) FROM compra_itens i WHERE i.compra_id = k.id) AS itens
       FROM compras k JOIN fornecedores f ON f.id = k.fornecedor_id LEFT JOIN categorias_fin x ON x.id = k.categoria_id WHERE ${onde.join(' AND ')} ORDER BY k.id DESC LIMIT 500`, ...args);
   });
   rota('GET', '/compras/:id/xml', 'compras.gerir', ({ id, res }) => {
@@ -94,7 +95,8 @@ export function rotasEstoque({ bd, rota, ia, fiscal }: Rotas) {
     const k = bd.um('SELECT k.*, k.xml IS NOT NULL AS tem_xml, f.nome AS fornecedor, x.nome AS categoria FROM compras k JOIN fornecedores f ON f.id = k.fornecedor_id LEFT JOIN categorias_fin x ON x.id = k.categoria_id WHERE k.id = ?', id);
     if (!k) throw naoAchou('Compra');
     delete k.xml;
-    return { ...k, itens: bd.todos('SELECT i.*, p.nome, p.unidade, l.lote, l.validade FROM compra_itens i JOIN produtos p ON p.id = i.produto_id LEFT JOIN lotes l ON l.id = i.lote_id WHERE i.compra_id = ?', id), parcelas: bd.todos('SELECT * FROM titulos WHERE compra_id = ? ORDER BY vencimento', id) };
+    const voltou = compras.devolvidoDaCompra(bd, id);
+    return { ...k, fornecedor_cadastro: bd.um('SELECT id, nome, doc, ie, cep, logradouro, numero, bairro, municipio, uf FROM fornecedores WHERE id = ?', k.fornecedor_id), devolucoes: bd.todos(`SELECT id, status, numero, valor, criada_em FROM notas WHERE finalidade = 'avulsa' AND json_extract(dados, '$.compra_id') = ? AND status <> 'descartada' ORDER BY id`, id), itens: bd.todos('SELECT i.*, p.nome, p.unidade, p.fracionado, p.controla_lote, CASE WHEN i.lote_id IS NULL THEN p.estoque ELSE l.quantidade END AS tem, l.lote, l.validade FROM compra_itens i JOIN produtos p ON p.id = i.produto_id LEFT JOIN lotes l ON l.id = i.lote_id WHERE i.compra_id = ?', id).map((i) => ({ ...i, devolvido: voltou.get(i.id) ?? 0 })), parcelas: bd.todos('SELECT * FROM titulos WHERE compra_id = ? ORDER BY vencimento', id) };
   });
   const comProduto = <T extends { itens: { produto_id: number | null }[] }>(n: T) => ({ ...n, itens: n.itens.map((i) => ({ ...i, produto: i.produto_id ? compras.comEmbalagens(bd, [bd.um('SELECT p.id, p.codigo, p.nome, p.unidade, p.preco, p.custo4, p.ultimo_custo4, p.controla_lote, COALESCE(p.margem, c.margem) AS margem FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id WHERE p.id = ?', i.produto_id)!])[0] : null })) });
   rota('POST', '/compras/ler-foto', 'compras.gerir', async ({ c, corpo }) => comProduto(await lerFoto(c, ia, fiscal, corpo.imagens)), z.object({ imagens: z.array(z.string().max(6_000_000, 'foto grande demais')).min(1, 'escolha a foto').max(6, 'mande até 6 fotos por vez') }));
@@ -104,21 +106,22 @@ export function rotasEstoque({ bd, rota, ia, fiscal }: Rotas) {
   }, z.object({ xml: z.string().min(50).max(5_000_000) }));
   const novo = z.object({ nome: curto.min(2), codigo: opc, ean: opc, unidade: curto, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), categoria_id: int.nullish(), perfil_fiscal_id: int.nullish(), preco: pos.default(0), controla_lote: bool.default(false), fracionado: bool.default(false), exige_receita: z.string().default('nao') });
   const fornecedor = z.object({ nome: curto, fantasia: opc, doc: opc, ie: opc, telefone: opc, cep: opc, logradouro: opc, numero: opc, bairro: opc, municipio: opc, uf: opc });
+  const compra = z.object({
+    pendente_id: int.nullish(), com_nota: z.boolean().optional(), total_nota: pos.nullish(), fornecedor_doc: opc,
+    fornecedor_id: int.nullish(), fornecedor: fornecedor.nullish(), numero: curto.optional(), serie: curto.optional(), chave: curto.nullish(), emissao: data.optional(), frete: pos.optional(), desconto: pos.optional(), obs: texto.optional(), xml: z.string().max(5_000_000).nullish(),
+    itens: z.array(z.object({ produto_id: int.nullish(), novo: novo.nullish(), codigo_fornecedor: curto.nullish(), quantidade: int.min(1), fator: int.min(1).optional(), valor: pos, acrescimo: pos.optional(), desconto: pos.optional(), lote: opc, validade: data.nullish(), preco_novo: pos.nullish(), precos_embalagens: z.array(z.object({ id: int, preco: pos })).max(20).optional() })).min(1).max(1000),
+    parcelas: z.array(z.object({ vencimento: data, valor: pos, documento: curto.optional(), paga: z.boolean().optional(), codigo_barras: curto.nullish() })).max(60).optional(),
+  });
   /* Fila de autorização */
   rota('GET', '/compras/pendentes', 'compras.gerir', ({ c }) => fila.listar(c));
   rota('GET', '/compras/pendentes/:id', 'compras.gerir', ({ c, id }) => { const p = fila.abrir(c, id); return p; });
   rota('POST', '/compras/pendentes', 'compras.gerir', ({ c, corpo }) => fila.enviar(c, corpo), z.object({
     id: int.nullish(), numero: curto.optional(), fornecedor: curto.min(1, 'informe o fornecedor'), chave: curto.nullish(), itens: int.min(1), total: pos,
-    tela: z.object({ n: z.record(z.string(), z.unknown()), itens: z.array(z.unknown()).min(1).max(1000), parc: z.array(z.unknown()).max(60) }), fotos: z.array(z.string().startsWith('data:image/', 'foto inválida').max(6_000_000)).max(6).default([]),
+    tela: z.object({ n: z.record(z.string(), z.unknown()), itens: z.array(z.unknown()).min(1).max(1000), parc: z.array(z.unknown()).max(60) }), fotos: z.array(z.string().startsWith('data:image/', 'foto inválida').max(6_000_000)).max(6).default([]), compra: compra.optional(),
   }));
   rota('POST', '/compras/pendentes/:id/recusar', 'compras.gerir', ({ c, id, corpo }) => fila.recusar(c, id, corpo.motivo), z.object({ motivo: curto.min(5, 'explique o motivo') }));
   rota('POST', '/compras/pendentes/:id/descartar', 'compras.gerir', ({ c, id }) => fila.descartar(c, id));
-  rota('POST', '/compras', 'compras.gerir', ({ c, corpo }) => fila.autorizar(c, corpo), z.object({
-    pendente_id: int.nullish(),
-    fornecedor_id: int.nullish(), fornecedor: fornecedor.nullish(), numero: curto.optional(), serie: curto.optional(), chave: curto.nullish(), emissao: data.optional(), frete: pos.optional(), desconto: pos.optional(), obs: texto.optional(), xml: z.string().max(5_000_000).nullish(),
-    itens: z.array(z.object({ produto_id: int.nullish(), novo: novo.nullish(), codigo_fornecedor: curto.nullish(), quantidade: int.min(1), fator: int.min(1).optional(), valor: pos, acrescimo: pos.optional(), desconto: pos.optional(), lote: opc, validade: data.nullish(), preco_novo: pos.nullish(), precos_embalagens: z.array(z.object({ id: int, preco: pos })).max(20).optional() })).min(1).max(1000),
-    parcelas: z.array(z.object({ vencimento: data, valor: pos, documento: curto.optional(), paga: z.boolean().optional(), codigo_barras: curto.nullish() })).max(60).optional(),
-  }));
+  rota('POST', '/compras', 'compras.gerir', ({ c, corpo }) => fila.autorizar(c, corpo), compra);
   /** Luz, frete, conserto, material de escritório: nota que vira conta a pagar e não mexe no estoque. */
   rota('POST', '/compras/despesa', 'compras.gerir', ({ c, corpo }) => compras.lancarDespesa(c, corpo), z.object({
     fornecedor_id: int.nullish(), fornecedor: fornecedor.nullish(), numero: curto.optional(), serie: curto.optional(), chave: curto.nullish(), emissao: data.optional(), categoria_id: int, descricao: curto.min(2, 'descreva a despesa'), valor: int.min(1, 'informe o valor'), xml: z.string().max(5_000_000).nullish(),

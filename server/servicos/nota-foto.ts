@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { z } from 'zod';
 import { chaveValida, cnpjValido, cpfValido, lerChave, limpaDoc } from '../../shared/documentos.ts';
 import { ratear } from '../../shared/numeros.ts';
@@ -80,8 +81,9 @@ export async function lerFoto(c: Contexto, ia: IA, fiscal: Fiscal, imagens: stri
 }
 
 /** Só na loja fictícia, para conhecer a tela sem gastar nada. */
-const exemplo = (): Lida => ({
-  legivel: true, chave: null, numero: '4821', serie: '1', emissao: hoje(), fornecedor: 'Distribuidora Exemplo da Foto', fornecedor_doc: null, destinatario_doc: null, total: 1386.5, frete: 0, desconto: 0,
+const chaveExemplo = (n: number) => { const c = `52${hoje().slice(2, 4)}${hoje().slice(5, 7)}1144477700016155001${String(n).padStart(9, '0')}1${String(randomInt(1e8)).padStart(8, '0')}`; return [...'0123456789'].map((d) => c + d).find(chaveValida)!; };
+const exemplo = (numero = randomInt(1000, 1_000_000)): Lida => ({
+  legivel: true, chave: chaveExemplo(numero), numero: String(numero), serie: '1', emissao: hoje(), fornecedor: 'Distribuidora Exemplo da Foto', fornecedor_doc: '11444777000161', destinatario_doc: null, total: 1386.5, frete: 0, desconto: 0,
   itens: [
     { codigo: 'SM80', nome: 'SAL MINERAL 80 25KG', ncm: '23099020', unidade: 'SC', quantidade: 10, valor_total: 890, ipi_st: 0, lote: null, validade: null },
     { codigo: 'EN30', nome: 'ENXADA 2,5 LIBRAS COM CABO', ncm: '82013000', unidade: 'UN', quantidade: 15, valor_total: 496.5, ipi_st: 0, lote: null, validade: null },

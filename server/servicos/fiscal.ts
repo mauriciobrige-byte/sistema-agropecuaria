@@ -1,6 +1,7 @@
+import { devolvidoDaCompra } from './compras.ts';
 import { randomInt } from 'node:crypto';
 import { chaveValida, limpaDoc, soDigitos } from '../../shared/documentos.ts';
-import { aplicaPct, ratear } from '../../shared/numeros.ts';
+import { aplicaPct, ratear, qtd } from '../../shared/numeros.ts';
 import { ADIADO, aliquotas, classe, informar, modoIbsCbs, separar } from '../../shared/reforma.ts';
 import { comoVendido, FORMAS, type Forma, OPERACOES_NOTA, type OperacaoNota, RECEITAS } from '../../shared/regras.ts';
 import { Banco, type Linha } from '../banco.ts';
@@ -34,7 +35,8 @@ export interface Provedor {
 /* ---------- Montagem da nota ---------- */
 export type NotaAvulsa = {
   operacao: OperacaoNota; natureza: string; cliente_id?: number | null; fornecedor_id?: number | null; chave_ref?: string | null; obs?: string | null; frete?: number; icms_cst?: string | null; baixar_estoque: boolean;
-  itens: { produto_id: number; quantidade: number; total: number; cfop?: string | null; partes?: { lote_id: number; quantidade: number }[] }[];
+  /** Entrada de onde a mercadoria veio, na devolução ao fornecedor. */ compra_id?: number | null; /** IPI, ST e outras despesas devolvidas. */ outras?: number;
+  itens: { produto_id: number; quantidade: number; total: number; cfop?: string | null; item_id?: number; lote_id?: number | null; partes?: { lote_id: number; quantidade: number }[] }[];
 };
 const SQL_ITEM = `p.codigo, p.ean, p.ncm, p.cest, p.origem, p.exige_receita, p.registro_mapa, f.cfop, f.cfop_fora, f.icms_cst, f.icms_aliquota, f.icms_reducao, f.codigo_beneficio,
       f.pis_cst, f.pis_aliquota, f.cofins_cst, f.cofins_aliquota, COALESCE(p.ibscbs_classificacao, NULLIF(f.ibscbs_classificacao, '')) AS cclasstrib, f.id AS pf`;
@@ -83,6 +85,7 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
 
   const frete = devolucao ? 0 : v.frete;
   const fretes = ratear(frete, itens.map((i) => i.total));
+  const outras = av?.outras ?? 0, despesas = ratear(outras, itens.map((i) => i.total));
   let bcTotal = 0, icmsTotal = 0, pisTotal = 0, cofinsTotal = 0;
   const soma = { bruto: 0, desconto: 0, frete: 0, base: 0, cbs: 0, uf: 0, mun: 0, cbsSN: 0, ibsSN: 0 };
   const items = itens.map((i, k) => {
@@ -119,7 +122,7 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
     const it: Linha = {
       numero_item: k + 1, codigo_produto: i.codigo, codigo_barras_comercial: barras[0] || undefined, codigo_barras_tributavel: barras[1] || undefined, descricao: u.nome.slice(0, 120), cfop, codigo_ncm: i.ncm, cest: i.cest || undefined, codigo_beneficio_fiscal: i.codigo_beneficio || undefined,
       unidade_comercial: u.unidade, quantidade_comercial: q3(u.quantidade), valor_unitario_comercial: unCom, unidade_tributavel: i.unidade, quantidade_tributavel: q3(i.quantidade), valor_unitario_tributavel: u.inteira ? comFracao(bruto, i.quantidade) : unCom,
-      valor_bruto: v2(bruto), valor_desconto: desconto ? v2(desconto) : undefined, valor_frete: frete ? v2(frete) : undefined, inclui_no_total: 1,
+      valor_bruto: v2(bruto), valor_desconto: desconto ? v2(desconto) : undefined, valor_frete: frete ? v2(frete) : undefined, valor_outras_despesas: despesas[k] ? v2(despesas[k]!) : undefined, inclui_no_total: 1,
       icms_origem: i.origem, icms_situacao_tributaria: i.icms_cst, pis_situacao_tributaria: cst(i.pis_cst), cofins_situacao_tributaria: cst(i.cofins_cst), informacoes_adicionais_item: info || undefined,
     };
     if (destaca) Object.assign(it, { icms_modalidade_base_calculo: 3, icms_base_calculo: v2(bc), icms_aliquota: p2(i.icms_aliquota), icms_valor: v2(icms), icms_reducao_base_calculo: i.icms_reducao ? p2(i.icms_reducao) : undefined });
@@ -148,7 +151,7 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
     return it;
   });
   const { bruto, desconto, frete: freteNota } = soma;
-  const total = bruto - desconto + freteNota;
+  const total = bruto - desconto + freteNota + outras;
   const receitas = av ? [] : bd.todos('SELECT * FROM receitas WHERE venda_id = ?', v.id);
   const infos = [
     cfg.fiscal.informacoes, av ? av.obs : `Venda ${v.id}`, v.retirado_por && `Retirado por ${v.retirado_por}`,
@@ -160,7 +163,7 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
     local_destino: fora ? 2 : 1, presenca_comprador: av ? 0 : v.entrega_status && nota.modelo === '65' && cli?.logradouro ? 4 : 1, modalidade_frete: v.entrega_status || frete ? 0 : 9,
     cnpj_emitente: limpaDoc(e.cnpj), nome_emitente: e.razao || e.nome, nome_fantasia_emitente: e.nome, logradouro_emitente: e.logradouro, numero_emitente: e.numero || 'SN', bairro_emitente: e.bairro, municipio_emitente: e.municipio, uf_emitente: e.uf, cep_emitente: soDigitos(e.cep), inscricao_estadual_emitente: limpaDoc(e.ie), regime_tributario_emitente: e.regime,
     consumidor_final: nota.modelo === '65' || cli?.indicador_ie !== '1' ? 1 : 0,
-    valor_produtos: v2(bruto), valor_desconto: v2(desconto), valor_frete: v2(freteNota), valor_total: v2(total), icms_base_calculo: v2(bcTotal), icms_valor_total: v2(icmsTotal), valor_pis: v2(pisTotal), valor_cofins: v2(cofinsTotal),
+    valor_produtos: v2(bruto), valor_desconto: v2(desconto), valor_frete: v2(freteNota), valor_outras_despesas: outras ? v2(outras) : undefined, valor_total: v2(total), icms_base_calculo: v2(bcTotal), icms_valor_total: v2(icmsTotal), valor_pis: v2(pisTotal), valor_cofins: v2(cofinsTotal),
     informacoes_adicionais_contribuinte: infos.slice(0, 5000), items,
   };
   if (modo === 'regular') Object.assign(corpo, {
@@ -354,10 +357,41 @@ export class Fiscal {
         modelo: '55', finalidade: 'avulsa', ref: `nfe-av-${Date.now().toString(36)}-${randomInt(1e6)}`, provedor: cfg.fiscal.provedor, ambiente: cfg.fiscal.provedor === 'simulado' ? 'simulacao' : cfg.fiscal.ambiente,
         destinatario: pessoa.nome, dados: JSON.stringify(dados), criada_em: agora(),
       });
-      if (d.baixar_estoque) for (const i of dados.itens) i.partes = estoque.sair(c, i.produto_id, 'nota_saida', i.quantidade, { tipo: 'nota', id, obs: op.nome }, { aceitaVencido: d.operacao !== 'bonificacao' });
+      if (d.baixar_estoque) for (const i of dados.itens) i.partes = estoque.sair(c, i.produto_id, 'nota_saida', i.quantidade, { tipo: 'nota', id, obs: op.nome }, { aceitaVencido: d.operacao !== 'bonificacao', lote_id: i.lote_id ?? undefined });
       const corpo = montarNota(this.bd, cfg, { modelo: '55', finalidade: 'avulsa', dados: JSON.stringify(dados) }); // se faltar algo no cadastro, desfaz tudo
       this.bd.atualizar('notas', id, { dados: JSON.stringify(dados), valor: totalPago(corpo) });
       c.auditar('nota.avulsa', 'nota', id, { operacao: op.nome, para: pessoa.nome });
+      return id;
+    });
+  }
+  /** Devolve ao fornecedor o que veio em uma nota de entrada: quantidade, valor, lote e chave saem dela. */
+  devolverCompra(c: Contexto, compra_id: number, d: { itens: { item_id: number; quantidade: number }[]; motivo: string; outras?: number | null; frete?: number; fornecedor?: Linha | null }): number {
+    c.exigir('compras.gerir');
+    c.exigir('fiscal.gerir', 'Emitir a nota de devolução precisa de autorização.');
+    const k = this.bd.um('SELECT * FROM compras WHERE id = ?', compra_id);
+    if (!k) throw naoAchou('Entrada');
+    if (k.status !== 'concluida' || k.tipo === 'despesa') throw new Erro('Só dá para devolver mercadoria de uma entrada que está valendo.');
+    if (!k.chave) throw new Erro('Esta mercadoria entrou sem nota fiscal. A nota de devolução precisa da chave da nota do fornecedor.');
+    return this.bd.transacao(() => {
+      const novos = Object.fromEntries(Object.entries(d.fornecedor ?? {}).filter(([x, v]) => ['ie', 'cep', 'logradouro', 'numero', 'bairro', 'municipio', 'uf'].includes(x) && String(v ?? '').trim()));
+      if (Object.keys(novos).length) this.bd.atualizar('fornecedores', k.fornecedor_id, novos);
+      if (new Set(d.itens.map((x) => x.item_id)).size !== d.itens.length) throw new Erro('O mesmo item apareceu mais de uma vez.');
+      const ja = devolvidoDaCompra(this.bd, compra_id);
+      let extra = 0;
+      const itens = d.itens.map((x) => {
+        const i = this.bd.um('SELECT i.*, p.nome, p.unidade, p.fracionado, p.estoque, p.controla_estoque, l.quantidade AS no_lote FROM compra_itens i JOIN produtos p ON p.id = i.produto_id LEFT JOIN lotes l ON l.id = i.lote_id WHERE i.id = ? AND i.compra_id = ?', x.item_id, compra_id);
+        if (!i) throw naoAchou('Item da nota');
+        const pode = i.quantidade - (ja.get(i.id) ?? 0);
+        if (x.quantidade > pode) throw new Erro(`De "${i.nome}" só dá para devolver ${qtd(pode)} ${i.unidade}: é o que veio nesta nota e ainda não voltou.`);
+        const tem = i.lote_id ? i.no_lote : i.estoque;
+        if (i.controla_estoque && x.quantidade > tem) throw new Erro(`De "${i.nome}" há só ${qtd(Math.max(0, tem))} ${i.unidade} no estoque${i.lote_id ? ' deste lote' : ''}. O resto já saiu.`);
+        if (!i.fracionado && x.quantidade % 1000) throw new Erro(`"${i.nome}" só volta em quantidade inteira.`);
+        extra += Math.round(((i.outras ?? 0) * x.quantidade) / i.quantidade);
+        return { produto_id: i.produto_id, item_id: i.id, lote_id: i.lote_id, quantidade: x.quantidade, total: Math.max(1, Math.round(((i.valor ?? i.total) * x.quantidade) / i.quantidade)) };
+      });
+      const de = k.numero ? `Devolucao ref. NF ${k.numero}${k.serie ? `, serie ${k.serie}` : ''}${k.emissao ? `, de ${k.emissao.split('-').reverse().join('/')}` : ''}` : 'Devolucao de mercadoria';
+      const id = this.criarAvulsa(c, { operacao: 'devolucao_compra', fornecedor_id: k.fornecedor_id, chave_ref: k.chave, compra_id, outras: d.outras ?? extra, frete: d.frete ?? 0, obs: `${de}. Motivo: ${d.motivo}`, baixar_estoque: true, itens });
+      c.auditar('compra.devolucao', 'compra', compra_id, { nota: k.numero, motivo: d.motivo, itens: itens.length });
       return id;
     });
   }

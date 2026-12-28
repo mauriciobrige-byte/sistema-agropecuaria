@@ -1,9 +1,9 @@
 import type { Linha } from '../banco.ts';
 import { agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
-import { type DadosCompra, lancar } from './compras.ts';
+import { conferirNota, type DadosCompra, lancar } from './compras.ts';
 
 /* Fila de notas de mercadoria que esperam alguém autorizar. Enquanto espera, nada muda no estoque, no custo nem nas contas. */
-export type Pendente = { id?: number | null; numero?: string; fornecedor: string; chave?: string | null; itens: number; total: number; tela: unknown; fotos: string[] };
+export type Pendente = { id?: number | null; numero?: string; fornecedor: string; chave?: string | null; itens: number; total: number; tela: unknown; fotos: string[]; /** O mesmo que iria para o estoque: só para conferir a nota já no envio. */ compra?: DadosCompra };
 
 function achar(c: Contexto, id: number) {
   const p = c.bd.um('SELECT * FROM compras_pendentes WHERE id = ?', id);
@@ -15,6 +15,7 @@ const viva = (p: Linha) => { if (p.status !== 'esperando' && p.status !== 'recus
 
 export function enviar(c: Contexto, d: Pendente) {
   c.exigir('compras.gerir');
+  if (d.compra) conferirNota(c, d.compra);
   return c.bd.transacao(() => {
     if (d.chave) {
       if (c.bd.um(`SELECT 1 FROM compras WHERE chave = ? AND status <> 'cancelada'`, d.chave)) throw new Erro('Esta nota já foi lançada.', 409, 'DUPLICADA');

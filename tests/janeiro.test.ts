@@ -13,7 +13,11 @@ import { lerMedida, totalItem } from '../shared/numeros.ts';
 import { lancar as contar, contagensDoDia, detalhe } from '../server/servicos/conferencia.ts';
 import { analisar, aplicarSugestoes, historico, rotinaCredito } from '../server/servicos/credito.ts';
 import { conferir, fechar, marcar, relatorioCaixa } from '../server/servicos/fechamento.ts';
-import { Fiscal, Focus } from '../server/servicos/fiscal.ts';
+import { Fiscal, Focus, montarNota } from '../server/servicos/fiscal.ts';
+import * as compras from '../server/servicos/compras.ts';
+import * as estoque from '../server/servicos/estoque.ts';
+import { resultado } from '../server/servicos/relatorios.ts';
+import { chaveValida } from '../shared/documentos.ts';
 import { classificar, curvaAbc } from '../server/servicos/abc.ts';
 import { diasAbertos, saude } from '../server/servicos/saude.ts';
 import * as op from '../server/servicos/oportunidades.ts';
@@ -396,4 +400,97 @@ test('como vai a loja: lucro com ponto de equilíbrio, atraso, falta e mês pass
   const passado = saude(l.dono, '2020-02');
   assert.deepEqual([passado.corrente, passado.indicadores.map((x) => x.chave)], [false, ['lucro', 'vendas', 'margem', 'perdas']]);
   assert.throws(() => saude(new Contexto(bd, usuario(bd, 'Ana', 'Vendedor')), mes));
+});
+
+const comDv = (c43: string) => [...'0123456789'].map((d) => c43 + d).find(chaveValida)!;
+/** Chave de uma nota deste mês, do fornecedor 11.444.777/0001-61. */
+const chaveDoMes = (n = 77, doc = '11444777000161', serie = '001') => comDv(`52${hoje().slice(2, 4)}${hoje().slice(5, 7)}${doc}55${serie}${String(n).padStart(9, '0')}100001234`);
+
+test('corrigir o saldo muda o número sem virar entrada, saída ou perda, e fica no relatório', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Ração' }, 10_000, 5000), v = l.prod({ nome: 'Vacina', controla_lote: 1 }, 6000, 5000, 'A', somaDiasIso(90));
+  const antes = resultado(l.dono, hoje(), hoje());
+  assert.deepEqual(estoque.corrigirSaldo(l.dono, { produto_id: p, saldo: 7000, motivo: 'contei na prateleira' }), { de: 10_000, para: 7000 });
+  estoque.corrigirSaldo(l.dono, { produto_id: p, saldo: 0, motivo: 'contei na prateleira' });
+  estoque.corrigirSaldo(l.dono, { produto_id: p, saldo: 12_000, motivo: 'contei na prateleira' });
+  assert.equal(l.p(p).estoque, 12_000);
+  assert.throws(() => estoque.corrigirSaldo(l.dono, { produto_id: p, saldo: 12_000, motivo: 'de novo' }), /já é esse/);
+  assert.throws(() => estoque.corrigirSaldo(l.dono, { produto_id: p, saldo: 12_500, motivo: 'meio saco' }), /contado inteiro/);
+  const lote = l.bd.valor('SELECT id FROM lotes WHERE produto_id = ?', v) as number;
+  estoque.corrigirSaldo(l.dono, { produto_id: v, lotes: [{ lote_id: lote, quantidade: 4000 }], lote_novo: { lote: 'B', validade: somaDiasIso(200), quantidade: 5000 }, motivo: 'lote trocado' });
+  assert.equal(l.p(v).estoque, 9000);
+  assert.deepEqual(resultado(l.dono, hoje(), hoje()), antes);
+  assert.equal(l.bd.valor(`SELECT COUNT(*) FROM movimentos WHERE tipo = 'correcao'`), 5);
+  assert.equal(l.bd.valor(`SELECT COUNT(*) FROM auditoria WHERE acao = 'estoque.correcao'`), 4);
+  assert.ok(verificar(l.bd).ok);
+  l.conferir();
+  // Quem só cuida do estoque precisa da senha de quem confere as diferenças.
+  const a = await api(l.bd), c = await a.entrar(usuario(l.bd, 'Zeca Estoque', 'Estoquista').codigo);
+  const r = await a.chamar('POST', '/estoque/corrigir', { produto_id: p, saldo: 1000, motivo: 'contei errado' }, c);
+  assert.equal(r.status, 403);
+  assert.equal(l.p(p).estoque, 12_000);
+});
+
+test('com nota fiscal exige tudo; sem nota entra simples e marcada', () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Sal' }, 0, 5000);
+  const itens = [{ produto_id: p, quantidade: 10_000, fator: 1000, valor: 50_000, acrescimo: 1000, desconto: 0 }] as any;
+  const novo = [{ novo: { nome: 'Enxada', unidade: 'UN', preco: 9000 }, quantidade: 1000, fator: 1000, valor: 5000 }] as any;
+  const base = { com_nota: true, chave: chaveDoMes(), numero: '77', serie: '1', emissao: hoje(), total_nota: 51_000, fornecedor: { nome: 'Distribuidora', doc: '11444777000161' }, itens };
+  const tenta = (x: object) => () => compras.lancar(l.dono, { ...base, ...x } as any);
+  assert.throws(() => compras.lancar(l.dono, { com_nota: true, itens: novo } as any), /chave de acesso.*número, série, data de emissão, fornecedor, CNPJ.*valor total da nota, NCM de “Enxada”/);
+  assert.throws(tenta({ numero: '78' }), /O número não é o mesmo da chave/);
+  assert.throws(tenta({ serie: '2' }), /A série/);
+  assert.throws(tenta({ emissao: '2020-01-10' }), /mês da emissão/);
+  assert.throws(tenta({ fornecedor: { nome: 'Outra', doc: '11222333000181' } }), /CNPJ do fornecedor/);
+  assert.throws(tenta({ total_nota: 50_000 }), /somam R\$\s510,00/);
+  assert.throws(tenta({ com_nota: false }), /tem chave de nota/);
+  assert.throws(() => enviar(l.dono, { numero: '', fornecedor: 'x', itens: 1, total: 1, tela: {}, fotos: [], compra: { ...base, serie: '' } } as any), /falta: série/);
+  assert.equal(l.bd.valor('SELECT COUNT(*) FROM compras'), 0);
+  // Fornecedor sem CNPJ no cadastro: completa na hora.
+  const f = l.bd.inserir('fornecedores', { nome: 'Distribuidora', busca: 'distribuidora', criado_em: hoje() });
+  assert.throws(tenta({ fornecedor: null, fornecedor_id: f }), /CNPJ ou CPF/);
+  tenta({ fornecedor: null, fornecedor_id: f, fornecedor_doc: '11.444.777/0001-61' })();
+  assert.equal(l.bd.valor('SELECT doc FROM fornecedores WHERE id = ?', f), '11444777000161');
+  // Produtor rural (CPF na chave) e nota avulsa da Fazenda (o CNPJ da chave é dela).
+  tenta({ chave: chaveDoMes(5, '00052998224725', '920'), numero: '5', serie: '920', fornecedor: { nome: 'Seu Zé', doc: '52998224725' } })();
+  tenta({ chave: chaveDoMes(6, '11222333000181', '890'), numero: '6', serie: '890', fornecedor: { nome: 'Dona Rita', doc: '39053344705' } })();
+  const s = compras.lancar(l.dono, { com_nota: false, fornecedor: { nome: 'Ferreiro' }, itens } as any);
+  assert.equal(l.bd.valor('SELECT sem_nota FROM compras WHERE id = ?', s.id ?? s), 1);
+  assert.equal(l.p(p).estoque, 40_000);
+  l.conferir();
+});
+
+test('devolver ao fornecedor pela nota de entrada: limites, lote, impostos, chave e volta ao cancelar', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Vacina', controla_lote: 1 }, 5000, 5000, 'VELHO', somaDiasIso(30)), q = l.prod({ nome: 'Sal' }, 0, 5000);
+  const itens = [{ produto_id: p, quantidade: 10_000, fator: 1000, valor: 50_000, acrescimo: 1000, desconto: 0, lote: 'NOVO', validade: somaDiasIso(200) }, { produto_id: q, quantidade: 4000, fator: 1000, valor: 8000 }] as any;
+  const r = compras.lancar(l.dono, { com_nota: true, chave: chaveDoMes(), numero: '77', serie: '1', emissao: hoje(), total_nota: 59_000, fornecedor: { nome: 'Distribuidora', doc: '11444777000161' }, itens } as any);
+  const id = (r as any).id ?? r;
+  const [a, b] = l.bd.todos('SELECT id FROM compra_itens WHERE compra_id = ? ORDER BY id', id).map((x) => x.id as number);
+  const f = new Fiscal(l.bd);
+  const dev = (x: [number, number][], mais: object = {}) => f.devolverCompra(l.dono, id, { itens: x.map(([item_id, quantidade]) => ({ item_id, quantidade })), motivo: 'veio avariado', ...mais });
+  assert.throws(() => dev([[a!, 4000]]), /endereço completo do fornecedor/);
+  assert.equal(l.p(p).estoque, 15_000);
+  const fornecedor = { logradouro: 'Rua B', numero: '10', bairro: 'Centro', municipio: 'Goiania', uf: 'GO', cep: '74000000', nome: 'NÃO MUDA' };
+  const n = dev([[a!, 4000]], { fornecedor });
+  assert.equal(l.bd.valor('SELECT nome FROM fornecedores WHERE doc = ?', '11444777000161'), 'Distribuidora');
+  assert.equal(l.bd.valor(`SELECT quantidade FROM lotes WHERE produto_id = ? AND lote = 'NOVO'`, p), 6000);
+  assert.equal(l.bd.valor(`SELECT quantidade FROM lotes WHERE produto_id = ? AND lote = 'VELHO'`, p), 5000);
+  const c = montarNota(l.bd, lerConfig(l.bd), l.bd.um('SELECT * FROM notas WHERE id = ?', n)!);
+  assert.deepEqual([c.finalidade_emissao, c.notas_referenciadas[0].chave_nfe, c.valor_produtos, c.valor_outras_despesas, c.items[0].valor_outras_despesas, c.valor_total], [4, chaveDoMes(), '200.00', '4.00', '4.00', '204.00']);
+  assert.match(JSON.stringify(c), /NF 77.*veio avariado/);
+  assert.throws(() => dev([[a!, 7000]]), /só dá para devolver 6 /);
+  assert.throws(() => dev([[a!, 3000], [a!, 4000]]), /mais de uma vez/);
+  assert.throws(() => compras.cancelar(l.dono, id, 'errada'), /Cancele antes a nota/);
+  estoque.corrigirSaldo(l.dono, { produto_id: q, saldo: 1000, motivo: 'só tem um' });
+  assert.throws(() => dev([[b!, 2000]]), /há só 1 /);
+  assert.equal((await f.enviar(n)).status, 'autorizada');
+  await f.cancelar(l.dono, n, 'fornecedor vai trocar aqui');
+  assert.equal(l.p(p).estoque, 15_000);
+  dev([[a!, 10_000]]);
+  const s = compras.lancar(l.dono, { com_nota: false, fornecedor: { nome: 'Ferreiro' }, itens: [itens[1]] } as any) as any;
+  assert.throws(() => f.devolverCompra(l.dono, s.id ?? s, { itens: [{ item_id: 3, quantidade: 1000 }], motivo: 'não serviu' }), /sem nota fiscal/);
+  assert.ok(verificar(l.bd).ok);
+  l.conferir();
 });

@@ -67,7 +67,7 @@ export function Tabela({ children }: { children: ReactNode }) {
   useEffect(() => {
     ref.current?.querySelectorAll('table').forEach((t) => {
       const nomes = [...t.querySelectorAll('thead th')].map((h) => h.textContent ?? '');
-      t.querySelectorAll('tbody tr').forEach((l) => [...l.children].forEach((c, i) => { (c as HTMLElement).dataset.rotulo = nomes[i] ?? ''; (c as HTMLElement).toggleAttribute('data-vazia', !c.textContent?.trim()); }));
+      t.querySelectorAll('tbody tr').forEach((l) => [...l.children].forEach((c, i) => { (c as HTMLElement).dataset.rotulo = nomes[i] ?? ''; (c as HTMLElement).toggleAttribute('data-vazia', !c.textContent?.trim() && !c.querySelector('input, select, button, a, svg, img')); }));
     });
   });
   return <div className="rolagem cartoes" ref={ref}>{children}</div>;
@@ -149,7 +149,7 @@ export function Numero({ valor, aoMudar, casas = 2, minimo2 = casas === 2 || cas
       onChange={(e) => { setT(e.target.value); aoMudar(ler(e.target.value)); }} />
   );
 }
-export function Lista({ valor, aoMudar, opcoes, vazio, ...p }: { valor: string | number | null | undefined; aoMudar: (v: string) => void; opcoes: readonly (readonly [string | number, string])[]; vazio?: string; disabled?: boolean; 'aria-label'?: string }) {
+export function Lista({ valor, aoMudar, opcoes, vazio, ...p }: { valor: string | number | null | undefined; aoMudar: (v: string) => void; opcoes: readonly (readonly [string | number, string])[]; vazio?: string; disabled?: boolean; required?: boolean; 'aria-label'?: string }) {
   return <select {...p} className="ent" value={valor ?? ''} onChange={(e) => aoMudar(e.target.value)}>{vazio !== undefined && <option value="">{vazio}</option>}{opcoes.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select>;
 }
 export function Marcar({ valor, aoMudar, children, dica, disabled }: { valor: unknown; aoMudar: (v: boolean) => void; children: ReactNode; dica?: ReactNode; disabled?: boolean }) {
