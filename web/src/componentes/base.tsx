@@ -226,7 +226,7 @@ export function Paginas({ pagina, total, tam, aoMudar }: { pagina: number; total
 }
 
 const SITUACAO: Record<string, [string, string]> = {
-  concluida: ['Concluída', 'bom'], aguardando: ['Esperando o caixa', 'alerta'], recusada: ['Recusada pelo caixa', 'ruim'], cancelada: ['Cancelada', 'ruim'], orcamento: ['Em aberto', 'info'], convertido: ['Virou venda', 'bom'], autorizada: ['Autorizada', 'bom'], rejeitada: ['Rejeitada', 'ruim'], pendente: ['Pendente', 'alerta'], processando: ['Na SEFAZ', 'alerta'],
+  concluida: ['Concluída', 'bom'], aguardando: ['Esperando o caixa', 'alerta'], recusada: ['Liberada para editar', 'info'], cancelada: ['Cancelada', 'ruim'], orcamento: ['Em aberto', 'info'], convertido: ['Virou venda', 'bom'], autorizada: ['Autorizada', 'bom'], rejeitada: ['Rejeitada', 'ruim'], pendente: ['Pendente', 'alerta'], processando: ['Na SEFAZ', 'alerta'],
   registrado: ['Em aberto', 'info'], recusado: ['Recusado', 'ruim'], cancelando: ['Cancelando', 'alerta'], sinalizado: ['Sinalizado', 'alerta'], pedido: ['Pedido feito', 'info'], recebido: ['Chegou', 'bom'],
   aberto: ['Em aberto', 'info'], pago: ['Pago', 'bom'], cancelado: ['Cancelado', ''], em_rota: ['Saiu para entrega', 'info'], entregue: ['Entregue', 'bom'], concluido: ['Concluído', 'bom'], descartada: ['Descartada', ''],
 };

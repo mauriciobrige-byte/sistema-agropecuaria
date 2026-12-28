@@ -1,11 +1,11 @@
 import { limpaDoc, docValido } from '../../shared/documentos.ts';
 import { custoTotal, diasEntre, pct, ratear, reais, somaDias, totalItem } from '../../shared/numeros.ts';
-import { ehPrazo, type Embalagem, type Forma, FORMAS, nomeForma, paraEstoque, precoAutomatico, precoVenda, type Promocao, RECEITAS } from '../../shared/regras.ts';
+import { ehPrazo, type Embalagem, type Forma, FORMAS, nomeForma, paraEstoque, precoAutomatico, precoVenda, type Promocao, RECEITAS, folgaDesconto, repartirDesconto, textoTrava } from '../../shared/regras.ts';
 import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { caixaOuProximo, exigirCaixa, exigirDinheiro, lancar } from './caixa.ts';
-import { avisarVendedor } from './chat.ts';
+import { avisarVendedor, escrever } from './chat.ts';
 import * as estoque from './estoque.ts';
 import { boletosDaVenda } from './boletos.ts';
 import { conferirPix, usarPix } from './pix.ts';
@@ -74,11 +74,20 @@ function montar(c: Contexto, d: DadosVenda) {
   // O limite considera o desconto geral mais o abatimento feito nos preços dos itens.
   const cheio = itens.reduce((s, i) => s + totalItem(Math.max(i.preco_tabela, i.preco), i.vendida), 0);
   const abatido = cheio - (subtotal - desconto);
-  const limite = c.usuario.desconto_max;
-  if (abatido * 10_000 > cheio * limite && !(orc && subtotal - desconto >= orc.liquido)) {
-    c.exigirMaster(`O desconto passa do limite de ${pct(limite)}. Só o acesso master pode liberar.`);
+  const geral = lerConfig(c.bd).vendas.desconto_maximo, limite = Math.min(c.usuario.desconto_max, geral);
+  const jaLiberado = !!orc && subtotal - desconto >= orc.liquido;
+  if (abatido * 10_000 > cheio * limite && !jaLiberado) {
+    c.exigirMaster(`Desconto acima do permitido. ${geral <= c.usuario.desconto_max ? `A loja trava em ${pct(geral)}` : `O desconto passa do limite de ${pct(limite)}`}. Só o acesso master pode liberar.`);
   }
-  const partes = ratear(desconto, itens.map((i) => i.bruto));
+  // Produto com trava não recebe mais desconto do que aceita: a parte dele vai para os outros.
+  const folgas = itens.map((i) => ({ bruto: i.bruto, folga: folgaDesconto(i.p as any, { cheio: totalItem(Math.max(i.preco_tabela, i.preco), i.vendida), bruto: i.bruto, estoque: i.quantidade }) }));
+  const passou = itens.filter((_, k) => folgas[k]!.folga < 0);
+  let partes = repartirDesconto(desconto, folgas);
+  if ((passou.length || !partes) && !jaLiberado) {
+    const presos = passou.length ? passou : itens.filter((i) => i.p.desconto_max !== null || i.p.preco_min);
+    c.exigirMaster(`Desconto acima do permitido: ${presos.map((i) => `${i.p.nome} ${textoTrava(i.p as any, reais)}`).join('; ')}. Só o acesso master pode liberar.`);
+  }
+  partes ??= ratear(desconto, itens.map((i) => i.bruto));
   return { itens: itens.map((i, k) => ({ ...i, desconto: partes[k]!, total: i.bruto - partes[k]! })), subtotal, desconto, frete, total: subtotal - desconto + frete };
 }
 
@@ -165,14 +174,27 @@ function validar(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar>) {
 }
 
 /* ---------- Venda que espera o caixa aceitar ---------- */
-/** Quem não é caixa só envia: a venda entra no sistema quando o caixa aceita. */
-export const precisaAceite = (c: Contexto) => lerConfig(c.bd).vendas.aceite_caixa && !c.pode('vendas.aceitar');
+/** Toda venda vai primeiro para o caixa, de quem quer que seja. Só conclui quem está recebendo uma que já está na fila. */
+export function precisaAceite(c: Contexto, pedido_id?: number | null) {
+  if (!lerConfig(c.bd).vendas.aceite_caixa) return false;
+  if (!pedido_id || !c.pode('vendas.aceitar')) return true;
+  const v = c.bd.um('SELECT status, usuario_id FROM vendas WHERE id = ?', pedido_id);
+  return v?.status === 'recusada' && v.usuario_id === c.usuario.id;
+}
+const semAceite = (c: Contexto, ped: Linha) => ped.usuario_id === c.usuario.id && !lerConfig(c.bd).vendas.aceite_caixa;
 function pedidoVivo(c: Contexto, id: number): Linha {
   const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
   if (!v) throw naoAchou('Venda');
   exigirVer(c, v);
   if (v.status !== 'aguardando' && v.status !== 'recusada') throw new Erro(v.status === 'concluida' ? `A venda ${id} já foi aceita.` : `A venda ${id} não está mais esperando o caixa.`, 409, 'JA_ACEITA');
   return v;
+}
+/** No aceite o caixa só confere e recebe. Produto, preço, desconto, frete, entrega e cliente são de quem vendeu. */
+function soReceber(c: Contexto, ped: Linha, d: DadosVenda): DadosVenda {
+  if (semAceite(c, ped)) return d;
+  if (ped.status === 'recusada') throw new Erro(`A edição da venda ${ped.id} está liberada para quem vendeu. Espere ela voltar para o caixa.`, 409, 'LIBERADA');
+  if ((d.cliente_id ?? null) !== ped.cliente_id || (d.desconto ?? 0) !== ped.desconto || (d.frete ?? 0) !== ped.frete || !orcamentoAprovado(c, d)) throw new Erro('No aceite, o caixa não muda produtos, desconto nem cliente. Libere a edição para quem vendeu ajustar e enviar de novo.', 409, 'SO_VENDEDOR');
+  return { ...d, entrega: ped.entrega_status ? { data: ped.entrega_data, endereco: ped.entrega_endereco } : null };
 }
 /** Confere tudo o que a venda exige, mas não mexe em estoque, caixa, contas nem relatórios. */
 export function enviarAoCaixa(c: Contexto, d: DadosVenda): number {
@@ -182,6 +204,7 @@ export function enviarAoCaixa(c: Contexto, d: DadosVenda): number {
   if (repetida) return repetida.id;
   return c.bd.transacao(() => {
     const ped = d.pedido_id ? pedidoVivo(c, d.pedido_id) : null;
+    if (ped?.status === 'aguardando') throw new Erro('Esta venda está com o caixa. Peça para liberar a edição antes de mudar.', 409, 'COM_O_CAIXA');
     const m = montar(c, d);
     const doc = validar(c, d, m);
     const soma = (d.pagamentos ?? []).reduce((s, p) => s + p.valor, 0);
@@ -194,13 +217,13 @@ export function enviarAoCaixa(c: Contexto, d: DadosVenda): number {
       c.bd.transacao(() => { for (const i of m.itens) estoque.sair(c, i.p.id, 'venda', i.quantidade); throw DESFAZ; });
     } catch (e) { if (e !== DESFAZ) throw e; }
     if (!ped && d.orcamento_id && c.bd.um('SELECT status FROM vendas WHERE id = ?', d.orcamento_id)?.status !== 'orcamento') throw new Erro('Este orçamento já virou venda ou foi cancelado.');
-    // Mexer em uma venda que já está na fila não faz perder o lugar. Voltou recusada ou ficou de outro dia: entra no fim.
-    const enviada_em = ped?.status === 'aguardando' && ped.enviada_em >= hoje() ? undefined : agora();
+    // Quem volta depois de editar entra no fim da fila.
+    const enviada_em = agora();
     const cab = { ...cabecalho(c, d, m), chave: d.chave, enviada_em, status: 'aguardando', doc_nota: doc || null, pedido: JSON.stringify({ pagamentos: d.pagamentos ?? [], receitas: d.receitas ?? [], receita_do_item: d.itens.map((i) => i.receita ?? null) }) };
     let id: number;
     if (ped) {
       id = ped.id;
-      c.bd.atualizar('vendas', id, { ...cab, usuario_id: ped.usuario_id, cancelada_em: null, cancelada_por: null, cancelamento: null });
+      c.bd.atualizar('vendas', id, { ...cab, usuario_id: ped.usuario_id, cancelada_em: null, cancelada_por: null, cancelamento: null, pediu_edicao: null });
       c.bd.exec('DELETE FROM venda_itens WHERE venda_id = ?', id);
     } else {
       id = c.bd.inserir('vendas', { ...cab, criado_em: agora(), orcamento_id: d.orcamento_id });
@@ -211,13 +234,27 @@ export function enviarAoCaixa(c: Contexto, d: DadosVenda): number {
     return id;
   });
 }
+/** Quem vendeu pede; o caixa vê o aviso na fila e no chat. */
+export function pedirEdicao(c: Contexto, id: number) {
+  c.exigir('vendas.criar');
+  const v = pedidoVivo(c, id);
+  if (v.status === 'recusada') throw new Erro('A edição já está liberada. Abra a venda e ajuste.');
+  if (v.vendedor_id !== c.usuario.id && v.usuario_id !== c.usuario.id) throw new Erro('Só quem fez a venda pede para editar.', 403);
+  if (v.pediu_edicao) throw new Erro('O pedido já foi feito. Espere o caixa liberar.');
+  c.bd.transacao(() => {
+    c.bd.atualizar('vendas', id, { pediu_edicao: agora() });
+    escrever(c, { texto: `Preciso ajustar a venda ${id}. Pode liberar a edição?`, venda_id: id });
+    c.auditar('venda.pediu_edicao', 'venda', id);
+  });
+}
+/** Libera a edição: a venda volta para quem vendeu acrescentar ou retirar produtos e mandar de novo. */
 export function recusar(c: Contexto, id: number, motivo: string) {
   c.exigir('vendas.aceitar');
   c.bd.transacao(() => {
     const v = pedidoVivo(c, id);
-    if (v.status !== 'aguardando') throw new Erro('Esta venda já foi recusada.');
-    c.bd.atualizar('vendas', id, { status: 'recusada', cancelada_em: agora(), cancelada_por: c.usuario.id, cancelamento: motivo });
-    avisarVendedor(c, v.vendedor_id, `Venda recusada: ${motivo}`, id);
+    if (v.status !== 'aguardando') throw new Erro('A edição desta venda já está liberada.');
+    c.bd.atualizar('vendas', id, { status: 'recusada', cancelada_em: agora(), cancelada_por: c.usuario.id, cancelamento: motivo, pediu_edicao: null });
+    avisarVendedor(c, v.vendedor_id, `Edição da venda ${id} liberada: ${motivo}`, id);
     c.auditar('venda.recusada', 'venda', id, { total: v.total, motivo });
   });
 }
@@ -254,8 +291,10 @@ export function finalizar(c: Contexto, d: DadosVenda) {
 
   return c.bd.transacao(() => {
     const ped = d.pedido_id ? pedidoVivo(c, d.pedido_id) : null;
+    if (ped) d = soReceber(c, ped, d);
     const m = montar(c, d);
     const doc = validar(c, d, m);
+    if (ped && !semAceite(c, ped) && m.total !== ped.total) throw new Erro('O total mudou desde o envio. Libere a edição para quem vendeu conferir.', 409, 'SO_VENDEDOR');
 
     /* Pagamentos */
     const pags = (d.pagamentos ?? []).filter((p) => p.valor > 0);

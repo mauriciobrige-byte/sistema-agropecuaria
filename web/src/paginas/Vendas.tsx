@@ -12,7 +12,6 @@ import { BoletosDaVenda, GerarBoletos } from './Boletos.tsx';
 import { CancelarVenda, TrocarPagamento } from './Corrigir.tsx';
 
 export function Vendas() {
-  const pode = usePode();
   const [p, setP] = useState(periodoPadrao('hoje'));
   const [t, setT] = useState('');
   const nav = useNavigate();
@@ -20,11 +19,11 @@ export function Vendas() {
   const ok = q.data?.filter((v) => v.status === 'concluida') ?? [];
   return (
     <Pagina titulo="Vendas" acoes={<Link className="bt pri" to="/vender"><ShoppingCart size={17} />Nova venda</Link>}>
-      {!pode('vendas.aceitar') && <NoCaixa />}
+      <NoCaixa />
       <div className="linha"><CampoBusca valor={t} aoMudar={setT} placeholder="Cliente ou número da venda" /><Periodo valor={p} aoMudar={setP} /></div>
       <Estado q={q}><section className="cartao rolagem">
         {q.data?.length ? <table><thead><tr><th>Venda</th><th>Quando</th><th>Cliente</th><th>Vendedor</th><th>Pagamento</th><th>Nota</th><th className="dir">Total</th></tr></thead>
-          <tbody>{q.data.map((v) => { const [s, m] = (v.nota ?? '').split(':'); return <tr key={v.id} className="toca" onClick={() => nav(`/vendas/${v.id}`)}><td><Link to={`/vendas/${v.id}`} onClick={(e) => e.stopPropagation()}>{v.id}</Link></td><td className="num">{dataHoraBr(v.concluida_em)}</td><td>{v.cliente ?? <span className="fraco">Não identificado</span>}</td><td>{v.vendedor}</td><td>{v.formas?.split(',').map(nomeForma).join(' + ')}</td><td>{s ? <Selo s={s} texto={m === '65' ? (s === 'autorizada' ? 'NFC-e' : undefined) : s === 'autorizada' ? 'NF-e' : undefined} /> : <span className="fraco">Sem nota</span>}</td><td className="dir num forte">{v.status === 'cancelada' ? <Selo s="cancelada" /> : <>{reais(v.total - v.devolvido)}{v.devolvido > 0 && <div className="mini fraco">devolvido {reais(v.devolvido)}</div>}</>}</td></tr>; })}</tbody>
+          <tbody>{q.data.map((v) => { const [s, m] = (v.nota ?? '').split(':'); return <tr key={v.id} className="toca" onClick={() => nav(`/vendas/${v.id}`)}><td><Link to={`/vendas/${v.id}`} onClick={(e) => e.stopPropagation()}>{v.id}</Link></td><td className="num">{dataHoraBr(v.concluida_em)}</td><td>{v.cliente ?? 'Consumidor'}</td><td>{v.vendedor}</td><td>{v.formas?.split(',').map(nomeForma).join(' + ')}</td><td>{s ? <Selo s={s} texto={m === '65' ? (s === 'autorizada' ? 'NFC-e' : undefined) : s === 'autorizada' ? 'NF-e' : undefined} /> : <span className="fraco">Sem nota</span>}</td><td className="dir num forte">{v.status === 'cancelada' ? <Selo s="cancelada" /> : <>{reais(v.total - v.devolvido)}{v.devolvido > 0 && <div className="mini fraco">devolvido {reais(v.devolvido)}</div>}</>}</td></tr>; })}</tbody>
           <tfoot><tr><td colSpan={6}>{ok.length} {ok.length === 1 ? 'venda' : 'vendas'}</td><td className="dir num">{reais(ok.reduce((s, v) => s + v.total - v.devolvido, 0))}</td></tr></tfoot></table>
           : <Vazio>Nenhuma venda neste período.</Vazio>}
       </section></Estado>
@@ -53,8 +52,8 @@ export function Venda() {
     <Pagina titulo={<>{orc ? 'Orçamento' : 'Venda'} {v.id} <Selo s={v.status} /></>} sub={`${dataHoraBr(v.concluida_em ?? v.criado_em)}, atendido por ${v.vendedor}${v.aceitou ? `, aceita no caixa por ${v.aceitou}` : ''}`} acoes={<>
       {espera && <>
         <button className="bt perigo" onClick={() => setTela('cancelar')}><XCircle size={16} />{caixa ? 'Cancelar' : 'Desistir da venda'}</button>
-        {caixa && v.status === 'aguardando' && <button className="bt" onClick={() => setTela('recusar')}>Recusar</button>}
-        <Link className="bt pri" to={`/vender?pedido=${v.id}`}>{caixa ? 'Abrir e receber' : 'Corrigir'}</Link></>}
+        {caixa && v.status === 'aguardando' && <button className="bt" onClick={() => setTela('recusar')}>Liberar edição</button>}
+        {caixa && !(v.status === 'recusada' && v.usuario_id === eu.id) ? v.status === 'aguardando' && <Link className="bt pri" to={`/vender?pedido=${v.id}`}>Receber</Link> : v.status === 'recusada' ? <Link className="bt pri" to={`/vender?pedido=${v.id}`}>Editar produtos</Link> : <PedirEdicao v={v} />}</>}
       {!espera && !orc && !v.so_entrega && <button className="bt" onClick={() => imprimir(`folha/${v.id}`)}><Printer size={16} />Imprimir venda</button>}
       {!espera && <button className="bt" onClick={() => imprimir(orc ? `orcamento/${v.id}` : v.so_entrega ? `entrega/${v.id}` : `venda/${v.id}`)}><Printer size={16} />{orc || v.so_entrega ? 'Imprimir' : 'Emitir cupom'}</button>}
       {v.status === 'orcamento' && <Link className="bt pri" to={`/vender?orcamento=${v.id}`}>Transformar em venda</Link>}
@@ -67,7 +66,7 @@ export function Venda() {
         <button className="bt perigo" onClick={() => setTela('cancelar')}><XCircle size={16} />Cancelar</button></>}
     </>}>
       {v.status === 'aguardando' && <Faixa tipo="alerta">Esperando o caixa aceitar. Ainda não saiu do estoque nem entrou em nenhum relatório.{v.pedido?.pagamentos.length > 0 && ` Combinado com o cliente: ${v.pedido.pagamentos.map((p: any) => `${nomeForma(p.forma).toLowerCase()} ${reais(p.valor)}`).join(' e ')}.`}</Faixa>}
-      {v.cancelamento && <Faixa tipo="ruim">{v.status === 'recusada' ? 'Recusada' : 'Cancelada'} em {dataHoraBr(v.cancelada_em)}{v.cancelou && ` por ${v.cancelou}`}: {v.cancelamento}</Faixa>}
+      {v.cancelamento && <Faixa tipo={v.status === 'recusada' ? 'info' : 'ruim'}>{v.status === 'recusada' ? 'Liberada para editar' : 'Cancelada'} em {dataHoraBr(v.cancelada_em)}{v.cancelou && ` por ${v.cancelou}`}: {v.cancelamento}</Faixa>}
       <div className="grade dois">
         <section className="cartao rolagem" style={{ gridColumn: '1 / -1' }}><table><thead><tr><th>Produto</th><th className="dir">Quantidade</th>{!v.so_entrega && <><th className="dir">Preço</th><th className="dir">Total</th></>}</tr></thead><tbody>
           {v.itens.map((i: any) => <tr key={i.id}><td><Link to={`/produtos/${i.produto_id}`}>{comoVendido(i).nome}</Link><div className="mini fraco">Cód. {i.codigo}{i.lotes && ` · Lote ${i.lotes}`}{i.devolvido > 0 && <span className="ruim"> · Devolvido {qtd(i.devolvido)} {i.unidade}</span>}</div></td><td className="dir num">{qtd(comoVendido(i).quantidade)} {comoVendido(i).unidade}{i.emb_fator && <div className="mini fraco">{qtd(i.quantidade)} {i.unidade}</div>}</td>{!v.so_entrega && <><td className="dir num">{reais(i.preco)}{i.preco < i.preco_tabela && <div className="mini fraco"><s>{reais(i.preco_tabela)}</s></div>}</td><td className="dir num forte">{reais(i.bruto)}</td></>}</tr>)}
@@ -80,7 +79,7 @@ export function Venda() {
           {v.custo !== undefined && !orc && !espera && <div><span className="fraco">Lucro bruto</span><span className="fraco">{reais(v.total - v.devolvido - v.custo)}</span></div>}
         </div></Cartao>}
         <Cartao titulo="Cliente e entrega">
-          <div className="lista-def"><div><span>Cliente</span><span>{v.cliente ? <Link to={`/clientes/${v.cliente_id}`}>{v.cliente}</Link> : 'Não identificado'}</span></div>{v.cliente_doc && <div><span>CPF/CNPJ</span><span>{formataDoc(v.cliente_doc)}</span></div>}{v.retirado_por && <div><span>Retirado por</span><span>{v.retirado_por}</span></div>}{v.entrega_status && <div><span>Entrega em {dataBr(v.entrega_data)}</span><span>{v.entrega_endereco} <Selo s={v.entrega_status} /></span></div>}{v.obs && <div><span>Observação</span><span>{v.obs}</span></div>}{v.valido_ate && <div><span>Válido até</span><span>{dataBr(v.valido_ate)}</span></div>}
+          <div className="lista-def"><div><span>Cliente</span><span>{v.cliente ? <Link to={`/clientes/${v.cliente_id}`}>{v.cliente}</Link> : 'Consumidor'}</span></div>{v.cliente_doc && <div><span>CPF/CNPJ</span><span>{formataDoc(v.cliente_doc)}</span></div>}{v.retirado_por && <div><span>Retirado por</span><span>{v.retirado_por}</span></div>}{v.entrega_status && <div><span>Entrega em {dataBr(v.entrega_data)}</span><span>{v.entrega_endereco} <Selo s={v.entrega_status} /></span></div>}{v.obs && <div><span>Observação</span><span>{v.obs}</span></div>}{v.valido_ate && <div><span>Válido até</span><span>{dataBr(v.valido_ate)}</span></div>}
             {v.titulos.map((t: any) => <div key={t.id}><span>Parcela {t.parcela}, vence {dataBr(t.vencimento)}</span><span className="num">{reais(t.valor)} <Selo s={t.status} /></span></div>)}
             {v.receitas.map((r: any) => <div key={r.id}><span>{RECEITAS[r.tipo as 'agronomica']}</span><span>N. {r.numero}, {r.profissional} ({r.registro})</span></div>)}</div>
           {v.titulos.some((t: any) => t.forma) && <div style={{ marginTop: 12 }}><BoletosDaVenda venda={v.id} /></div>}
@@ -112,9 +111,16 @@ function Tributos({ n }: { n: any }) {
   return t && (t.cbs > 0 || t.ibs > 0) ? <span className="mini fraco num">{t.simples ? 'Dentro do Simples: ' : 'Dentro do valor pago: '}CBS {reais(Math.round(t.cbs * 100))}, IBS {reais(Math.round(t.ibs * 100))}</span> : null;
 }
 function Recusar({ v, aoFechar }: { v: any; aoFechar: () => void }) {
-  const g = useGravar('Venda devolvida para quem vendeu, com o motivo.', aoFechar);
-  return <PedirMotivo titulo={`Recusar a venda ${v.id}?`} botao="Recusar" gravando={g.isPending} aoFechar={aoFechar} texto={`${v.vendedor} recebe o motivo na tela e pode corrigir e enviar de novo.`} aoConfirmar={(motivo) => g.mutate(['POST', `/vendas/${v.id}/recusar`, { motivo }])} />;
+  const g = useGravar('Edição liberada. A venda voltou para quem vendeu.', aoFechar);
+  return <PedirMotivo titulo={`Liberar a edição da venda ${v.id}?`} botao="Liberar edição" gravando={g.isPending} aoFechar={aoFechar} texto={`A venda sai da sua fila. ${v.vendedor} ajusta e manda de novo.`} aoConfirmar={(motivo) => g.mutate(['POST', `/vendas/${v.id}/recusar`, { motivo }])} />;
 }
+/** Depois de enviada, a venda é do caixa: quem vendeu só mexe se ele liberar. */
+function PedirEdicao({ v, p = '' }: { v: any; p?: string }) {
+  const g = useGravar('Pedido enviado. Você recebe um aviso quando o caixa liberar.');
+  return <button className={`bt ${p}`} disabled={g.isPending || !!v.pediu_edicao} onClick={() => g.mutate(['POST', `/vendas/${v.id}/pedir-edicao`])}>{v.pediu_edicao ? 'Esperando o caixa liberar' : 'Pedir para editar'}</button>;
+}
+/** Um produto por linha: quantidade, nome e valor. */
+const ListaItens = ({ itens }: { itens: any[] }) => <ul className="itens-venda">{itens.map((i) => { const x = comoVendido(i); return <li key={i.id}><b className="num">{qtd(x.quantidade)} {x.unidade}</b><span>{x.nome}</span><span className="num">{reais(i.total)}</span></li>; })}</ul>;
 function TrocarVendedor({ v, aoFechar }: { v: any; aoFechar: () => void }) {
   const q = useDados<any[]>('/vendedores');
   const [quem, setQuem] = useState('');
@@ -127,23 +133,26 @@ export function Aceites() {
   const q = useDados<any[]>('/aceites', { cada: 5000 });
   const cx = useDados<any>('/caixa');
   const [rec, setRec] = useState<any>(null);
+  const [nao, setNao] = useState<any>(null);
+  const gn = useGravar('Venda cancelada. Não entrou no caixa nem saiu do estoque.', () => setNao(null));
   const deOutroDia = (v: any) => v.enviada_em.slice(0, 10) < hojeIso();
   const espera = (q: string) => { const m = Math.max(0, Math.floor((Date.now() - new Date(q.replace(' ', 'T')).getTime()) / 60_000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
   const esquecidas = q.data?.filter(deOutroDia).length ?? 0;
   return (
     <Pagina titulo="Vendas para aceitar" sub="Na ordem em que foram enviadas: a mais antiga primeiro. A venda só entra no sistema depois que você aceitar." acoes={<Link className="bt pri" to="/vender"><ShoppingCart size={17} />Nova venda</Link>}>
       {cx.data && !cx.data.aberto && <Faixa tipo="alerta">Seu caixa está fechado. <Link to="/caixas">Abra o caixa</Link> para aceitar as vendas.</Faixa>}
-      {!!esquecidas && <Faixa tipo="ruim">{esquecidas === 1 ? '1 venda ficou' : `${esquecidas} vendas ficaram`} sem aceite de outro dia. A mercadoria não está mais separada. Receba, recuse ou cancele cada uma.</Faixa>}
+      {!!esquecidas && <Faixa tipo="ruim">{esquecidas === 1 ? '1 venda ficou' : `${esquecidas} vendas ficaram`} sem aceite de outro dia. A mercadoria não está mais separada. Receba, libere a edição ou cancele cada uma.</Faixa>}
       <Estado q={q}>{q.data?.length ? <section className="cartao"><Tabela><table><thead><tr><th>Ordem</th><th>Enviada às</th><th>Venda</th><th>Produtos</th><th>Pagamento</th><th className="dir">Total</th><th /></tr></thead><tbody>
         {q.data.map((v, i) => <tr key={v.id}>
           <td className="num forte">{i + 1}º</td>
           <td className="num"><b>{v.enviada_em.slice(11, 16)}</b><div className="mini fraco">{deOutroDia(v) ? <span className="selo ruim">Esquecida desde {dataBr(v.enviada_em)}</span> : `há ${espera(v.enviada_em)}`}</div></td>
-          <td><b>{v.id}{v.cliente && `, ${v.cliente}`}</b><div className="mini fraco">Vendedor: {v.vendedor}</div></td>
-          <td className="mini" style={{ maxWidth: 300 }}>{v.itens}</td>
+          <td><b>{v.id}, {v.cliente ?? 'Consumidor'}</b><div className="mini fraco">Vendedor: {v.vendedor}</div>{v.pediu_edicao && <span className="selo alerta">Pediu para editar</span>}</td>
+          <td className="com-itens"><ListaItens itens={v.itens} /></td>
           <td>{v.formas.length ? v.formas.map((f: string, k: number) => <span key={k} className={`selo ${ehPrazo(f) ? 'alerta' : 'info'}`} style={{ marginRight: 4 }}>{nomeForma(f)}</span>) : <span className="selo">A combinar</span>}{v.desconto > 0 && <div className="mini fraco num">Desconto {reais(v.desconto)}</div>}</td>
           <td className="dir num forte" style={{ fontSize: 18 }}>{reais(v.total)}</td>
-          <td><div className="linha" style={{ justifyContent: 'flex-end' }}><Link className="bt p pri" to={`/vender?pedido=${v.id}`}>Abrir e receber</Link><button className="bt p" onClick={() => setRec(v)}>Recusar</button>{v.fala && <button className="bt p" aria-label={`Perguntar a ${v.vendedor}`} title={`Perguntar a ${v.vendedor}`} onClick={() => abrirChat({ vendedor_id: v.vendedor_id, venda_id: v.id })}><MessageCircle size={15} /></button>}</div></td>
+          <td><div className="linha" style={{ justifyContent: 'flex-end' }}><Link className="bt p pri" to={`/vender?pedido=${v.id}`}>Receber</Link><button className="bt p" onClick={() => setNao(v)}>Não receber</button><button className="bt p" onClick={() => setRec(v)}>Liberar edição</button>{v.fala && <button className="bt p" aria-label={`Perguntar a ${v.vendedor}`} title={`Perguntar a ${v.vendedor}`} onClick={() => abrirChat({ vendedor_id: v.vendedor_id, venda_id: v.id })}><MessageCircle size={15} /></button>}</div></td>
         </tr>)}</tbody></table></Tabela></section> : <section className="cartao"><Vazio>Nenhuma venda esperando.</Vazio></section>}</Estado>
+      {nao && <PedirMotivo titulo={`Não receber a venda ${nao.id}?`} botao="Cancelar a venda" gravando={gn.isPending} aoFechar={() => setNao(null)} texto="A venda é cancelada e a mercadoria fica livre. Se for só para corrigir, use “Liberar edição”." aoConfirmar={(motivo) => gn.mutate(['POST', `/vendas/${nao.id}/cancelar`, { motivo }])} />}
       {rec && <Recusar v={rec} aoFechar={() => setRec(null)} />}
     </Pagina>
   );
@@ -151,12 +160,12 @@ export function Aceites() {
 
 /** Para quem envia: só aparece quando há venda esperando ou devolvida para corrigir. */
 function NoCaixa() {
-  const l = useDados<any[]>('/aceites', { cada: 5000 }).data ?? [];
+  const l = useDados<any[]>('/aceites?meus=1', { cada: 5000 }).data ?? [];
   if (!l.length) return null;
   return <Cartao titulo="Vendas que você enviou" dentro={false}><Tabela><table><thead><tr><th>Situação</th><th>Venda</th><th>Produtos</th><th className="dir">Total</th><th /></tr></thead><tbody>{l.map((v) => <tr key={v.id}>
-    <td><Selo s={v.status} /><div className="mini fraco num">{v.enviada_em.slice(0, 10) < hojeIso() ? `Desde ${dataBr(v.enviada_em)}` : `Às ${v.enviada_em.slice(11, 16)}`}</div>{v.status === 'recusada' && <div className="mini ruim">{v.recusou}: {v.cancelamento}</div>}</td>
-    <td><b>{v.id}{v.cliente && `, ${v.cliente}`}</b></td><td className="mini" style={{ maxWidth: 300 }}>{v.itens}</td><td className="dir num forte">{reais(v.total)}</td>
-    <td><div className="linha" style={{ justifyContent: 'flex-end' }}><Link className={`bt p ${v.status === 'recusada' ? 'pri' : ''}`} to={`/vender?pedido=${v.id}`}>Corrigir</Link><button className="bt p" onClick={() => abrirChat({ vendedor_id: null, venda_id: v.id })}><MessageCircle size={15} />Perguntar</button><Link className="bt p leve" to={`/vendas/${v.id}`}>Ver ou desistir</Link></div></td>
+    <td><Selo s={v.status} /><div className="mini fraco num">{v.enviada_em.slice(0, 10) < hojeIso() ? `Desde ${dataBr(v.enviada_em)}` : `Às ${v.enviada_em.slice(11, 16)}`}</div>{v.status === 'recusada' && <div className="mini">{v.recusou}: {v.cancelamento}</div>}</td>
+    <td><b>{v.id}, {v.cliente ?? 'Consumidor'}</b></td><td className="com-itens"><ListaItens itens={v.itens} /></td><td className="dir num forte">{reais(v.total)}</td>
+    <td><div className="linha" style={{ justifyContent: 'flex-end' }}>{v.status === 'recusada' ? <Link className="bt p pri" to={`/vender?pedido=${v.id}`}>Editar produtos</Link> : <PedirEdicao v={v} p="p" />}<button className="bt p" onClick={() => abrirChat({ vendedor_id: null, venda_id: v.id })}><MessageCircle size={15} />Perguntar</button><Link className="bt p leve" to={`/vendas/${v.id}`}>Ver ou desistir</Link></div></td>
   </tr>)}</tbody></table></Tabela></Cartao>;
 }
 
@@ -190,7 +199,7 @@ export function Orcamentos() {
   return (
     <Pagina titulo="Orçamentos" sub="Proposta para o cliente decidir. Vira venda quando ele fechar." acoes={<Link className="bt pri" to="/vender">Novo orçamento</Link>}>
       <div><Segmento valor={todos} aoMudar={setTodos} opcoes={[['0', 'Em aberto'], ['1', 'Todos']]} /></div>
-      <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>N.</th><th>Feito em</th><th>Cliente</th><th>Vendedor</th><th>Validade</th><th className="dir">Total</th><th /></tr></thead><tbody>{q.data.map((v) => <tr key={v.id}><td><Link to={`/vendas/${v.id}`}>{v.id}</Link></td><td className="num">{dataHoraBr(v.criado_em)}</td><td>{v.cliente ?? <span className="fraco">Não identificado</span>}</td><td>{v.vendedor}</td><td>{v.status === 'convertido' ? <Selo s="convertido" /> : v.valido_ate < h ? <span className="selo alerta">Venceu {dataBr(v.valido_ate)}</span> : dataBr(v.valido_ate)}</td><td className="dir num forte">{reais(v.total)}</td><td className="dir">{v.status === 'orcamento' && <Link className="bt p" to={`/vender?orcamento=${v.id}`}>Abrir no caixa</Link>}</td></tr>)}</tbody></table> : <Vazio>Nenhum orçamento em aberto.</Vazio>}</section></Estado>
+      <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>N.</th><th>Feito em</th><th>Cliente</th><th>Vendedor</th><th>Validade</th><th className="dir">Total</th><th /></tr></thead><tbody>{q.data.map((v) => <tr key={v.id}><td><Link to={`/vendas/${v.id}`}>{v.id}</Link></td><td className="num">{dataHoraBr(v.criado_em)}</td><td>{v.cliente ?? 'Consumidor'}</td><td>{v.vendedor}</td><td>{v.status === 'convertido' ? <Selo s="convertido" /> : v.valido_ate < h ? <span className="selo alerta">Venceu {dataBr(v.valido_ate)}</span> : dataBr(v.valido_ate)}</td><td className="dir num forte">{reais(v.total)}</td><td className="dir">{v.status === 'orcamento' && <Link className="bt p" to={`/vender?orcamento=${v.id}`}>Abrir no caixa</Link>}</td></tr>)}</tbody></table> : <Vazio>Nenhum orçamento em aberto.</Vazio>}</section></Estado>
     </Pagina>
   );
 }

@@ -11,7 +11,7 @@ import { mudancas } from '../server/servicos/mudancas.ts';
 import * as vendas from '../server/servicos/vendas.ts';
 import { criarApp } from '../server/app.ts';
 import type { Banco } from '../server/banco.ts';
-import { loja, usuario } from './ajuda.ts';
+import { loja, segundoCaixa, usuario } from './ajuda.ts';
 import { somaDiasIso } from './datas.ts';
 
 async function api(bd: Banco, op: Parameters<typeof criarApp>[1] = {}) {
@@ -40,6 +40,7 @@ async function cena() {
   const f = focus(l);
   const a = await api(l.bd, { fiscal: f.fiscal } as any);
   const cookie = await a.entrar(101);
+  gravarConfig(l.bd, 'vendas', { ...lerConfig(l.bd).vendas, aceite_caixa: false }); // aqui o assunto não é a fila do caixa
   const p = l.prod({ nome: 'Enxada', preco: 10_000 }, 50_000, 5000);
   const vender = async (forma = 'dinheiro', x: object = {}) => (await a.chamar('POST', '/vendas', { itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma, valor: 10_000 }], emitir: 'auto', ...x }, cookie)).j;
   const cx = () => resumo(l.dono, l.bd.valor('SELECT MAX(id) FROM caixas')).esperado;
@@ -130,7 +131,7 @@ test('aceites saem na ordem do envio, e reenviar uma recusada vai para o fim', a
   const dono = await entrar(101);
   const ordem = async () => (await chamar('GET', '/aceites', undefined, dono)).j.map((v: any) => v.id);
   assert.deepEqual(await ordem(), [a, b]);
-  envia({ pedido_id: a }); // corrigir na fila não perde o lugar
+  assert.throws(() => envia({ pedido_id: a }), /liberar a edição/); // na fila, é do caixa
   assert.deepEqual(await ordem(), [a, b]);
   vendas.recusar(l.dono, a, 'Preço errado');
   envia({ pedido_id: a });
@@ -138,6 +139,7 @@ test('aceites saem na ordem do envio, e reenviar uma recusada vai para o fim', a
   // Esquecida de ontem não segura estoque; reenviada hoje, volta a segurar.
   l.bd.exec('UPDATE vendas SET enviada_em = ?, criado_em = ? WHERE id = ?', '2020-01-01 10:00:00', '2020-01-01 10:00:00', b);
   assert.equal(reservado(l.bd, p), 1000);
+  vendas.recusar(l.dono, b, 'Ficou de ontem');
   envia({ pedido_id: b });
   assert.equal(reservado(l.bd, p), 2000);
 });
@@ -222,7 +224,7 @@ test('caixa cadastra boleto de empresa, vê só os do dia e paga com a gaveta', 
   usuario(l.bd, 'Ana', 'Caixa');
   const ana = await entrar('ana');
   const cat = (n: string) => l.bd.valor('SELECT id FROM categorias_fin WHERE nome = ?', n);
-  await chamar('POST', '/caixa/abrir', { valor: 30_000 }, ana);
+  segundoCaixa(l.bd, 'Ana', 30_000);
   const cod = linhaDoBoleto(montarBarras('237', hoje(), 25_000, '1'.repeat(25)));
   const novo = (x: object) => chamar('POST', '/pagar/boletos', { empresa: 'Nutri Campo', categoria_id: cat('Compra de mercadorias'), valor: 25_000, vencimento: hoje(), ...x }, ana);
   const a = await novo({ codigo_barras: cod });

@@ -1,5 +1,5 @@
 import { margemDe, pct, precoPorMargem, reais } from '../../../shared/numeros.ts';
-import { Campo, Numero } from './base.tsx';
+import { Campo, Marcar, Numero } from './base.tsx';
 
 /** Preço e margem ligados: mudou um, o outro é calculado. A margem é o lucro sobre o preço de venda. */
 export function PrecoMargem({ preco, custo4, aoMudar, minima, unidade, rotulo = 'Preço de venda', classe = 'c3', dica }: { preco: number; custo4: number; aoMudar: (v: number | null) => void; minima: number; unidade: string; rotulo?: string; classe?: string; dica?: React.ReactNode }) {
@@ -17,4 +17,12 @@ export function EfeitoPromo({ p, tipo, valor }: { p: { preco: number; custo4?: n
   const fica = tipo === 'preco' ? valor : Math.round(p.preco * (1 - valor / 10_000));
   const custo = p.ultimo_custo4 || p.custo4 || 0, m = margemDe(fica, custo);
   return <p className="num">De {reais(p.preco)} por <b>{reais(fica)}</b>.{custo > 0 && <> {m < 0 ? <b className="ruim">Fica abaixo do custo: prejuízo.</b> : <>Margem de {pct(Math.round(m / 10) * 10)}.</>}</>}</p>;
+}
+
+/** A caixinha que trava o desconto. Zero por cento: o produto não entra em desconto nenhum. */
+export function TravarDesconto({ max, minimo, unidade, aoMudar }: { max: number | null; minimo: number | null; unidade: string; aoMudar: (x: { desconto_max: number | null; preco_min: number | null }) => void }) {
+  const on = max !== null || !!minimo;
+  return <><Marcar valor={on} aoMudar={(v) => aoMudar(v ? { desconto_max: 0, preco_min: null } : { desconto_max: null, preco_min: null })} dica="Acima da trava, só o administrador libera, com a senha.">Travar o desconto deste produto</Marcar>
+    {on && <><Campo rotulo="Desconto máximo (%)" classe="c6" dica={max === 0 ? 'Zero: não entra em desconto' : 'Vazio: vale só o preço mínimo'}><Numero valor={max} aoMudar={(v) => aoMudar({ desconto_max: v === null ? (minimo ? null : 0) : Math.min(v, 10_000), preco_min: minimo })} /></Campo>
+      <Campo rotulo={`Preço mínimo por ${unidade} (R$)`} classe="c6" dica="Se quiser: nunca vender abaixo disto"><Numero valor={minimo} aoMudar={(v) => aoMudar({ desconto_max: max, preco_min: v || null })} /></Campo></>}</>;
 }

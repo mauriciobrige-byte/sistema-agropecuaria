@@ -1,4 +1,4 @@
-import { aplicaPct, totalItem } from './numeros.ts';
+import { aplicaPct, totalItem, ratear } from './numeros.ts';
 
 export type Promocao = { tipo: 'preco' | 'percentual'; valor: number };
 type BasePreco = { preco: number; preco_atacado?: number | null; qtd_atacado?: number | null; promocao?: Promocao | null };
@@ -120,3 +120,24 @@ export const MOTIVOS_CAIXA = {
   sangria: ['Levado ao cofre', 'Depósito no banco', 'Pagamento de despesa', 'Compra para a loja', 'Vale para funcionário', 'Retirada do dono'],
   suprimento: ['Troco', 'Dinheiro vindo do cofre', 'Dinheiro vindo do banco', 'Devolução de vale ou sobra de compra'],
 } as const;
+
+/* ---------- Trava de desconto por produto ---------- */
+export type TravaDesconto = { desconto_max?: number | null; preco_min?: number | null };
+/** Até quanto o item ainda pode cair, em centavos. Negativo: já passou do permitido. `cheio` é o valor pela tabela. */
+export function folgaDesconto(p: TravaDesconto, i: { cheio: number; bruto: number; estoque: number }): number {
+  const pct = p.desconto_max ?? null;
+  const minimo = Math.max(pct === null ? 0 : i.cheio - aplicaPct(i.cheio, pct), p.preco_min ? totalItem(p.preco_min, i.estoque) : 0);
+  return i.bruto - Math.min(minimo, i.cheio);
+}
+/** Divide o desconto da venda só entre os itens que aceitam, sem passar da trava de nenhum. Não coube: null. */
+export function repartirDesconto(desconto: number, itens: { bruto: number; folga: number }[]): number[] | null {
+  const partes = itens.map(() => 0);
+  let resto = desconto;
+  while (resto > 0) {
+    const cabe = itens.map((i, k) => Math.max(0, i.folga - partes[k]!));
+    if (!cabe.some((x) => x > 0)) return null;
+    ratear(resto, itens.map((i, k) => (cabe[k] ? i.bruto : 0))).forEach((x, k) => { const y = Math.min(x, cabe[k]!); partes[k]! += y; resto -= y; });
+  }
+  return partes;
+}
+export const textoTrava = (p: TravaDesconto, reais: (v: number) => string) => (p.desconto_max === 0 ? 'não entra em desconto' : [p.desconto_max != null && `aceita até ${String(p.desconto_max / 100).replace('.', ',')}%`, p.preco_min && `preço mínimo de ${reais(p.preco_min)}`].filter(Boolean).join(', '));

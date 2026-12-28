@@ -23,7 +23,7 @@ export function Clientes() {
   const [novo, setNovo] = useState(false);
   const q = useDados<{ total: number; itens: any[] }>(`/clientes${consulta({ q: useAtraso(t), filtro, pagina: pag })}`);
   return (
-    <Pagina titulo={ve ? 'Clientes e contas' : 'Clientes'} acoes={pode('clientes.editar') && <>{pode('clientes.limite') && <Link className="bt" to="/credito">Limite de crédito</Link>}<Link className="bt" to="/clientes/importar"><Upload size={16} />{pode('dados.exportar') ? 'Importar ou exportar' : 'Importar planilha'}</Link><button className="bt pri" onClick={() => setNovo(true)}><Plus size={17} />Novo cliente</button></>}>
+    <Pagina titulo={ve ? 'Clientes e contas' : 'Clientes'} acoes={pode('clientes.editar') && <><Link className="bt" to="/clientes/importar"><Upload size={16} />{pode('dados.exportar') ? 'Importar ou exportar' : 'Importar planilha'}</Link><button className="bt pri" onClick={() => setNovo(true)}><Plus size={17} />Novo cliente</button></>}>
       <div className="linha"><CampoBusca valor={t} aoMudar={(v) => { setT(v); setPag(1); }} placeholder="Nome, telefone, CPF ou fazenda" />{ve && <Segmento valor={filtro} aoMudar={(f) => { setPs(f ? { filtro: f } : {}); setPag(1); }} opcoes={[['', 'Todos'], ['devendo', 'Devendo'], ['vencido', 'Vencidos']]} />}</div>
       <Estado q={q}><section className="cartao"><div className="rolagem">{q.data?.itens.length ? <table><thead><tr><th>Cliente</th><th>Telefone</th><th>Cidade</th>{ve && <><th className="dir">Limite</th><th className="dir">Deve</th><th className="dir">Vencido</th></>}</tr></thead><tbody>{q.data.itens.map((c) => <tr key={c.id} className="toca" onClick={() => nav(`/clientes/${c.id}`)}><td><Link to={`/clientes/${c.id}`} onClick={(e) => e.stopPropagation()}>{c.nome}</Link>{!!c.bloqueado && <> <span className="selo ruim">Bloqueado</span></>}{c.propriedade && <div className="mini fraco">{c.propriedade}</div>}</td><td className="num">{formataFone(c.telefone)}</td><td>{c.municipio}{c.uf && `/${c.uf}`}</td>{ve && <><td className="dir num">{c.limite ? reais(c.limite) : <span className="fraco">Só à vista</span>}</td><td className="dir num">{c.devendo ? reais(c.devendo) : ''}</td><td className="dir num forte ruim">{c.vencido ? reais(c.vencido) : ''}</td></>}</tr>)}</tbody></table> : <Vazio>Nenhum cliente encontrado.</Vazio>}</div><Paginas pagina={pag} total={q.data?.total ?? 0} tam={60} aoMudar={setPag} /></section></Estado>
       {novo && <FormCliente aoFechar={() => setNovo(false)} aoSalvar={(id) => nav(`/clientes/${id}`)} />}
@@ -104,7 +104,7 @@ export function FichaCliente() {
   );
 }
 
-function Receber({ c, aoFechar }: { c: any; aoFechar: () => void }) {
+export function Receber({ c, aoFechar }: { c: any; aoFechar: () => void }) {
   const s = c.situacao;
   const [semJuros, setSem] = useState(false);
   const divida = s.devendo + (semJuros ? 0 : s.juros);

@@ -83,6 +83,10 @@ A comissão de cada pessoa é definida em **Usuários**. O valor a pagar fica em
 
 **Desconto:** cada pessoa dá desconto até o próprio limite, definido no perfil ou em **Usuários**. Baixar o preço do item na venda conta no mesmo limite. Acima dele, só com o código e a senha do acesso master (Administrador); nenhum outro perfil libera. Um orçamento já liberado fecha sem nova liberação enquanto estiver na validade e não mudar. A mesma regra vale para desconto ao dar baixa em contas a receber.
 
+**Trava de desconto:** no produto, marque **Travar o desconto deste produto** e informe a porcentagem máxima (zero: não entra em desconto) e, se quiser, o preço mínimo. O desconto da venda é dividido só entre os produtos que aceitam. A trava geral da loja fica em **Configurações > Vendas e Pix > Desconto máximo da loja**. Acima da trava aparece "Desconto acima do permitido", e só o administrador libera.
+
+**Preço e descrição na lista:** em **Produtos**, o botão **Alterar** muda valor de venda, nome e descrição sem abrir o cadastro. Só aparece para quem tem a permissão "Alterar o valor de venda, o nome e a descrição dos produtos". Toda mudança fica no relatório de alterações.
+
 **Meta:** defina quanto cada pessoa deve vender por mês em **Usuários** ou em **Relatório individual > Definir metas**. Ela vale daquele mês em diante, e os meses fechados não mudam. Cada pessoa vê só a própria meta; quem tem a permissão de relatórios vê a de todos. Conta igual à comissão: sem frete e sem o que foi devolvido.
 
 ## Imprimir a venda
@@ -91,12 +95,17 @@ Ao concluir a venda, na lista de vendas do caixa e na tela da venda há dois bot
 
 ## Aceite de vendas pelo caixa
 
-Quem não tem a permissão "Aceitar no caixa as vendas dos vendedores" só **envia** a venda. Ela não sai do estoque, não entra no caixa e não aparece em relatório até ser aceita.
+A tela **Vender** só **envia** a venda para o caixa, seja quem for: vendedor, caixa ou dono. Ela não sai do estoque, não entra no caixa e não aparece em relatório até o caixa receber. Em **Caixa > Vendas a aceitar**, cada venda tem **Receber**, **Não receber** e **Liberar edição**. Venda sem cliente escolhido sai como **Consumidor**.
+
+**Um caixa por vez:** com o caixa aberto por uma pessoa, ninguém abre outro. Dono e gerente que receberem uma venda lançam nesse mesmo caixa.
 
 - **No envio**, o sistema já confere preço, desconto, receita, cliente e estoque, e **separa a mercadoria**: ninguém mais vende o que está separado, a não ser com liberação. A reserva vale até o fim do dia.
 - **Venda esquecida:** se passar de um dia para o outro sem aceite, aparece em vermelho no Relatório individual e em **Aceite do caixa**, e solta a mercadoria.
 - **Vendedor e estoquista** não veem **Aceite do caixa** nem **Caixa**. O que eles enviaram e o que voltou para corrigir aparece no alto de **Vendas**.
-- **No caixa**, em **Aceite do caixa**, dá para corrigir, receber e aceitar, ou recusar com motivo. A recusa chega ao vendedor pelo chat, com o botão para corrigir e reenviar. O número da venda não muda.
+- **No caixa**, em **Aceite do caixa**, a pessoa confere, escolhe o pagamento e recebe. Produtos, preço, desconto, frete e cliente não mudam ali, nem com o dono.
+- **Para mudar a venda**, o caixa aperta **Liberar edição** e escreve o motivo. Ela volta para quem vendeu, que ajusta e manda de novo, com o mesmo número. Enquanto está com o caixa, o vendedor não mexe: ele usa **Pedir para editar**, e o pedido aparece na fila do caixa.
+- **Desconto** é de quem vende. O perfil Caixa tem limite zero.
+- **F3 com cliente escolhido** abre as contas vencidas dele, com os produtos de cada uma e o botão para escolher outro cliente.
 - **Vendedor errado:** o caixa troca no aceite ou depois. Comissão e meta passam para a outra pessoa, e a troca aparece no relatório do dia. Venda de mês fechado pede autorização.
 - **Desligar:** em **Configurações > Vendas**.
 
@@ -110,7 +119,7 @@ A contagem é às cegas: o valor esperado só aparece depois. Cada conferência 
 
 **Relatório do caixa:** traz só o que a operadora confere: cada categoria com **Bateu / Não bateu** para marcar, as vendas em boleto ou carteira (para quem e quanto), o que foi vendido acima ou abaixo do preço e para quem, e os suprimentos e sangrias com o motivo. Sai em cupom ou A4.
 
-**Vender sem caixa aberto:** se ninguém estiver com o caixa aberto, a venda vale na hora e entra no próximo caixa que abrir. Quem abre vê o aviso e o valor.
+**Caixa fechado:** a tela de venda fica travada até o caixa abrir. Quem recebe vê o botão **Abrir caixa** ali mesmo; para os vendedores ela libera sozinha. Se uma venda escapar no instante em que o caixa fecha, ela entra no próximo que abrir.
 
 **Venda aceita errada:** faça o **Fechamento parcial** no caixa. Abaixo da conferência aparecem as vendas do caixa, com **Trocar pagamento** e **Cancelar**, com ou sem nota emitida. A nota é cancelada junto e, na troca, sai outra. Se a SEFAZ não aceitar mais o cancelamento, a venda é corrigida e a nota fica marcada em Emissão de notas, para o contador.
 

@@ -63,7 +63,7 @@ export function quantosAvisos(bd: Banco) {
 export const refazerConta = (bd: Banco) => { conta.delete(bd); };
 
 export function mudarPrecoDe(c: Contexto, id: number, d: { preco: number; onde: MargemBaixa['onde']; embalagem_id?: number | null }) {
-  c.exigir('produtos.editar');
+  c.exigir('produtos.preco', 'Mudar o valor de venda precisa de autorização.');
   c.bd.transacao(() => {
     const p = c.bd.um('SELECT * FROM produtos WHERE id = ?', id);
     if (!p) throw naoAchou('Produto');

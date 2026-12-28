@@ -21,7 +21,7 @@ import { Pix, pixSoltos, resolverPix } from '../server/servicos/pix.ts';
 import { gerar } from '../server/servicos/relatorios.ts';
 import { lerTrilha, porPessoa, verificar } from '../server/servicos/seguranca.ts';
 import * as vendas from '../server/servicos/vendas.ts';
-import { loja, usuario } from './ajuda.ts';
+import { loja, segundoCaixa, usuario } from './ajuda.ts';
 
 const acoes = (bd: Banco, area: 'caixa' | 'estoque', x = {}) => lerTrilha(bd, { area, de: hoje(), ate: hoje(), custo: true, ...x });
 const ruins = (bd: Banco) => verificar(bd).itens.filter((i) => !i.ok).map((i) => i.nome);
@@ -41,7 +41,8 @@ test('trilha: toda mudança em estoque, preço e caixa aparece com quem fez, que
   const id = l.prod({ nome: 'Ração', preco: 10_000 }, 50_000, 500_000);
   const { chamar, entrar } = await api(l.bd);
   const [a, c, d] = [await entrar('ana'), await entrar('carla'), await entrar('dono')];
-  await chamar(a, 'POST', '/caixa/abrir', { valor: 20_000 });
+  gravarConfig(l.bd, 'vendas', { ...lerConfig(l.bd).vendas, aceite_caixa: false }); // aqui o assunto não é a fila do caixa
+  segundoCaixa(l.bd, 'Ana', 20_000);
   const p = l.p(id);
   assert.equal((await chamar(c, 'PUT', `/produtos/${id}`, { nome: 'Ração', unidade: 'UN', preco: 9_000 })).status, 200);
   assert.equal((await chamar(c, 'POST', '/estoque/ajuste', { produto_id: id, motivo: 'perda', quantidade: -1_000, obs: 'Saco rasgado' })).status, 200);
@@ -135,7 +136,7 @@ test('ajuste e sangria grandes precisam de outra pessoa, e todo ajuste pede moti
   aj(new Contexto(l.bd, carla, gil), 5);
   aj(l.dono, 5);
   const g = new Contexto(l.bd, gil);
-  caixa.abrir(g, 100_000);
+  segundoCaixa(l.bd, g.usuario.nome, 100_000);
   caixa.movimentar(g, 'sangria', 50_000, 'Cofre');
   assert.throws(() => caixa.movimentar(g, 'sangria', 50_001, 'Cofre'), /outra pessoa/);
   gravarConfig(l.bd, 'seguranca', { ...lerConfig(l.bd).seguranca, sangria_limite: 0 });
@@ -146,7 +147,7 @@ test('venda enviada ao caixa separa a mercadoria, só no dia, e não atrapalha e
   const l = loja();
   const [bruno, vera] = ['Bruno', 'Vera'].map((n) => new Contexto(l.bd, usuario(l.bd, n, 'Vendedor'))) as [Contexto, Contexto];
   const ana = new Contexto(l.bd, usuario(l.bd, 'Ana', 'Caixa'));
-  caixa.abrir(ana, 0);
+  segundoCaixa(l.bd, 'Ana');
   const id = l.prod({ nome: 'Enxada', preco: 4_500 }, 3_000, 10_000);
   const pede = (n: number, x = {}) => ({ itens: [{ produto_id: id, quantidade: n * 1000 }], ...x });
   const v = vendas.enviarAoCaixa(bruno, pede(2));
@@ -155,9 +156,11 @@ test('venda enviada ao caixa separa a mercadoria, só no dia, e não atrapalha e
   assert.throws(() => vendas.finalizar(ana, pede(2, { pagamentos: [{ forma: 'pix', valor: 9_000 }] })), /separados/);
   const v2 = vendas.enviarAoCaixa(vera, pede(1));
   assert.throws(() => vendas.enviarAoCaixa(vera, pede(1)), /nada livre/);
-  // Corrigir a própria venda conta com o que ela já separou.
+  // Editar a própria venda, depois de liberada, conta com o que está livre.
+  vendas.recusar(ana, v, 'Mudou a quantidade');
   vendas.enviarAoCaixa(bruno, pede(2, { pedido_id: v }));
   vendas.recusar(ana, v2, 'Cliente desistiu');
+  vendas.recusar(ana, v, 'Quer mais uma');
   vendas.enviarAoCaixa(bruno, pede(3, { pedido_id: v }));
   vendas.finalizar(ana, pede(3, { pedido_id: v, pagamentos: [{ forma: 'pix', valor: 13_500 }] }));
   assert.equal(l.p(id).estoque, 0);
@@ -193,7 +196,7 @@ test('Pix automático: só vale o dinheiro que caiu, no valor certo e uma vez s�
   const { s, criar } = asaasPix();
   const pix = criar(l.bd);
   const ana = new Contexto(l.bd, usuario(l.bd, 'Ana', 'Caixa'));
-  caixa.abrir(ana, 0);
+  segundoCaixa(l.bd, 'Ana');
   const id = l.prod({ nome: 'Ração', preco: 10_000 }, 50_000, 10_000);
   const cli = l.cliente();
   const venda = (pix_id?: number, valor = 10_000, c = ana) => vendas.finalizar(c, { itens: [{ produto_id: id, quantidade: 1_000 }], pagamentos: [{ forma: 'pix', valor, pix_id }] });

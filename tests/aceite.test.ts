@@ -1,3 +1,4 @@
+import * as vendas from '../server/servicos/vendas.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { criarApp } from '../server/app.ts';
@@ -8,7 +9,7 @@ import { conferir, fechar, relatorioCaixa, relatorioDia } from '../server/servic
 import { gerar } from '../server/servicos/relatorios.ts';
 import { metas } from '../server/servicos/metas.ts';
 import { cancelar, enviarAoCaixa, finalizar } from '../server/servicos/vendas.ts';
-import { loja, usuario } from './ajuda.ts';
+import { loja, segundoCaixa, usuario } from './ajuda.ts';
 
 async function cena(sem?: { caixaFechado?: boolean }) {
   const l = loja();
@@ -23,7 +24,7 @@ async function cena(sem?: { caixaFechado?: boolean }) {
   };
   const entrar = async (codigo: string) => (await chamar('', 'POST', '/entrar', { codigo, senha: 'senha-forte' })).cookie;
   const como = { bruno: await entrar('bruno'), vera: await entrar('vera'), ana: await entrar('ana'), dono: await entrar('dono') };
-  if (!sem?.caixaFechado) await chamar(como.ana, 'POST', '/caixa/abrir', { valor: 5_000 });
+  if (!sem?.caixaFechado) segundoCaixa(l.bd, 'Ana', 5_000);
   const venda = (x: object = {}) => ({ itens: [{ produto_id: produto, quantidade: 2_000 }], pagamentos: [{ forma: 'pix', valor: 20_000 }], ...x });
   return { l, produto, bruno, vera, ana, chamar, como, venda, ctx: { ana: new Contexto(l.bd, ana), bruno: new Contexto(l.bd, bruno) } };
 }
@@ -43,15 +44,15 @@ test('venda do vendedor não entra no sistema até o caixa aceitar, e mantém o 
   };
   nada();
   // Quem vendeu não aceita a própria venda, nem recusa, nem pega a de outra pessoa.
-  assert.equal((await chamar(como.bruno, 'POST', '/vendas', venda({ pedido_id: r.j.id, chave: 'a2' }))).j.aguardando, true);
+  assert.equal((await chamar(como.bruno, 'POST', '/vendas', venda({ pedido_id: r.j.id, chave: 'a2' }))).j.codigo, 'COM_O_CAIXA');
   assert.equal((await chamar(como.bruno, 'POST', `/vendas/${r.j.id}/recusar`, { motivo: 'qualquer' })).status, 403);
   assert.equal((await chamar(como.vera, 'POST', '/vendas', venda({ pedido_id: r.j.id, chave: 'v1' }))).status, 403);
   assert.deepEqual((await chamar(como.vera, 'GET', '/aceites')).j, []);
   nada();
   // Caixa fechado não aceita.
   assert.equal((await chamar(como.ana, 'GET', '/aceites')).j[0].id, r.j.id);
-  assert.notEqual((await chamar(como.ana, 'POST', '/vendas', venda({ pedido_id: r.j.id, chave: 'x' }))).status, 200);
-  caixa.abrir(ctx.ana, 0);
+  assert.throws(() => caixa.abrir(ctx.ana, 0), /já foi aberto por Dono/);
+  segundoCaixa(l.bd, 'Ana');
   const ok = await chamar(como.ana, 'POST', '/vendas', venda({ pedido_id: r.j.id, chave: 'x' }));
   assert.deepEqual([ok.status, ok.j.id, ok.j.aguardando], [200, r.j.id, undefined]);
   const v = l.bd.um('SELECT * FROM vendas WHERE id = ?', r.j.id)!;
@@ -78,7 +79,7 @@ test('recusa volta com o motivo no chat, e a correção reaproveita a mesma vend
   assert.equal((await chamar(como.ana, 'GET', '/avisos')).j.a_aceitar, 1);
   assert.equal((await chamar(como.ana, 'POST', `/vendas/${id}/recusar`, { motivo: 'Faltou um saco' })).status, 200);
   const a = (await chamar(como.bruno, 'GET', '/avisos')).j;
-  assert.deepEqual([a.voltaram, a.pendentes[0].texto, a.pendentes[0].venda_id, a.pendentes[0].venda_status], [1, 'Venda recusada: Faltou um saco', id, 'recusada']);
+  assert.deepEqual([a.voltaram, a.pendentes[0].texto, a.pendentes[0].venda_id, a.pendentes[0].venda_status], [1, `Edição da venda ${id} liberada: Faltou um saco`, id, 'recusada']);
   const r = await chamar(como.bruno, 'POST', '/vendas', venda({ pedido_id: id, itens: [{ produto_id: 1, quantidade: 3_000 }], pagamentos: [] }));
   assert.equal(r.j.id, id);
   const v = l.bd.um('SELECT * FROM vendas WHERE id = ?', id)!;
@@ -94,14 +95,14 @@ test('desconto liberado no envio não pede nova liberação no aceite; mudar a v
   const d = (x: object = {}) => venda({ desconto: 6_000, pagamentos: [{ forma: 'pix', valor: 14_000 }], ...x });
   assert.equal((await chamar(como.bruno, 'POST', '/vendas', d())).status, 403);
   const { id } = (await chamar(como.bruno, 'POST', '/vendas', d(), { 'x-autorizacao': 'dono:2580' })).j;
-  assert.equal((await chamar(como.ana, 'POST', '/vendas', d({ pedido_id: id, desconto: 7_000, pagamentos: [{ forma: 'pix', valor: 13_000 }] }))).status, 403);
+  assert.equal((await chamar(como.ana, 'POST', '/vendas', d({ pedido_id: id, desconto: 7_000, pagamentos: [{ forma: 'pix', valor: 13_000 }] }))).j.codigo, 'SO_VENDEDOR');
   assert.equal((await chamar(como.ana, 'POST', '/vendas', d({ pedido_id: id }))).status, 200);
 });
 
 test('com o aceite desligado, o vendedor conclui sozinho', async () => {
   const { l, chamar, como, venda } = await cena();
   gravarConfig(l.bd, 'vendas', { ...lerConfig(l.bd).vendas, aceite_caixa: false });
-  await chamar(como.bruno, 'POST', '/caixa/abrir', { valor: 0 });
+  segundoCaixa(l.bd, 'Bruno');
   const { id } = (await chamar(como.bruno, 'POST', '/vendas', venda())).j;
   assert.equal(l.bd.valor('SELECT status FROM vendas WHERE id = ?', id), 'concluida');
 });
@@ -124,8 +125,8 @@ test('caixa troca o vendedor no aceite ou depois: comissão e meta vão junto', 
 });
 
 test('caixa cancela a venda errada e ela aparece no relatório do dia do cancelamento', async () => {
-  const { l, produto, chamar, como, venda } = await cena();
-  const { id } = (await chamar(como.ana, 'POST', '/vendas', venda({ pagamentos: [{ forma: 'dinheiro', valor: 20_000 }] }))).j;
+  const { ana, l, produto, chamar, como, venda } = await cena();
+  const id = vendas.finalizar(new Contexto(l.bd, ana), venda({ pagamentos: [{ forma: 'dinheiro', valor: 20_000 }] }) as any);
   l.bd.exec(`UPDATE vendas SET concluida_em = '2020-01-10 10:00:00' WHERE id = ?`, id);
   assert.equal((await chamar(como.bruno, 'POST', `/vendas/${id}/cancelar`, { motivo: 'lançada errada' })).status, 403);
   assert.equal((await chamar(como.ana, 'POST', `/vendas/${id}/cancelar`, { motivo: 'lançada errada' })).status, 200);
@@ -138,8 +139,8 @@ test('caixa cancela a venda errada e ela aparece no relatório do dia do cancela
 });
 
 test('fechamento parcial confere sem fechar, fica guardado e só mostra o esperado depois da contagem', async () => {
-  const { l, chamar, como, venda, ctx } = await cena();
-  await chamar(como.ana, 'POST', '/vendas', venda({ pagamentos: [{ forma: 'dinheiro', valor: 12_000 }, { forma: 'pix', valor: 8_000 }] }));
+  const { ana, l, chamar, como, venda, ctx } = await cena();
+  vendas.finalizar(new Contexto(l.bd, ana), venda({ pagamentos: [{ forma: 'dinheiro', valor: 12_000 }, { forma: 'pix', valor: 8_000 }] }) as any);
   const id = (await chamar(como.ana, 'GET', '/caixa')).j.aberto.id;
   assert.equal((await chamar(como.ana, 'GET', '/caixa')).j.aberto.esperado, null);
   assert.equal((await chamar(como.ana, 'GET', `/caixas/${id}/relatorio`)).status, 403);
@@ -153,7 +154,7 @@ test('fechamento parcial confere sem fechar, fica guardado e só mostra o espera
   assert.deepEqual([antes.tipo, antes.caixa.esperado.dinheiro, antes.vendas.total, antes.entradas.length], ['parcial', 17_000, 20_000, 2]);
   assert.equal((await chamar(como.bruno, 'GET', `/caixas/${id}/relatorio?conferencia=${p.id}`)).status, 403);
   // Vendas de depois não mudam a folha já conferida.
-  await chamar(como.ana, 'POST', '/vendas', venda());
+  vendas.finalizar(new Contexto(l.bd, ana), venda() as any);
   assert.deepEqual((await chamar(como.ana, 'GET', `/caixas/${id}/relatorio?conferencia=${p.id}`)).j, antes);
   assert.equal(conferir(ctx.ana, { dinheiro: 17_000, pix: 28_000 }, '').diferenca, 0);
   // O fechamento conta tudo, inclusive o que não foi informado.

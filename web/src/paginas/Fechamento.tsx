@@ -79,6 +79,8 @@ export function RelatorioMovimento({ r, papel }: { r: any; papel?: boolean }) {
   const V = ({ id }: { id: number }) => (papel ? <>{id}</> : <Link to={`/vendas/${id}`}>{id}</Link>);
   const mesmoDia = r.de.slice(0, 10) === r.ate.slice(0, 10);
   const soma = (l: any[], k: string) => l.reduce((s, x) => s + x[k], 0);
+  // Só o que passa pela gaveta: Pix, cartão, boleto e carteira ficam nas formas de pagamento.
+  const gaveta = r.entradas.filter((m: any) => m.forma === 'dinheiro');
   const fiadoRecebido = soma(r.tipos.filter((t: any) => t.tipo === 'recebimento'), 'valor');
   const dado = (nome: string, v: ReactNode, dica?: ReactNode) => <div className="cartao dado"><span className="fraco">{nome}</span><b className="num">{v}</b>{dica && <span className="mini fraco">{dica}</span>}</div>;
   return (
@@ -87,7 +89,7 @@ export function RelatorioMovimento({ r, papel }: { r: any; papel?: boolean }) {
         {dado('Vendas', reais(r.vendas.total), `${r.vendas.n} ${r.vendas.n === 1 ? 'venda' : 'vendas'}, média de ${reais(r.vendas.n ? r.vendas.total / r.vendas.n : 0)}${r.vendas.desconto ? `. Descontos: ${reais(r.vendas.desconto)}` : ''}`)}
         {dado('Vendido a prazo', reais(soma(r.prazo, 'valor')), `${r.prazo.length} ${r.prazo.length === 1 ? 'venda' : 'vendas'}`)}
         {dado('Conta de cliente recebida', reais(fiadoRecebido))}
-        {dado('Cancelado', reais(soma(r.canceladas, 'total')), `${r.canceladas.length} ${r.canceladas.length === 1 ? 'venda' : 'vendas'}${r.recusadas ? `, mais ${r.recusadas} ${r.recusadas === 1 ? 'recusada' : 'recusadas'} antes de entrar` : ''}`)}
+        {dado('Cancelado', reais(soma(r.canceladas, 'total')), `${r.canceladas.length} ${r.canceladas.length === 1 ? 'venda' : 'vendas'}${r.recusadas ? `, mais ${r.recusadas} ${r.recusadas === 1 ? 'devolvida para edição' : 'devolvidas para edição'} antes de entrar` : ''}`)}
       </div>
       {r.caixas && <Parte titulo="Caixas do dia" vazio={!r.caixas.length && 'Nenhum caixa foi aberto.'}><table><thead><tr><th>Quem</th><th>Abriu</th><th>Fechou</th><th className="dir">Troco</th><th className="dir">Diferença</th></tr></thead><tbody>{r.caixas.map((c: any) => <tr key={c.id}><td className="forte">{c.operador}{c.obs && <div className="mini fraco">{c.obs}</div>}</td><td className="num">{dataHoraBr(c.aberto_em)}</td><td className="num">{c.fechado_em ? dataHoraBr(c.fechado_em) : <span className="selo alerta">Ainda aberto</span>}</td><td className="dir num">{reais(c.abertura)}</td><td className="dir num">{c.fechado_em && <Certo v={c.diferenca ?? 0} />}</td></tr>)}</tbody></table></Parte>}
       <Parte titulo="Vendas a prazo" vazio={!r.prazo.length && 'Nenhuma venda a prazo.'}><table><thead><tr><th>Venda</th><th>Cliente</th><th>Vendedor</th><th>Vencimentos</th><th className="dir">A prazo</th></tr></thead><tbody>
@@ -96,7 +98,7 @@ export function RelatorioMovimento({ r, papel }: { r: any; papel?: boolean }) {
       {r.precos && <Precos l={r.precos} V={V} />}
       <Gaveta r={r} />
       <Parte titulo="Cancelamentos" vazio={!r.canceladas.length && 'Nenhuma venda cancelada.'}><table><thead><tr><th>Venda</th><th>Cancelada</th><th>Cliente e vendedor</th><th>Motivo</th><th className="dir">Valor</th></tr></thead><tbody>
-        {r.canceladas.map((v: any) => <tr key={v.id}><td><V id={v.id} /></td><td className="num">{dataHoraBr(v.cancelada_em)}<div className="mini fraco">vendida {dataHoraBr(v.concluida_em)}</div></td><td>{v.cliente ?? 'Não identificado'}<div className="mini fraco">{v.vendedor}</div></td><td>{v.motivo}<div className="mini fraco">por {v.cancelou}{v.autorizou && v.autorizou !== v.cancelou && `, liberado por ${v.autorizou}`}</div></td><td className="dir num forte">{reais(v.total)}</td></tr>)}
+        {r.canceladas.map((v: any) => <tr key={v.id}><td><V id={v.id} /></td><td className="num">{dataHoraBr(v.cancelada_em)}<div className="mini fraco">vendida {dataHoraBr(v.concluida_em)}</div></td><td>{v.cliente ?? 'Consumidor'}<div className="mini fraco">{v.vendedor}</div></td><td>{v.motivo}<div className="mini fraco">por {v.cancelou}{v.autorizou && v.autorizou !== v.cancelou && `, liberado por ${v.autorizou}`}</div></td><td className="dir num forte">{reais(v.total)}</td></tr>)}
       </tbody></table></Parte>
       <div className="grade dois">
         <Parte titulo="Vendas por forma de pagamento" vazio={!r.formas.length && 'Nenhuma venda.'}><table><tbody>{r.formas.map((f: any) => <tr key={f.forma}><td>{nomeForma(f.forma)} <span className="fraco mini">{f.n}</span></td><td className="dir num">{reais(f.valor)}</td></tr>)}</tbody></table></Parte>
@@ -111,11 +113,11 @@ export function RelatorioMovimento({ r, papel }: { r: any; papel?: boolean }) {
       {r.alteracoes && ([['estoque', 'Alterações no estoque e nos preços', 'Nenhuma correção, perda ou mudança de preço.'], ['caixa', 'Alterações no caixa', 'Nenhuma sangria, desconto ou mudança fora do comum.']] as const).map(([k, t, vazio]) => <Parte key={k} titulo={t} vazio={!r.alteracoes[k].length && vazio}><table><thead><tr><th>Hora</th><th>O que foi</th><th>{k === 'caixa' ? 'Venda ou caixa' : 'Produto'}</th><th className="dir">Antes</th><th className="dir">Depois</th><th className="dir">Mudança</th><th>Quem</th></tr></thead><tbody>
         {r.alteracoes[k].map((l: any) => <tr key={l.id}><td className="num">{l.quando.slice(11, 16)}</td><td><b>{l.nome}</b>{l.detalhe && <div className="mini fraco">{l.detalhe}</div>}</td><td>{l.item}</td><td className="dir num">{l.antes}</td><td className="dir num">{l.depois}</td><td className="dir num forte">{l.valor}</td><td>{l.quem}{l.autorizou && <div className="mini fraco">liberado por {l.autorizou}</div>}</td></tr>)}
       </tbody></table></Parte>)}
-      <Parte titulo="Cada lançamento do caixa" vazio={!r.entradas.length && 'Nenhum lançamento.'}><table><thead><tr><th>Hora</th><th>O que foi</th><th>Cliente ou motivo</th><th>Forma</th><th className="dir">Entrou</th><th className="dir">Saiu</th></tr></thead><tbody>
-        {r.entradas.map((m: any) => <tr key={m.id}><td className="num">{hora(m.quando, mesmoDia)}</td><td>{UM[m.tipo] ?? m.tipo} {m.ref_tipo === 'venda' && <V id={m.ref_id} />}{m.vendedor && <div className="mini fraco">{m.vendedor}</div>}</td><td>{m.cliente}{m.obs && <div className={m.cliente ? 'mini fraco' : ''}>{m.obs}</div>}</td><td>{nomeForma(m.forma)}</td><td className="dir num">{m.valor > 0 && reais(m.valor)}</td><td className="dir num">{m.valor < 0 && reais(-m.valor)}</td></tr>)}
-      </tbody></table></Parte>
-      <Parte titulo="Resumo dos lançamentos" vazio={!r.tipos.length && 'Nenhum lançamento.'}><table><tbody>{r.tipos.map((t: any) => <tr key={t.tipo + t.forma}><td>{TIPO_MOV[t.tipo] ?? t.tipo}, {nomeForma(t.forma).toLowerCase()} <span className="fraco mini">{t.n}</span></td><td className="dir num">{reais(t.valor)}</td></tr>)}</tbody></table></Parte>
-      <p className="fraco mini">Venda a prazo aparece nos lançamentos, mas não entra na gaveta nem na contagem.</p>
+      <Parte titulo="Dinheiro do caixa: cada entrada e saída" vazio={!gaveta.length && 'Nenhum dinheiro entrou nem saiu.'}><table><thead><tr><th>Hora</th><th>O que foi</th><th>Cliente ou motivo</th><th className="dir">Entrou</th><th className="dir">Saiu</th></tr></thead><tbody>
+        {gaveta.map((m: any) => <tr key={m.id}><td className="num">{hora(m.quando, mesmoDia)}</td><td>{UM[m.tipo] ?? m.tipo} {m.ref_tipo === 'venda' && <V id={m.ref_id} />}{m.vendedor && <div className="mini fraco">{m.vendedor}</div>}</td><td>{m.cliente ?? (m.ref_tipo === 'venda' && 'Consumidor')}{m.obs && <div className={m.cliente || m.ref_tipo === 'venda' ? 'mini fraco' : ''}>{m.obs}</div>}</td><td className="dir num">{m.valor > 0 && reais(m.valor)}</td><td className="dir num">{m.valor < 0 && reais(-m.valor)}</td></tr>)}
+      </tbody><tfoot><tr><td colSpan={3}>Total em dinheiro, sem o troco da abertura</td><td className="dir num">{reais(soma(gaveta.filter((m: any) => m.valor > 0), 'valor'))}</td><td className="dir num">{reais(-soma(gaveta.filter((m: any) => m.valor < 0), 'valor'))}</td></tr></tfoot></table></Parte>
+      <Parte titulo="Resumo por forma de pagamento" vazio={!r.tipos.length && 'Nenhum lançamento.'}><table><tbody>{r.tipos.map((t: any) => <tr key={t.tipo + t.forma}><td>{TIPO_MOV[t.tipo] ?? t.tipo}, {nomeForma(t.forma).toLowerCase()} <span className="fraco mini">{t.n}</span></td><td className="dir num">{reais(t.valor)}</td></tr>)}</tbody></table></Parte>
+      <p className="fraco mini">Pix, cartão, boleto e carteira aparecem no resumo, mas não entram na gaveta.</p>
     </div>
   );
 }

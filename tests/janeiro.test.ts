@@ -82,10 +82,26 @@ test('venda sem caixa aberto vale na hora e entra no próximo caixa que abrir', 
   l.conferir();
 });
 
-test('com o caixa de outra pessoa aberto, quem não tem caixa continua sem poder receber', () => {
+test('só um caixa aberto por vez: o segundo é recusado, e quem recebe lança no que está aberto', async () => {
   const l = loja();
+  const p = l.prod({ preco: 1000 }, 9000, 500);
   const ana = new Contexto(l.bd, usuario(l.bd, 'Ana', 'Caixa'));
-  assert.throws(() => vendas.finalizar(ana, { itens: [{ produto_id: l.prod({}, 5000), quantidade: 1000 }], pagamentos: [{ forma: 'dinheiro', valor: 1000 }] }), /Abra o caixa/);
+  assert.throws(() => caixa.abrir(ana, 0), /já foi aberto por Dono.*um caixa aberto por vez/);
+  assert.throws(() => caixa.abrir(l.dono, 0), /já está aberto/);
+  const v = vendas.finalizar(ana, { itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'dinheiro', valor: 1000 }] });
+  assert.equal(l.bd.valor('SELECT x.usuario_id FROM vendas v JOIN caixas x ON x.id = v.caixa_id WHERE v.id = ?', v), l.dono.usuario.id);
+  assert.equal(l.bd.valor(`SELECT usuario_id FROM caixa_movimentos WHERE ref_tipo = 'venda' AND ref_id = ?`, v), ana.usuario.id);
+  // Quem não abriu não fecha nem vê os valores; o dono fecha o de qualquer pessoa.
+  assert.throws(() => fechar(ana, { dinheiro: 11_000 }, ''));
+  const a = await api(l.bd), c = await a.entrar(ana.usuario.codigo);
+  const j = (await a.chamar('GET', '/caixa', undefined, c)).j.aberto;
+  assert.deepEqual([j.operador, j.de_outro, j.esperado], ['Dono', true, undefined]);
+  fechar(l.dono, { dinheiro: 11_000 }, '');
+  caixa.abrir(ana, 500);
+  assert.throws(() => caixa.abrir(l.dono, 0), /aberto por Ana/);
+  fechar(l.dono, { dinheiro: 500 }, '');
+  assert.equal(l.bd.valor('SELECT COUNT(*) FROM caixas WHERE fechado_em IS NULL'), 0);
+  assert.ok(verificar(l.bd).ok);
 });
 
 test('fechamento do caixa: categorias marcadas, preço diferente e para quem, motivo na sangria', async () => {
@@ -534,4 +550,110 @@ test('estoquista vende como vendedor: envia ao caixa, acompanha o que mandou e v
   const painel = (await a.chamar('GET', '/painel', undefined, c)).j;
   assert.deepEqual([painel.geral, painel.mes.total, painel.top, painel.formas], [false, 0, [], []]);
   assert.ok(painel.ritmo >= 0 && painel.ritmo <= 10_000);
+});
+
+test('no aceite o caixa só recebe: produto, desconto e cliente são de quem vendeu, e a edição precisa ser liberada', async () => {
+  const l = loja();
+  gravarConfig(l.bd, 'vendas', { ...lerConfig(l.bd).vendas, aceite_caixa: true });
+  const p = l.prod({ nome: 'Sal', preco: 1000 }, 50_000, 5000), q = l.prod({ nome: 'Enxada', preco: 4000 }, 50_000, 5000), cli = l.cliente(), outro = l.cliente();
+  const a = await api(l.bd);
+  const [b, c, d] = [await a.entrar(usuario(l.bd, 'Bruno', 'Vendedor').codigo), await a.entrar(usuario(l.bd, 'Ana', 'Caixa').codigo), await a.entrar(101)];
+  const itens = [{ produto_id: p, quantidade: 10_000 }, { produto_id: q, quantidade: 1000 }];
+  const v = (await a.chamar('POST', '/vendas', { itens, cliente_id: cli, desconto: 500, entrega: { endereco: 'Fazenda' } }, b)).j.id;
+  const lista = (await a.chamar('GET', '/aceites', undefined, c)).j[0];
+  assert.deepEqual(lista.itens.map((i: any) => [i.nome, i.quantidade, i.unidade]), [['Sal', 10_000, 'UN'], ['Enxada', 1000, 'UN']]);
+  const base = { pedido_id: v, itens, cliente_id: cli, desconto: 500, pagamentos: [{ forma: 'pix', valor: 13_500 }] };
+  const muda = { retirar: { itens: [itens[0]] }, quantidade: { itens: [{ ...itens[0], quantidade: 9000 }, itens[1]] }, preco: { itens: [{ ...itens[0], preco: 900 }, itens[1]] }, desconto: { desconto: 400 }, cliente: { cliente_id: outro }, sem_cliente: { cliente_id: null }, frete: { frete: 100 } };
+  // Vale para o caixa e também para o dono.
+  for (const [k, x] of Object.entries(muda)) for (const quem of [c, d]) assert.notEqual((await a.chamar('POST', '/vendas', { ...base, ...x, pagamentos: [{ forma: 'pix', valor: 50_000 }] }, quem)).status, 200, k);
+  assert.equal((await a.chamar('POST', '/vendas', { ...base, desconto: 400, pagamentos: [{ forma: 'pix', valor: 13_600 }] }, d)).j.codigo, 'SO_VENDEDOR');
+
+  // O vendedor pede, o caixa libera, ele muda e manda de novo.
+  assert.equal((await a.chamar('POST', `/vendas/${v}/pedir-edicao`, {}, b)).status, 200);
+  assert.notEqual((await a.chamar('POST', `/vendas/${v}/pedir-edicao`, {}, b)).status, 200);
+  assert.ok((await a.chamar('GET', '/aceites', undefined, c)).j[0].pediu_edicao);
+  assert.match((await a.chamar('GET', '/avisos', undefined, c)).j.pendentes[0].texto, /liberar a edição/);
+  assert.equal((await a.chamar('POST', `/vendas/${v}/recusar`, { motivo: 'tirar a enxada' }, c)).status, 200);
+  assert.equal((await a.chamar('POST', '/vendas', base, c)).j.codigo, 'LIBERADA');
+  assert.equal((await a.chamar('POST', '/vendas', { ...base, itens: [itens[0]], pagamentos: [], entrega: { endereco: 'Fazenda' } }, b)).status, 200);
+  assert.equal((await a.chamar('GET', '/aceites', undefined, c)).j[0].pediu_edicao, null);
+  const ok = await a.chamar('POST', '/vendas', { ...base, itens: [itens[0]], pagamentos: [{ forma: 'pix', valor: 9500 }] }, c);
+  assert.equal(ok.status, 200, JSON.stringify(ok.j));
+  const f = l.bd.um('SELECT * FROM vendas WHERE id = ?', v)!;
+  assert.deepEqual([f.status, f.total, f.cliente_id, f.entrega_endereco], ['concluida', 9500, cli, 'Fazenda']);
+  l.conferir();
+});
+
+test('preço, nome e descrição mudam direto da lista, só com autorização, e ficam registrados', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Sal', preco: 1000 }, 5000, 500);
+  const a = await api(l.bd);
+  const perfil = (n: string) => l.bd.valor('SELECT permissoes FROM perfis WHERE nome = ?', n) as string;
+  assert.ok(perfil('Gerente').includes('"produtos.preco"') && !perfil('Vendedor').includes('"produtos.preco"'));
+  const vend = await a.entrar(usuario(l.bd, 'Bruno', 'Vendedor').codigo), auto = await a.entrar(usuario(l.bd, 'Vera', 'Vendedor', { ajustes: JSON.stringify({ mais: ['produtos.preco'], menos: [] }) }).codigo);
+  const d = { nome: 'Sal grosso', indicacao: 'Para gado', preco: 1200 };
+  assert.equal((await a.chamar('POST', `/produtos/${p}/rapido`, d, vend)).status, 403);
+  assert.equal((await a.chamar('POST', `/produtos/${p}/rapido`, d, auto)).status, 200);
+  assert.deepEqual([l.p(p).nome, l.p(p).indicacao, l.p(p).preco, l.p(p).estoque], ['Sal grosso', 'Para gado', 1200, 5000]);
+  // Quem cadastra, mas perdeu a autorização de preço, não muda pelo cadastro completo.
+  const est = await a.entrar(usuario(l.bd, 'Zeca', 'Estoquista', { ajustes: JSON.stringify({ mais: [], menos: ['produtos.preco'] }) }).codigo);
+  const cad = { nome: 'Sal grosso', unidade: 'UN', indicacao: 'Para gado', codigo: l.p(p).codigo };
+  assert.equal((await a.chamar('PUT', `/produtos/${p}`, { ...cad, preco: 900 }, est)).status, 403);
+  assert.equal((await a.chamar('PUT', `/produtos/${p}`, { ...cad, preco: 1200, marca: 'Boa' }, est)).status, 200);
+  assert.deepEqual(l.bd.todos(`SELECT acao FROM trilha WHERE produto_id = ? AND acao IN ('produto.preco','produto.nome','produto.indicacao')`, p).map((x) => x.acao).sort(), ['produto.indicacao', 'produto.nome', 'produto.preco']);
+});
+
+test('a tela de venda só envia, também para caixa e dono; quem recebe conclui pela fila', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Sal', preco: 1000 }, 50_000, 500);
+  const a = await api(l.bd), d = await a.entrar(101);
+  const corpo = { itens: [{ produto_id: p, quantidade: 2000 }], pagamentos: [] as object[], chave: 'x1' };
+  const r = (await a.chamar('POST', '/vendas', corpo, d)).j;
+  assert.equal(r.aguardando, true);
+  assert.deepEqual([l.p(p).estoque, l.bd.valor('SELECT status FROM vendas WHERE id = ?', r.id)], [50_000, 'aguardando']);
+  // Nem quem enviou muda alguma coisa na hora de receber.
+  const paga = (v: number) => [{ forma: 'dinheiro', valor: v }];
+  assert.equal((await a.chamar('POST', '/vendas', { ...corpo, chave: 'x2', pedido_id: r.id, desconto: 100, pagamentos: paga(1900) }, d)).j.codigo, 'SO_VENDEDOR');
+  // Liberou para si mesmo: edita, reenvia e recebe.
+  await a.chamar('POST', `/vendas/${r.id}/recusar`, { motivo: 'quer mais um' }, d);
+  assert.deepEqual([(await a.chamar('GET', '/aceites', undefined, d)).j.length, (await a.chamar('GET', '/aceites?meus=1', undefined, d)).j.length], [0, 1]);
+  assert.equal((await a.chamar('POST', '/vendas', { ...corpo, chave: 'x3', pedido_id: r.id, itens: [{ produto_id: p, quantidade: 3000 }] }, d)).j.aguardando, true);
+  const ok = (await a.chamar('POST', '/vendas', { ...corpo, chave: 'x4', pedido_id: r.id, itens: [{ produto_id: p, quantidade: 3000 }], pagamentos: paga(3000) }, d)).j;
+  assert.deepEqual([ok.id, ok.aguardando, l.p(p).estoque], [r.id, undefined, 47_000]);
+  // Não receber: cancela sem mexer em estoque nem em caixa.
+  const n = (await a.chamar('POST', '/vendas', { ...corpo, chave: 'x5' }, d)).j.id;
+  assert.equal((await a.chamar('POST', `/vendas/${n}/cancelar`, { motivo: 'cliente foi embora' }, d)).status, 200);
+  assert.equal(l.p(p).estoque, 47_000);
+  l.conferir();
+});
+
+test('trava de desconto: por produto em % e preço mínimo, geral da loja, e só o administrador libera', async () => {
+  const l = loja();
+  const sal = l.prod({ nome: 'Sal', preco: 10_000, desconto_max: 0 }, 90_000, 500), mil = l.prod({ nome: 'Milho', preco: 10_000, preco_min: 9_500 }, 90_000, 500), liv = l.prod({ nome: 'Corda', preco: 10_000 }, 90_000, 500);
+  const bia = new Contexto(l.bd, usuario(l.bd, 'Bia', 'Vendedor', { desconto_max: 5000 }));
+  const env = (c: Contexto, ids: number[], desconto: number, preco?: number) => vendas.enviarAoCaixa(c, { itens: ids.map((produto_id) => ({ produto_id, quantidade: 1000, preco })), desconto });
+  const partes = (v: number) => l.bd.todos('SELECT desconto FROM venda_itens WHERE venda_id = ? ORDER BY id', v).map((x) => x.desconto);
+  // O desconto cai só em quem aceita.
+  assert.deepEqual(partes(env(bia, [sal, mil, liv], 2000)), [0, 500, 1500]);
+  assert.throws(() => env(bia, [sal], 1), /Desconto acima do permitido: Sal não entra em desconto/);
+  assert.throws(() => env(bia, [sal, mil], 501), /Milho preço mínimo de R\$\s95,00/);
+  assert.deepEqual(partes(env(bia, [sal, mil], 500)), [0, 500]);
+  // Baixar o preço do item não escapa da trava. Gerente não libera, administrador sim.
+  const ger = usuario(l.bd, 'Gil', 'Gerente');
+  assert.throws(() => vendas.finalizar(new Contexto(l.bd, ger), { itens: [{ produto_id: sal, quantidade: 1000, preco: 9_900 }], pagamentos: [{ forma: 'pix', valor: 9_900 }] }), /acima do permitido/);
+  assert.throws(() => env(new Contexto(l.bd, bia.usuario, ger), [sal], 100), /não tem o acesso master/);
+  const lib = env(new Contexto(l.bd, bia.usuario, l.dono.usuario), [sal], 100);
+  assert.deepEqual(partes(lib), [100]);
+  // Já liberada no envio: o caixa recebe sem pedir de novo.
+  assert.ok(vendas.finalizar(new Contexto(l.bd, usuario(l.bd, 'Ana', 'Caixa')), { pedido_id: lib, itens: [{ produto_id: sal, quantidade: 1000 }], desconto: 100, pagamentos: [{ forma: 'pix', valor: 9_900 }] }));
+  // Trava geral.
+  gravarConfig(l.bd, 'vendas', { ...lerConfig(l.bd).vendas, desconto_maximo: 300 });
+  assert.ok(env(bia, [liv], 300));
+  assert.throws(() => env(bia, [liv], 301), /A loja trava em 3%/);
+  // Mudar a trava fica registrado e respeita a autorização de preço.
+  const a = await api(l.bd), d = await a.entrar(101);
+  assert.equal((await a.chamar('POST', `/produtos/${liv}/rapido`, { nome: 'Corda', preco: 10_000, desconto_max: 1000, preco_min: 8000 }, d)).status, 200);
+  assert.equal(l.bd.valor(`SELECT texto FROM trilha WHERE acao = 'produto.trava' AND produto_id = ?`, liv), 'Até 10%, mínimo de R$ 80,00');
+  assert.notEqual((await a.chamar('POST', `/produtos/${liv}/rapido`, { nome: 'Corda', preco: 7000 }, d)).status, 200);
+  assert.ok(verificar(l.bd).ok);
 });

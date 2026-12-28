@@ -258,7 +258,7 @@ export function mudarPreco(c: Contexto, id: number, preco: number, origem: strin
   c.auditar('produto.preco', 'produto', id, { de: antes, para: preco, origem });
 }
 
-const CAMPOS_PRODUTO = ['codigo', 'ean', 'nome', 'categoria_id', 'marca', 'unidade', 'preco', 'preco_atacado', 'qtd_atacado', 'margem', 'estoque_min', 'estoque_max', 'local', 'controla_estoque', 'controla_lote', 'fracionado', 'codigo_balanca', 'granel_origem_id', 'granel_fator', 'exige_receita', 'registro_mapa', 'principio_ativo', 'classe', 'carencia', 'indicacao', 'ciclo_dias', 'ciclo_texto', 'ncm', 'cest', 'origem', 'perfil_fiscal_id', 'ibscbs_classificacao', 'favorito', 'ativo', 'obs'];
+const CAMPOS_PRODUTO = ['codigo', 'ean', 'nome', 'categoria_id', 'marca', 'unidade', 'preco', 'preco_atacado', 'qtd_atacado', 'desconto_max', 'preco_min', 'margem', 'estoque_min', 'estoque_max', 'local', 'controla_estoque', 'controla_lote', 'fracionado', 'codigo_balanca', 'granel_origem_id', 'granel_fator', 'exige_receita', 'registro_mapa', 'principio_ativo', 'classe', 'carencia', 'indicacao', 'ciclo_dias', 'ciclo_texto', 'ncm', 'cest', 'origem', 'perfil_fiscal_id', 'ibscbs_classificacao', 'favorito', 'ativo', 'obs'];
 
 const semEspaco = (s: string) => s.replace(/\s+/g, '');
 export const embalagensDe = (bd: Banco, produto_id: number) => bd.todos('SELECT id, nome, unidade, fator, preco, ean FROM produto_embalagens WHERE produto_id = ? AND ativo = 1 ORDER BY fator, id', produto_id) as Embalagem[];
@@ -296,6 +296,24 @@ function salvarEmbalagens(c: Contexto, p: Linha, lista: Partial<Embalagem>[]) {
   }
 }
 
+/** Alteração rápida, direto da lista de produtos: só valor de venda, nome e descrição. */
+export function mudarPrecoEDescricao(c: Contexto, id: number, d: { nome: string; indicacao?: string | null; preco: number; preco_atacado?: number | null; desconto_max?: number | null; preco_min?: number | null; embalagens?: { id: number; preco: number }[] }) {
+  c.exigir('produtos.preco', 'Mudar o valor de venda, o nome ou a descrição do produto precisa de autorização.');
+  const atual = c.bd.um('SELECT * FROM produtos WHERE id = ?', id);
+  if (!atual) throw naoAchou('Produto');
+  const atacado = d.preco_atacado ?? atual.preco_atacado;
+  if (atacado && atacado > d.preco) throw new Erro('O preço de atacado não pode passar do preço normal.');
+  c.bd.transacao(() => {
+    salvarProduto(c, { nome: d.nome, indicacao: d.indicacao?.trim() || null, preco: d.preco, ...(d.preco_atacado ? { preco_atacado: d.preco_atacado } : {}), desconto_max: d.desconto_max, preco_min: d.preco_min }, id);
+    for (const x of d.embalagens ?? []) {
+      const e = c.bd.um('SELECT * FROM produto_embalagens WHERE id = ? AND produto_id = ? AND ativo = 1', x.id, id);
+      if (!e) throw naoAchou('Embalagem');
+      if (e.preco === null || e.preco === x.preco) continue;
+      c.bd.atualizar('produto_embalagens', e.id, { preco: x.preco });
+      c.auditar('produto.preco', 'produto', id, { de: e.preco, para: x.preco, origem: e.nome });
+    }
+  });
+}
 export function salvarProduto(c: Contexto, d: Linha, id?: number): number {
   const atual = id ? c.bd.um('SELECT * FROM produtos WHERE id = ?', id) : undefined;
   if (id && !atual) throw naoAchou('Produto');
@@ -305,6 +323,7 @@ export function salvarProduto(c: Contexto, d: Linha, id?: number): number {
   m.codigo = p.codigo = m.codigo ? String(m.codigo).trim() : proximoCodigo(c);
   if (!m.nome?.trim()) throw new Erro('Informe o nome do produto.');
   if ((m.preco ?? 0) < 0) throw new Erro('O preço não pode ser negativo.');
+  if (m.preco_min && m.preco_min > m.preco) throw new Erro('O preço mínimo não pode passar do valor de venda.');
   if (m.ncm && !/^\d{8}$/.test(m.ncm)) throw new Erro('O NCM deve ter 8 números.');
   if (m.preco_atacado && !m.qtd_atacado) throw new Erro('Informe a partir de qual quantidade vale o preço de atacado.');
   if (m.granel_origem_id) {
@@ -325,6 +344,11 @@ export function salvarProduto(c: Contexto, d: Linha, id?: number): number {
   const embs: Partial<Embalagem>[] = d.embalagens ?? (id ? embalagensDe(c.bd, id) : []);
   p.busca = normaliza(m.nome, m.codigo, m.ean, m.marca, m.principio_ativo, m.registro_mapa, ...embs.flatMap((e) => [e.nome, semEspaco(e.nome ?? ''), e.ean]),
     ...(id ? c.bd.todos('SELECT nome, codigo, ean FROM produtos WHERE unido_id = ?', id).flatMap((x) => [x.nome, x.codigo, x.ean]) : []));
+  if (atual) {
+    const mudou = ['preco', 'preco_atacado', 'nome', 'indicacao', 'desconto_max', 'preco_min'].some((k) => p[k] !== undefined && (p[k] ?? null) !== (atual[k] ?? null));
+    const precos = new Map((id ? embalagensDe(c.bd, id) : []).map((e) => [e.id, e.preco ?? null]));
+    if (mudou || d.embalagens?.some((e: Linha) => e.id && precos.has(e.id) && precos.get(e.id) !== (e.preco ?? null))) c.exigir('produtos.preco', 'Mudar o valor de venda, o nome ou a descrição do produto precisa de autorização.');
+  }
   p.atualizado_em = agora();
   if (!id) {
     const novo = c.bd.inserir('produtos', { ...p, criado_em: agora() });

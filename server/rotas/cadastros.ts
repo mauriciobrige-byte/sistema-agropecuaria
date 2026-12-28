@@ -8,7 +8,7 @@ import type { Rotas } from '../app.ts';
 import { filtroBusca, type Linha, normaliza } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
-import { comEmbalagens, embalagensDe, importarProdutos, proximoCodigo, salvarProduto } from '../servicos/compras.ts';
+import { comEmbalagens, embalagensDe, importarProdutos, proximoCodigo, mudarPrecoEDescricao, salvarProduto } from '../servicos/compras.ts';
 import * as estoque from '../servicos/estoque.ts';
 import { entrar } from '../servicos/estoque.ts';
 import { juntar, paraJuntar, parecido, porCodigoAntigo, repetidos } from '../servicos/repetidos.ts';
@@ -115,7 +115,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     };
   });
   const produto = z.object({
-    codigo: opc, ean: opc, nome: curto.min(2, 'informe o nome'), categoria_id: int.nullish(), marca: opc, unidade: z.enum(UNIDADES), preco: pos, preco_atacado: pos.nullish(), qtd_atacado: pos.nullish(), margem: pos.max(9900).nullish(),
+    codigo: opc, ean: opc, nome: curto.min(2, 'informe o nome'), categoria_id: int.nullish(), marca: opc, unidade: z.enum(UNIDADES), preco: pos, preco_atacado: pos.nullish(), qtd_atacado: pos.nullish(), desconto_max: pos.max(10_000).nullish(), preco_min: pos.nullish(), margem: pos.max(9900).nullish(),
     estoque_min: pos.default(0), estoque_max: pos.nullish(), local: opc, controla_estoque: bool.default(true), controla_lote: bool.default(false), fracionado: bool.default(false), codigo_balanca: opc,
     granel_origem_id: int.nullish(), granel_fator: pos.nullish(), exige_receita: z.enum(Object.keys(RECEITAS) as [string, ...string[]]).default('nao'), registro_mapa: opc, principio_ativo: opc, classe: opc, carencia: opc, indicacao: texto.nullish(),
     ciclo_dias: pos.nullish(), ciclo_texto: opc, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), perfil_fiscal_id: int.nullish(), ibscbs_classificacao: opc.refine((v) => !v || v in CLASSES, 'classificação desconhecida'), favorito: bool.default(false), ativo: bool.default(true), obs: texto.nullish(),
@@ -186,7 +186,8 @@ export function rotasCadastros({ bd, rota }: Rotas) {
   rota('GET', '/avisos-preco', 'produtos.ver_custo', () => { const e = lerConfig(bd).estoque; return { margem: margensBaixas(bd), parados: parados(bd), minima: e.margem_minima, dias: e.dias_parado }; });
   rota('POST', '/avisos-preco/promocoes', 'produtos.editar', ({ c, corpo }) => criarPromocoes(c, corpo.ids, corpo.dias), z.object({ ids: z.array(int).min(1).max(1000), dias: int.min(1).max(180) }));
   rota('POST', '/avisos-preco/:id/dispensar', 'produtos.editar', ({ c, id, corpo }) => dispensar(c, id, corpo.tipo), z.object({ tipo: z.enum(['margem', 'parado']) }));
-  rota('POST', '/produtos/:id/preco', 'produtos.editar', ({ c, id, corpo }) => mudarPrecoDe(c, id, corpo), z.object({ preco: int.min(1, 'informe o preço'), onde: z.enum(['produto', 'atacado', 'embalagem']), embalagem_id: int.nullish() }));
+  rota('POST', '/produtos/:id/rapido', 'produtos.ver', ({ c, id, corpo }) => { mudarPrecoEDescricao(c, id, corpo); refazerConta(bd); }, z.object({ nome: curto.min(2, 'informe o nome'), indicacao: texto.nullish(), preco: int.min(1, 'informe o valor de venda'), preco_atacado: int.min(1).nullish(), desconto_max: pos.max(10_000).nullish(), preco_min: pos.nullish(), embalagens: z.array(z.object({ id: int, preco: int.min(1, 'informe o valor da embalagem') })).max(20).optional() }));
+  rota('POST', '/produtos/:id/preco', 'produtos.ver', ({ c, id, corpo }) => mudarPrecoDe(c, id, corpo), z.object({ preco: int.min(1, 'informe o preço'), onde: z.enum(['produto', 'atacado', 'embalagem']), embalagem_id: int.nullish() }));
   rota('POST', '/promocoes', 'produtos.editar', ({ c, corpo }) => {
     refazerConta(bd);
     const id = bd.inserir('promocoes', { ...corpo, ativo: Number(corpo.ativo) });

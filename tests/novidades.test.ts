@@ -18,7 +18,7 @@ import { Fiscal, montarNota } from '../server/servicos/fiscal.ts';
 import { comissoes, comissoesDe, compararVendas, livroCaixa } from '../server/servicos/relatorios.ts';
 import * as vendas from '../server/servicos/vendas.ts';
 import { somaDiasIso } from './datas.ts';
-import { loja, usuario } from './ajuda.ts';
+import { loja, segundoCaixa, usuario } from './ajuda.ts';
 
 const CPF = '52998224725';
 const dvChave = (c43: string) => [...'0123456789'].map((d) => c43 + d).find(chaveValida)!;
@@ -260,7 +260,7 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
     return { status: r.statusCode, j: r.json(), cookie: r.headers['set-cookie']?.toString().split(';')[0] ?? '' };
   };
   const cookie = (await chamar('POST', '/entrar', { codigo: 'caixa', senha: 'senha-forte' })).cookie;
-  await chamar('POST', '/caixa/abrir', { valor: 0 }, { cookie });
+  segundoCaixa(l.bd, 'Caixa');
   const venda = { itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'pix', valor: 10_000 }] };
   assert.equal((await chamar('POST', '/vendedor', { codigo: 'ana', senha: '9999' }, { cookie })).status, 401);
   const passe = (await chamar('POST', '/vendedor', { codigo: 'ana', senha: '2580' }, { cookie })).j.passe;
@@ -268,7 +268,7 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
   const v = l.bd.um('SELECT v.*, x.usuario_id AS gaveta FROM vendas v JOIN caixas x ON x.id = v.caixa_id WHERE v.id = ?', r.j.id)!;
   assert.deepEqual([v.vendedor_id, v.usuario_id, v.gaveta, v.comissao_pct], [ana.id, ana.id, cxa.id, 300]);
   // Usa a gaveta de quem está logado, mas não vê quanto tem nela.
-  assert.deepEqual((await chamar('GET', '/caixa', undefined, { cookie, 'x-vendedor': passe })).j, { aberto: { id: v.caixa_id } });
+  assert.equal((await chamar('GET', '/caixa', undefined, { cookie, 'x-vendedor': passe })).j.aberto.esperado, undefined);
   // Desconto de 5% cabe no limite da Ana (vendedora), não no do caixa.
   const desc = { ...venda, desconto: 500, pagamentos: [{ forma: 'pix', valor: 9_500 }] };
   assert.equal((await chamar('POST', '/vendas', desc, { cookie })).status, 403);
@@ -282,7 +282,7 @@ test('venda por PIN: conta para quem vendeu, com as permissões dela, na gaveta 
   assert.equal(l.bd.valor('SELECT vendedor_id FROM vendas WHERE id = ?', f.j.id), ana.id);
   // A própria Ana, no acesso dela, abre a gaveta dela e vende.
   const dela = (await chamar('POST', '/entrar', { codigo: 'ana', senha: 'senha-forte' })).cookie;
-  assert.equal((await chamar('POST', '/caixa/abrir', { valor: 0 }, { cookie: dela })).status, 200);
+  segundoCaixa(l.bd, 'Ana');
   assert.equal((await chamar('POST', '/vendas', venda, { cookie: dela })).status, 200);
   // O passe só vale no computador em que o PIN foi digitado, e só para vender.
   assert.equal((await chamar('POST', '/vendas', venda, { cookie: dela, 'x-vendedor': passe })).j.codigo, 'VENDEDOR');

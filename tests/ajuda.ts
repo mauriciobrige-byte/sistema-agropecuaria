@@ -23,6 +23,8 @@ export function usuario(bd: TipoBanco, nome: string, perfil: string, x: Linha = 
   const id = bd.inserir('usuarios', { nome, codigo: proximoCodigo(bd), login: nome.toLowerCase(), senha: cifra('senha-forte'), pin: cifra('2580'), perfil_id: bd.valor('SELECT id FROM perfis WHERE nome=?', perfil), criado_em: agora(), ...x });
   return montarUsuario(bd.um(`${SQL_USUARIO} WHERE u.id = ?`, id)!);
 }
+/** Dois caixas abertos ao mesmo tempo só existem em banco de versão antiga. Serve para testar cada gaveta separada. */
+export const segundoCaixa = (bd: TipoBanco, nome: string, valor = 0) => bd.inserir('caixas', { usuario_id: bd.valor('SELECT id FROM usuarios WHERE nome = ?', nome), aberto_em: agora(), abertura: valor });
 export function loja() {
   const bd = new Banco(':memory:');
   gravarConfig(bd, 'empresa', { ...CONFIG_PADRAO.empresa, nome: 'Loja Teste', razao: 'Loja Teste Ltda', cnpj: '11222333000181', ie: '123', uf: 'MT', municipio: 'Cuiaba', logradouro: 'Rua A', numero: '1', bairro: 'Centro', cep: '78000000' });

@@ -1,5 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeftRight, BarChart3, Bell, Boxes, CalendarCheck, CheckCheck, ClipboardCheck, ClipboardList, FileInput, FileSpreadsheet, FileText, History, Home, LogOut, Menu, Package, Percent, Receipt, ScanBarcode, ScrollText, Search, Settings, ShieldCheck, ShoppingBasket, Smartphone, Truck, UserCog, Users, Wallet, Warehouse, XCircle, Gauge, Landmark, Sparkles, TrendingDown, ListOrdered, Activity, CalendarRange, Scale } from 'lucide-react';
+import { ArrowLeftRight, BarChart3, Bell, Boxes, CalendarCheck, CheckCheck, ClipboardCheck, ClipboardList, FileInput, FileSpreadsheet, FileText, History, Home, LogOut, Menu, Package, Percent, Receipt, ScanBarcode, ScrollText, Search, Settings, ShieldCheck, ShoppingBasket, Smartphone, Truck, UserCog, Users, Wallet, Warehouse, XCircle, Gauge, Landmark, TrendingDown, ListOrdered, Activity, CalendarRange, Scale } from 'lucide-react';
 import { type ComponentType, type ReactNode, useEffect, useState } from 'react';
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router';
 import type { Permissao } from '../../shared/permissoes.ts';
@@ -41,28 +41,70 @@ import { Relatorio, Relatorios } from './paginas/Relatorios.tsx';
 import { Aceites, Entregas, Orcamentos, Venda, Vendas } from './paginas/Vendas.tsx';
 
 type Item = { para: string; nome: string; icone: ComponentType<{ size?: number }>; perm?: Permissao | Permissao[]; selo?: string };
-const MENU: { grupo?: string; itens: Item[] }[] = [
-  { itens: [{ para: '/', nome: 'Início', icone: Home }, { para: '/relatorio-individual', nome: 'Relatório individual', icone: BarChart3, selo: 'atencao' }] },
-  { grupo: 'Vendas', itens: [
-    { para: '/vendas', nome: 'Vendas', icone: ShoppingBasket, perm: 'vendas.criar', selo: 'voltaram' }, { para: '/aceites', nome: 'Aceite do caixa', icone: CheckCheck, perm: 'vendas.aceitar', selo: 'aceites' }, { para: '/orcamentos', nome: 'Orçamentos', icone: ClipboardList, perm: 'vendas.criar' },
-    { para: '/entregas', nome: 'Entregas', icone: Truck, perm: 'entregas.gerir', selo: 'entregas' }, { para: '/caixas', nome: 'Caixa', icone: Wallet, perm: ['caixa.operar', 'caixa.ver_todos'] }, { para: '/pagar', nome: 'Boletos a pagar', icone: ScanBarcode, perm: 'contas.boletos', selo: 'boletos_hoje' }, { para: '/fechamento', nome: 'Fechamento do dia', icone: CalendarCheck, perm: ['caixa.ver_todos', 'relatorios.ver'] }, { para: '/cancelamentos', nome: 'Cancelamentos', icone: XCircle, perm: ['vendas.cancelar', 'relatorios.ver'] },
+/** Cada item do menu junta as telas do mesmo assunto, que viram abas no alto da página. Com uma só liberada, o item leva o nome dela. */
+const MENU: { nome: string; icone: Item['icone']; abas: Item[] }[] = [
+  { nome: 'Início', icone: Home, abas: [{ para: '/', nome: 'Início', icone: Home }] }, { nome: 'Relatório individual', icone: BarChart3, abas: [{ para: '/relatorio-individual', nome: 'Relatório individual', icone: BarChart3, selo: 'atencao' }] },
+  { nome: 'Vendas', icone: ShoppingBasket, abas: [
+    { para: '/vendas', nome: 'Vendas', icone: ShoppingBasket, perm: 'vendas.criar', selo: 'voltaram' },
+    { para: '/orcamentos', nome: 'Orçamentos', icone: ClipboardList, perm: 'vendas.criar' },
+    { para: '/entregas', nome: 'Entregas', icone: Truck, perm: 'entregas.gerir', selo: 'entregas' },
+    { para: '/cancelamentos', nome: 'Cancelamentos', icone: XCircle, perm: ['vendas.cancelar', 'relatorios.ver'] },
   ] },
-  { grupo: 'Clientes', itens: [{ para: '/clientes', nome: 'Clientes', icone: Users, perm: 'clientes.ver' }, { para: '/credito', nome: 'Limite de crédito', icone: Gauge, perm: 'clientes.limite' }, { para: '/boletos', nome: 'Boletos de clientes', icone: ScanBarcode, perm: 'clientes.receber', selo: 'boletos_problema' }, { para: '/lembretes', nome: 'Pós-venda', icone: Bell, perm: 'clientes.ver', selo: 'lembretes' }] },
-  { grupo: 'Mercadoria', itens: [
-    { para: '/produtos', nome: 'Produtos', icone: Package, perm: 'produtos.ver' }, { para: '/estoque', nome: 'Estoque e pedidos', icone: Boxes, perm: ['produtos.ver', 'estoque.inventario', 'estoque.divergencias'], selo: 'a_pedir' },
-    { para: '/contagem', nome: 'Contagem do dia', icone: ClipboardCheck, perm: ['estoque.inventario', 'estoque.divergencias'] }, { para: '/compras', nome: 'Notas de entrada', icone: FileInput, perm: 'compras.gerir', selo: 'notas_autorizar' }, { para: '/fornecedores', nome: 'Fornecedores', icone: Warehouse, perm: 'compras.gerir' }, { para: '/avisos-preco', nome: 'Avisos de preço', icone: TrendingDown, perm: 'produtos.ver_custo', selo: 'avisos_preco' }, { para: '/promocoes', nome: 'Promoções', icone: Percent, perm: 'produtos.editar' },
+  { nome: 'Caixa', icone: Wallet, abas: [
+    { para: '/aceites', nome: 'Vendas a aceitar', icone: CheckCheck, perm: 'vendas.aceitar', selo: 'aceites' },
+    { para: '/caixas', nome: 'Caixa', icone: Wallet, perm: ['caixa.operar', 'caixa.ver_todos'] },
+    { para: '/pagar', nome: 'Boletos a pagar', icone: ScanBarcode, perm: 'contas.boletos', selo: 'boletos_hoje' },
+    { para: '/fechamento', nome: 'Fechamento do dia', icone: CalendarCheck, perm: ['caixa.ver_todos', 'relatorios.ver'] },
   ] },
-  { grupo: 'Gestão', itens: [
-    { para: '/como-vai', nome: 'Como vai a loja', icone: Activity, perm: 'financeiro.ver' }, { para: '/resultado', nome: 'Resultado do mês', icone: Scale, perm: 'financeiro.ver' }, { para: '/previsao', nome: 'Previsão de dinheiro', icone: CalendarRange, perm: 'financeiro.ver' },
-    { para: '/comparar', nome: 'Comparar vendas', icone: BarChart3, perm: 'relatorios.ver' }, { para: '/abc', nome: 'Produtos ABC', icone: ListOrdered, perm: 'relatorios.ver' }, { para: '/relatorios', nome: 'Relatórios', icone: ClipboardList, perm: 'relatorios.ver' },
+  { nome: 'Clientes', icone: Users, abas: [
+    { para: '/clientes', nome: 'Clientes', icone: Users, perm: 'clientes.ver' },
+    { para: '/credito', nome: 'Limite de crédito', icone: Gauge, perm: 'clientes.limite' },
+    { para: '/boletos', nome: 'Boletos', icone: ScanBarcode, perm: 'clientes.receber', selo: 'boletos_problema' },
+    { para: '/lembretes', nome: 'Pós-venda', icone: Bell, perm: 'clientes.ver', selo: 'lembretes' },
   ] },
-  { grupo: 'Dinheiro e notas', itens: [
-    { para: '/financeiro', nome: 'Contas e financeiro', icone: ArrowLeftRight, perm: 'financeiro.ver' }, { para: '/conciliacao', nome: 'Conciliação bancária', icone: Landmark, perm: 'financeiro.ver' }, { para: '/notas', nome: 'Emissão de notas', icone: FileText, perm: 'fiscal.emitir', selo: 'notas_problema' }, { para: '/receituario', nome: 'Receituário', icone: ScrollText, perm: 'receitas.ver' },
+  { nome: 'Produtos', icone: Package, abas: [
+    { para: '/produtos', nome: 'Produtos', icone: Package, perm: 'produtos.ver' },
+    { para: '/avisos-preco', nome: 'Avisos de preço', icone: TrendingDown, perm: 'produtos.ver_custo', selo: 'avisos_preco' },
+    { para: '/promocoes', nome: 'Promoções', icone: Percent, perm: 'produtos.editar' },
   ] },
-  { grupo: 'Sistema', itens: [
-    { para: '/dados', nome: 'Importar e exportar', icone: FileSpreadsheet, perm: ['dados.exportar', 'produtos.editar', 'financeiro.editar'] }, { para: '/usuarios', nome: 'Usuários', icone: UserCog, perm: 'usuarios.gerir' }, { para: '/seguranca', nome: 'Segurança', icone: ShieldCheck, perm: ['auditoria.ver', 'relatorios.ver'], selo: 'pix_soltos' }, { para: '/auditoria', nome: 'Auditoria', icone: History, perm: 'auditoria.ver' }, { para: '/conectar', nome: 'Conectar celular', icone: Smartphone }, { para: '/ia', nome: 'Inteligência artificial', icone: Sparkles, perm: 'config.gerir' }, { para: '/configuracoes', nome: 'Configurações', icone: Settings, perm: ['config.gerir', 'config.backup'] },
+  { nome: 'Estoque', icone: Boxes, abas: [
+    { para: '/estoque', nome: 'Estoque e pedidos', icone: Boxes, perm: ['produtos.ver', 'estoque.inventario', 'estoque.divergencias'], selo: 'a_pedir' },
+    { para: '/contagem', nome: 'Contagem do dia', icone: ClipboardCheck, perm: ['estoque.inventario', 'estoque.divergencias'] },
+  ] },
+  { nome: 'Compras', icone: FileInput, abas: [
+    { para: '/compras', nome: 'Notas de entrada', icone: FileInput, perm: 'compras.gerir', selo: 'notas_autorizar' },
+    { para: '/fornecedores', nome: 'Fornecedores', icone: Warehouse, perm: 'compras.gerir' },
+  ] },
+  { nome: 'Gestão', icone: Activity, abas: [
+    { para: '/como-vai', nome: 'Como vai a loja', icone: Activity, perm: 'financeiro.ver' },
+    { para: '/resultado', nome: 'Resultado do mês', icone: Scale, perm: 'financeiro.ver' },
+    { para: '/previsao', nome: 'Previsão de dinheiro', icone: CalendarRange, perm: 'financeiro.ver' },
+    { para: '/financeiro', nome: 'Contas', icone: ArrowLeftRight, perm: 'financeiro.ver' },
+    { para: '/conciliacao', nome: 'Conciliação bancária', icone: Landmark, perm: 'financeiro.ver' },
+  ] },
+  { nome: 'Relatórios', icone: ClipboardList, abas: [
+    { para: '/relatorios', nome: 'Relatórios', icone: ClipboardList, perm: 'relatorios.ver' },
+    { para: '/comparar', nome: 'Comparar vendas', icone: BarChart3, perm: 'relatorios.ver' },
+    { para: '/abc', nome: 'Produtos ABC', icone: ListOrdered, perm: 'relatorios.ver' },
+  ] },
+  { nome: 'Notas fiscais', icone: FileText, abas: [
+    { para: '/notas', nome: 'Emissão de notas', icone: FileText, perm: 'fiscal.emitir', selo: 'notas_problema' },
+    { para: '/receituario', nome: 'Receituário', icone: ScrollText, perm: 'receitas.ver' },
+  ] },
+  { nome: 'Segurança', icone: ShieldCheck, abas: [
+    { para: '/seguranca', nome: 'Segurança', icone: ShieldCheck, perm: ['auditoria.ver', 'relatorios.ver'], selo: 'pix_soltos' },
+    { para: '/auditoria', nome: 'Auditoria', icone: History, perm: 'auditoria.ver' },
+  ] },
+  { nome: 'Configurações', icone: Settings, abas: [
+    { para: '/configuracoes', nome: 'Loja', icone: Settings, perm: ['config.gerir', 'config.backup'] },
+    { para: '/usuarios', nome: 'Usuários', icone: UserCog, perm: 'usuarios.gerir' },
+    { para: '/dados', nome: 'Importar e exportar', icone: FileSpreadsheet, perm: ['dados.exportar', 'produtos.editar', 'financeiro.editar'] },
+    { para: '/conectar', nome: 'Conectar celular', icone: Smartphone },
   ] },
 ];
+/** Telas sem aba própria acendem o menu de onde vieram. */
+const PARENTE: Record<string, string> = { '/metas': '/relatorio-individual', '/comissoes': '/relatorios', '/ia': '/configuracoes' };
+const dentro = (caminho: string, para: string) => caminho === para || (para !== '/' && caminho.startsWith(`${para}/`));
 
 export function App() {
   const qc = useQueryClient();
@@ -119,6 +161,11 @@ function Casca() {
   });
   // Com o aceite ligado, quem só envia a venda não tem gaveta: o caixa não aparece para ele.
   const veCaixa = pode('caixa.ver_todos') || pode('vendas.aceitar') || (pode('caixa.operar') && !eu.config.vendas.aceite_caixa);
+  const ve = (x: Item) => (x.para !== '/aceites' || eu.config.vendas.aceite_caixa || selos.aceites! > 0) && (x.para !== '/caixas' || veCaixa) && (!x.perm || [x.perm].flat().some(pode));
+  const grupos = MENU.map((g) => ({ ...g, abas: g.abas.filter(ve) })).filter((g) => g.abas.length);
+  const caminho = PARENTE[local.pathname] ?? local.pathname;
+  const aqui = grupos.find((g) => g.abas.some((x) => dentro(caminho, x.para)));
+  const comAbas = aqui && aqui.abas.length > 1 && aqui.abas.some((x) => x.para === local.pathname);
   const R = (p: string, perm: Permissao | Permissao[], el: ReactNode) => <Route path={p} element={<Exige perm={perm}>{el}</Exige>} />;
   return (
     <div className="app">
@@ -126,13 +173,9 @@ function Casca() {
       <nav className={`lateral ${menu ? 'aberta' : ''}`} aria-label="Menu principal">
         <div className="marca"><img src="/icone.svg" alt="" />{eu.config.empresa.nome || 'Minha loja'}</div>
         <Link to="/vender" className="vender"><Receipt size={18} />Vender <span className="mini" style={{ opacity: .75 }}>F2</span></Link>
-        {MENU.map((g, i) => {
-          const itens = g.itens.filter((x) => (x.para !== '/aceites' || eu.config.vendas.aceite_caixa || selos.aceites! > 0) && (x.para !== '/caixas' || veCaixa) && (!x.perm || [x.perm].flat().some(pode)));
-          return itens.length ? (
-            <div key={i}>{g.grupo && <div className="grupo">{g.grupo}</div>}
-              {itens.map((x) => <NavLink key={x.para} to={x.para} end={x.para === '/'} className="item"><x.icone size={17} />{x.nome}{x.selo && selos[x.selo]! > 0 && <span className="selo alerta">{selos[x.selo]}</span>}</NavLink>)}
-            </div>
-          ) : null;
+        {grupos.map((g) => {
+          const n = g.abas.reduce((t, x) => t + (x.selo ? selos[x.selo] || 0 : 0), 0), so = g.abas.length === 1;
+          return <Link key={g.nome} to={g.abas[0]!.para} className={`item ${g === aqui ? 'active' : ''}`} aria-current={g === aqui ? 'page' : undefined}><g.icone size={17} />{so ? g.abas[0]!.nome : g.nome}{n > 0 && <span className="selo alerta">{n}</span>}</Link>;
         })}
       </nav>
       <div className="principal">
@@ -146,6 +189,7 @@ function Casca() {
           </div>
         </header>
         <main className="conteudo">
+          {comAbas && <nav className="abas-grupo nao-imprime" aria-label={aqui.nome}>{aqui.abas.map((x) => <NavLink key={x.para} to={x.para} end>{x.nome}{x.selo && selos[x.selo]! > 0 && <span className="selo alerta">{selos[x.selo]}</span>}</NavLink>)}</nav>}
           <Routes>
             <Route path="/" element={<Inicio />} /><Route path="/relatorio-individual" element={<Painel />} />
             {R('/vendas', 'vendas.criar', <Vendas />)}{R('/vendas/:id', 'vendas.criar', <Venda />)}{R('/aceites', 'vendas.criar', pode('vendas.aceitar') ? <Aceites /> : <Navigate to="/vendas" replace />)}{R('/fechamento', ['caixa.ver_todos', 'relatorios.ver'], <FechamentoDia />)}{R('/cancelamentos', ['vendas.cancelar', 'relatorios.ver'], <Relatorio fixo="cancelamentos" />)}{R('/dados', ['dados.exportar', 'produtos.editar', 'clientes.editar', 'financeiro.editar'], <Dados />)}{R('/orcamentos', 'vendas.criar', <Orcamentos />)}{R('/entregas', ['entregas.gerir', 'vendas.criar'], <Entregas />)}{R('/caixas', ['caixa.operar', 'caixa.ver_todos'], veCaixa ? <Caixas /> : <Navigate to="/" replace />)}

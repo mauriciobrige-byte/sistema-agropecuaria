@@ -26,7 +26,7 @@ const venda = z.object({
 export function rotasVendas({ bd, rota, fiscal, boletos }: Rotas) {
   rota('POST', '/vendas', 'vendas.criar', async ({ c, corpo }) => {
     const { emitir, ...d } = corpo;
-    if (vendas.precisaAceite(c)) return { id: vendas.enviarAoCaixa(c, d), aguardando: true };
+    if (vendas.precisaAceite(c, d.pedido_id)) return { id: vendas.enviarAoCaixa(c, d), aguardando: true };
     const id = vendas.finalizar(c, d);
     // O boleto já está gravado com a venda; o registro no banco não segura o caixa. Se falhar, a rotina tenta de novo.
     void boletos.registrarVenda(id).catch((e) => console.error('Boleto da venda', id, e));
@@ -60,12 +60,14 @@ export function rotasVendas({ bd, rota, fiscal, boletos }: Rotas) {
     return vendas.detalhe(c, id);
   });
   /** Vendas que esperam o caixa. Quem só vende acompanha as próprias, inclusive as que voltaram. */
-  rota('GET', '/aceites', 'vendas.criar', ({ c }) => {
-    const todas = c.pode('vendas.aceitar');
-    const onde = todas ? `v.status = 'aguardando'` : `v.status IN ('aguardando','recusada') AND ${c.usuario.id} IN (v.vendedor_id, v.usuario_id)`;
-    return bd.todos(`SELECT v.id, v.status, v.criado_em, v.enviada_em, v.total, v.desconto, v.cancelamento, v.pedido, v.vendedor_id, c.nome AS cliente, u.nome AS vendedor, k.nome AS recusou, (SELECT GROUP_CONCAT(printf('%g', i.quantidade*1.0/COALESCE(i.emb_fator, 1000)) || ' ' || COALESCE(i.emb_unidade, i.unidade) || ' ' || i.nome, ', ') FROM venda_itens i WHERE i.venda_id = v.id) AS itens
-      FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id LEFT JOIN usuarios k ON k.id = v.cancelada_por WHERE ${onde} ORDER BY v.status = 'recusada' DESC, v.enviada_em, v.id LIMIT 200`).map(({ pedido, ...v }) => ({ ...v, fala: chat.ehVendedor(c, v.vendedor_id), formas: JSON.parse(pedido ?? '{}').pagamentos?.map((p: any) => p.forma) ?? [] }));
+  /** `meus`: o que a própria pessoa enviou. Sem ele, quem recebe vê a fila inteira. */
+  rota('GET', '/aceites', 'vendas.criar', ({ c, q }) => {
+    const caixa = c.pode('vendas.aceitar'), todas = caixa && q.meus !== '1';
+    const onde = todas ? `v.status = 'aguardando'` : `v.status IN (${caixa ? '' : `'aguardando',`}'recusada') AND ${c.usuario.id} IN (v.vendedor_id, v.usuario_id)`;
+    return bd.todos(`SELECT v.id, v.status, v.criado_em, v.enviada_em, v.total, v.desconto, v.cancelamento, v.pedido, v.vendedor_id, v.pediu_edicao, c.nome AS cliente, u.nome AS vendedor, k.nome AS recusou
+      FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id LEFT JOIN usuarios k ON k.id = v.cancelada_por WHERE ${onde} ORDER BY v.status = 'recusada' DESC, v.enviada_em, v.id LIMIT 200`).map(({ pedido, ...v }) => ({ ...v, itens: bd.todos('SELECT id, nome, unidade, quantidade, total, emb_nome, emb_unidade, emb_fator FROM venda_itens WHERE venda_id = ? ORDER BY id', v.id), fala: chat.ehVendedor(c, v.vendedor_id), formas: JSON.parse(pedido ?? '{}').pagamentos?.map((p: any) => p.forma) ?? [] }));
   });
+  rota('POST', '/vendas/:id/pedir-edicao', 'vendas.criar', ({ c, id }) => vendas.pedirEdicao(c, id));
   rota('POST', '/vendas/:id/recusar', 'vendas.aceitar', ({ c, id, corpo }) => vendas.recusar(c, id, corpo.motivo), z.object({ motivo: curto.min(5, 'explique o motivo') }));
   rota('POST', '/vendas/:id/vendedor', 'vendas.aceitar', ({ c, id, corpo }) => vendas.trocarVendedor(c, id, corpo.vendedor_id), z.object({ vendedor_id: int }));
   const notaDa = (id: number) => bd.um(`SELECT id, modelo, status FROM notas WHERE venda_id = ? AND finalidade = 'venda' AND status IN ('autorizada','processando') ORDER BY id DESC`, id);
@@ -170,7 +172,7 @@ export function rotasVendas({ bd, rota, fiscal, boletos }: Rotas) {
   rota('GET', '/caixa', null, ({ c }) => {
     const cx = caixa.caixaAberto(c);
     // Quem vende com o próprio código usa a gaveta de quem está logado, sem ver os valores dela.
-    if (cx && cx.usuario_id !== c.usuario.id) return { aberto: { id: cx.id } };
+    if (cx && cx.usuario_id !== c.usuario.id && !c.pode('caixa.ver_todos')) return { aberto: { id: cx.id, aberto_em: cx.aberto_em, operador: bd.valor('SELECT nome FROM usuarios WHERE id = ?', cx.usuario_id), de_outro: true } };
     if (cx) return { aberto: cego(c, caixa.resumo(c, cx.id)) };
     // Ninguém com o caixa aberto: dá para vender assim mesmo.
     const outro = !!bd.um('SELECT 1 FROM caixas WHERE fechado_em IS NULL');

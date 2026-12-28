@@ -15,7 +15,7 @@ export function Relatorios() {
 type Col = { chave: string; titulo: string; tipo: string; soma?: boolean };
 const mostrar = (c: Col, l: any) => {
   const v = l[c.chave];
-  if (v === null || v === undefined) return '';
+  if (v === null || v === undefined) return c.chave === 'cliente' ? 'Consumidor' : '';
   if (c.chave === 'forma') return nomeForma(v);
   if (c.tipo === 'venda') return <Link to={`/vendas/${v}`}>{v}</Link>;
   if (c.tipo === 'formas') return String(v).split(',').map(nomeForma).join(' + ');

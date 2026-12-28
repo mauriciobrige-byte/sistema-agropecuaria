@@ -1,8 +1,9 @@
+import { gravarConfig, lerConfig } from '../server/config.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { criarApp } from '../server/app.ts';
 import { Banco } from '../server/banco.ts';
-import { loja, usuario } from './ajuda.ts';
+import { loja, segundoCaixa, usuario } from './ajuda.ts';
 
 async function api(bd: Banco) {
   const { app } = await criarApp(bd);
@@ -52,7 +53,8 @@ test('desconto acima do limite: só o acesso master libera', async () => {
   usuario(l.bd, 'Gerente', 'Gerente');
   const a = await api(l.bd);
   const cookie = await entrar(a, 'caixa');
-  await a('POST', '/caixa/abrir', { cookie, corpo: { valor: 0 } });
+  gravarConfig(l.bd, 'vendas', { ...lerConfig(l.bd).vendas, aceite_caixa: false }); // aqui o assunto não é a fila do caixa
+  segundoCaixa(l.bd, 'Caixa');
   const corpo = { itens: [{ produto_id: p, quantidade: 1000 }], desconto: 2000, pagamentos: [{ forma: 'pix', valor: 8000 }], emitir: '65' };
   const r = await a('POST', '/vendas', { cookie, corpo });
   assert.deepEqual([r.status, r.j.codigo, r.j.permissao], [403, 'AUTORIZACAO', 'master']);

@@ -7,7 +7,7 @@ import { fechar } from '../server/servicos/fechamento.ts';
 import * as estoque from '../server/servicos/estoque.ts';
 import * as fiado from '../server/servicos/fiado.ts';
 import * as vendas from '../server/servicos/vendas.ts';
-import { loja, usuario } from './ajuda.ts';
+import { loja, segundoCaixa, usuario } from './ajuda.ts';
 
 const din = (valor: number) => [{ forma: 'dinheiro' as const, valor }];
 const gaveta = (l: ReturnType<typeof loja>) => (caixa.resumo(l.dono, 1).esperado as any).dinheiro;
@@ -87,8 +87,12 @@ test('receituário: controle especial, agronômica e prazo', () => {
 test('desconto acima do limite só com o Administrador', () => {
   const l = loja();
   const a = l.prod({ preco: 10_000 }, 9000);
-  const cx = new Contexto(l.bd, usuario(l.bd, 'Caixa', 'Caixa'));
-  caixa.abrir(cx, 0);
+  // O perfil Caixa não dá desconto; este tem um limite próprio.
+  const rita = new Contexto(l.bd, usuario(l.bd, 'Rita', 'Caixa'));
+  segundoCaixa(l.bd, 'Rita');
+  assert.throws(() => vendas.finalizar(rita, { itens: [{ produto_id: a, quantidade: 1000 }], desconto: 1, pagamentos: din(10_000) }), /limite de 0%/);
+  const cx = new Contexto(l.bd, usuario(l.bd, 'Caixa', 'Caixa', { desconto_max: 300 }));
+  segundoCaixa(l.bd, 'Caixa');
   const d = (desconto: number, preco?: number) => ({ itens: [{ produto_id: a, quantidade: 1000, preco }], desconto, pagamentos: din(10_000) });
   vendas.finalizar(cx, d(300));
   assert.throws(() => vendas.finalizar(cx, d(301)), /acesso master/);
@@ -107,7 +111,7 @@ test('fiado: limite, parcelas, juros, recebimento parcial e cancelamento', () =>
   const comprar = (n: number, c = l.dono) => vendas.finalizar(c, { cliente_id: cli, itens: [{ produto_id: a, quantidade: n * 1000 }], pagamentos: [{ forma: 'carteira', valor: n * 1000 }] });
   const v1 = comprar(3);
   const cx = new Contexto(l.bd, usuario(l.bd, 'Caixa', 'Caixa'));
-  caixa.abrir(cx, 0);
+  segundoCaixa(l.bd, 'Caixa');
   assert.throws(() => comprar(3, cx), /limite/);
   const v2 = comprar(2);
   l.bd.exec('UPDATE titulos SET vencimento=? WHERE venda_id=?', somaDias(hoje(), -30), v1); // 2% + 1% ao mês

@@ -3,7 +3,9 @@ import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
 
-export const caixaAberto = (c: Contexto) => c.bd.um('SELECT * FROM caixas WHERE usuario_id = ? AND fechado_em IS NULL', c.dono_caixa);
+/** O caixa aberto da loja. Só há um por vez; o dono ou o gerente que recebe uma venda lança no mesmo. */
+export const caixaAberto = (c: Contexto) => c.bd.um('SELECT * FROM caixas WHERE usuario_id = ? AND fechado_em IS NULL', c.dono_caixa)
+  ?? (c.pode('caixa.operar') || c.pode('vendas.aceitar') ? c.bd.um('SELECT * FROM caixas WHERE fechado_em IS NULL ORDER BY id LIMIT 1') : undefined);
 export function exigirCaixa(c: Contexto): Linha {
   const cx = caixaAberto(c);
   if (!cx) throw new Erro('Abra o caixa antes de continuar.', 409, 'CAIXA_FECHADO');
@@ -36,8 +38,9 @@ function adotar(c: Contexto, caixa_id: number) {
 export function abrir(c: Contexto, valor: number) {
   c.exigir('caixa.operar');
   if (valor < 0) throw new Erro('O fundo de troco não pode ser negativo.');
-  if (caixaAberto(c)) throw new Erro('Este caixa já está aberto.');
   return c.bd.transacao(() => {
+    const ja = c.bd.um('SELECT x.aberto_em, x.usuario_id, u.nome FROM caixas x JOIN usuarios u ON u.id = x.usuario_id WHERE x.fechado_em IS NULL ORDER BY x.usuario_id = ? DESC LIMIT 1', c.dono_caixa);
+    if (ja) throw new Erro(ja.usuario_id === c.dono_caixa ? 'Este caixa já está aberto.' : `O caixa já foi aberto por ${ja.nome}, em ${dataHoraBr(ja.aberto_em)}. Só pode haver um caixa aberto por vez.`, 409, 'CAIXA_ABERTO');
     const id = c.bd.inserir('caixas', { usuario_id: c.dono_caixa, aberto_em: agora(), abertura: valor });
     const vendas = recebeSemCaixa(c) ? adotar(c, id) : 0;
     c.auditar('caixa.abertura', 'caixa', id, { valor, ...(vendas ? { vendas_sem_caixa: vendas } : {}) });

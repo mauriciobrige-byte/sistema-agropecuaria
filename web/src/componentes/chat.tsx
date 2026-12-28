@@ -62,12 +62,14 @@ export function Chat() {
     antes.current = { ultima, espera, direta };
     if (espera < vistas) setVistas(espera);
   }, [d, ultima, espera, direta]);
+  const [naTela, setNaTela] = useState<number | null>(null);
+  useEffect(() => { ouvirVenda = setNaTela; return () => { ouvirVenda = null; }; }, []);
   // Quem está em outra aba ou programa vê o número no título da janela.
   useEffect(() => { const t = document.title.replace(/^\(\d+\) /, ''); document.title = total + espera ? `(${total + espera}) ${t}` : t; }, [total, espera, pathname]);
   if (!d || pathname.startsWith('/imprimir')) return null;
   const atualizar = () => { void qc.invalidateQueries({ predicate: (q) => /^\/(avisos|chat)/.test(String(q.queryKey[0])) }); };
   const adiar = (p: Pendente) => { setAdiados((a) => ({ ...a, [p.vendedor_id]: p.ultima })); setTimeout(() => setAdiados((a) => { const { [p.vendedor_id]: _, ...r } = a; return r; }), 120_000); };
-  const cartoes = d.destaque && !alvo ? d.pendentes.filter((p) => (adiados[p.vendedor_id] ?? 0) < p.ultima) : [];
+  const cartoes = d.destaque && !alvo ? d.pendentes.filter((p) => (adiados[p.vendedor_id] ?? 0) < p.ultima && !(p.venda_status === 'recusada' && p.venda_id === naTela && pathname === '/vender')) : [];
   // Mensagem direta usa o número negativo da pessoa, para não se misturar com as do caixa ao adiar.
   const diretas = alvo ? [] : d.diretas.filter((p) => (adiados[-p.pessoa_id] ?? 0) < p.ultima);
   const adiarDireta = (p: Direta) => adiar({ vendedor_id: -p.pessoa_id, ultima: p.ultima } as Pendente);
@@ -85,7 +87,10 @@ export function Chat() {
   );
 }
 
-const Corrigir = ({ id, aoIr }: { id: number; aoIr?: () => void }) => <Link className="bt p pri" to={`/vender?pedido=${id}`} onClick={aoIr}>Corrigir venda {id}</Link>;
+/** A venda que está aberta na tela de venda agora. */
+let ouvirVenda: ((id: number | null) => void) | null = null;
+export const vendaNaTela = (id: number | null) => ouvirVenda?.(id);
+const Corrigir = ({ id, aoIr }: { id: number; aoIr?: () => void }) => <Link className="bt p pri" to={`/vender?pedido=${id}`} onClick={aoIr}>Editar venda {id}</Link>;
 
 function CartaoChat({ p, pessoa, lado, aoMudar, aoAdiar }: { p: Pendente; pessoa?: number; lado: 'caixa' | 'vendedor'; aoMudar: () => void; aoAdiar: () => void }) {
   const [t, setT] = useState('');
