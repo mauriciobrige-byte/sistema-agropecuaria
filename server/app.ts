@@ -8,7 +8,7 @@ import { explicar } from './rotas/comum.ts';
 import type { Permissao } from '../shared/permissoes.ts';
 import { autorizador, usuarioDaSessao, usuarioDoPasse } from './autenticacao.ts';
 import type { Banco } from './banco.ts';
-import { Contexto, Erro } from './nucleo.ts';
+import { Contexto, emNome, Erro } from './nucleo.ts';
 import { rotasAcesso } from './rotas/acesso.ts';
 import { rotasBoletos } from './rotas/boletos.ts';
 import { rotasCadastros } from './rotas/cadastros.ts';
@@ -16,9 +16,11 @@ import { rotasEstoque } from './rotas/estoque.ts';
 import { rotasFinanceiro } from './rotas/financeiro.ts';
 import { rotasFiscal } from './rotas/fiscal.ts';
 import { rotasGestao } from './rotas/gestao.ts';
+import { rotasSeguranca } from './rotas/seguranca.ts';
 import { rotasVendas } from './rotas/vendas.ts';
 import { Boletos } from './servicos/boletos.ts';
 import { Fiscal } from './servicos/fiscal.ts';
+import { Pix } from './servicos/pix.ts';
 
 export type Req<B = any> = { c: Contexto; corpo: B; q: Record<string, string>; id: number; p: Record<string, string>; req: FastifyRequest; res: FastifyReply };
 export type Rotas = {
@@ -26,19 +28,21 @@ export type Rotas = {
   bd: Banco;
   fiscal: Fiscal;
   boletos: Boletos;
+  pix: Pix;
   /** Rota autenticada. Sem `permissao` = qualquer usuário logado (use `null` para deixar isso explícito). */
   rota: <S extends ZodType>(metodo: 'GET' | 'POST' | 'PUT' | 'DELETE', url: string, permissao: Permissao | null, fn: (r: Req<z.infer<S>>) => unknown, esquema?: S) => void;
 };
 
 export const COOKIE = 'sessao';
 /** Onde vale o passe de quem vende com o próprio código no computador de outra pessoa. */
-const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /vendedores', 'GET /pix', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id', 'GET /avisos', 'GET /chat/:id', 'POST /chat', 'POST /chat/:id/visto']);
+const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /vendedores', 'GET /pix', 'POST /pix/cobrar', 'GET /pix/cobrancas/:id', 'POST /pix/cobrancas/:id/simular', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id', 'GET /avisos', 'GET /chat/:id', 'POST /chat', 'POST /chat/:id/visto']);
 
-export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Boletos; log?: boolean } = {}) {
+export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Boletos; pix?: Pix; log?: boolean } = {}) {
   const app = Fastify({ logger: op.log ? { level: 'warn' } : false, bodyLimit: 15 * 1024 * 1024, trustProxy: process.env.PROXY === '1' });
   await app.register(cookie);
   const fiscal = op.fiscal ?? new Fiscal(bd);
   const boletos = op.boletos ?? new Boletos(bd);
+  const pix = op.pix ?? new Pix(bd);
 
   app.addHook('onSend', async (_req, res) => {
     res.header('x-content-type-options', 'nosniff').header('x-frame-options', 'DENY').header('referrer-policy', 'same-origin')
@@ -75,13 +79,13 @@ export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Bolet
         if (u.permissoes.has('caixa.operar')) c.dono_caixa = u.id;
         if (permissao) c.exigir(permissao);
         const p = req.params as Record<string, string>;
-        const r = await fn({ c, corpo: esquema ? esquema.parse(req.body ?? {}) : (undefined as any), q: req.query as Record<string, string>, id: Number(p.id), p, req, res });
+        const r = await emNome.run(c, async () => fn({ c, corpo: esquema ? esquema.parse(req.body ?? {}) : (undefined as any), q: req.query as Record<string, string>, id: Number(p.id), p, req, res }));
         return res.sent ? res : (r ?? { ok: true });
       },
     });
   };
-  const r: Rotas = { app, bd, fiscal, boletos, rota };
-  for (const registrar of [rotasAcesso, rotasCadastros, rotasEstoque, rotasVendas, rotasFinanceiro, rotasBoletos, rotasFiscal, rotasGestao]) registrar(r);
+  const r: Rotas = { app, bd, fiscal, boletos, pix, rota };
+  for (const registrar of [rotasAcesso, rotasCadastros, rotasEstoque, rotasVendas, rotasFinanceiro, rotasBoletos, rotasFiscal, rotasGestao, rotasSeguranca]) registrar(r);
 
   const dist = fileURLToPath(new URL('../dist', import.meta.url));
   if (existsSync(dist)) await app.register(estatico, { root: dist });
@@ -89,5 +93,5 @@ export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Bolet
     if (req.url.startsWith('/api/') || req.method !== 'GET' || !existsSync(dist)) return res.status(404).send({ erro: 'Não encontrado.', codigo: 'ROTA' });
     return res.sendFile('index.html');
   });
-  return { app, fiscal, boletos };
+  return { app, fiscal, boletos, pix };
 }

@@ -7,6 +7,7 @@ import { filtroBusca } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import * as caixa from '../servicos/caixa.ts';
+import { pedirCopia } from '../servicos/copia.ts';
 import * as chat from '../servicos/chat.ts';
 import * as fechamento from '../servicos/fechamento.ts';
 import * as fiado from '../servicos/fiado.ts';
@@ -18,7 +19,7 @@ const venda = z.object({
   chave: z.string().max(64).optional(), cliente_id: int.nullish(), vendedor_id: int.nullish(), orcamento_id: int.nullish(), pedido_id: int.nullish(), desconto: pos.optional(), frete: pos.optional(), obs: texto.optional(), retirado_por: curto.optional(), doc_nota: curto.optional(),
   itens: z.array(z.object({ produto_id: int, embalagem_id: int.nullish(), quantidade: int.min(1), preco: pos.nullish(), receita: pos.nullish() })).min(1, 'adicione um produto').max(500),
   receitas: z.array(z.object({ tipo: curto, numero: curto, emissao: data, profissional: curto, registro: curto, uf: curto.optional(), art: curto.optional(), comprador: curto.optional(), comprador_doc: curto.optional(), propriedade: curto.optional(), alvo: curto.optional(), area: curto.optional(), obs: curto.optional(), retida: z.boolean().optional() })).max(50).optional(),
-  pagamentos: z.array(z.object({ forma, valor: int.min(1), parcelas: int.min(1).max(48).optional(), detalhe: curto.optional(), vencimentos: z.array(z.object({ data, valor: int.min(1) })).max(48).optional() })).max(10).optional(),
+  pagamentos: z.array(z.object({ forma, valor: int.min(1), parcelas: int.min(1).max(48).optional(), detalhe: curto.optional(), pix_id: int.nullish(), vencimentos: z.array(z.object({ data, valor: int.min(1) })).max(48).optional() })).max(10).optional(),
   entrega: z.object({ data: data.optional(), endereco: curto.min(3, 'informe o endereço da entrega') }).nullish(),
 });
 
@@ -130,7 +131,7 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   });
   rota('POST', '/caixa/abrir', 'caixa.operar', ({ c, corpo }) => ({ id: caixa.abrir(c, corpo.valor) }), z.object({ valor: pos }));
   rota('POST', '/caixa/movimento', 'caixa.sangria', ({ c, corpo }) => caixa.movimentar(c, corpo.tipo, corpo.valor, corpo.obs), z.object({ tipo: z.enum(['sangria', 'suprimento']), valor: int.min(1), obs: curto }));
-  rota('POST', '/caixa/fechar', 'caixa.operar', ({ c, corpo }) => cego(c, fechamento.fechar(c, corpo.contagem, corpo.obs)), z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
+  rota('POST', '/caixa/fechar', 'caixa.operar', ({ c, corpo }) => { const r = cego(c, fechamento.fechar(c, corpo.contagem, corpo.obs)); pedirCopia(); return r; }, z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
   rota('POST', '/caixa/conferir', 'caixa.operar', ({ c, corpo }) => fechamento.conferir(c, corpo.contagem, corpo.obs), z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
   rota('GET', '/caixas/:id/relatorio', null, ({ c, id, q }) => fechamento.relatorioCaixa(c, id, q.conferencia ? int.parse(Number(q.conferencia)) : null));
   rota('GET', '/fechamento-do-dia', null, ({ c, q }) => {
@@ -148,7 +149,7 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
 
   /* Fiado */
   rota('GET', '/clientes/:id/situacao', 'clientes.ver_fiado', ({ id }) => fiado.situacao(bd, id));
-  rota('POST', '/clientes/:id/receber', 'clientes.receber', ({ c, id, corpo }) => fiado.receber(c, { ...corpo, cliente_id: id }), z.object({ valor: int.min(1), forma, dispensar_juros: z.boolean().optional(), titulos: z.array(int).optional() }));
+  rota('POST', '/clientes/:id/receber', 'clientes.receber', ({ c, id, corpo }) => fiado.receber(c, { ...corpo, cliente_id: id }), z.object({ valor: int.min(1), forma, dispensar_juros: z.boolean().optional(), titulos: z.array(int).optional(), pix_id: int.nullish() }));
   rota('GET', '/recebimentos/:id', 'clientes.ver', ({ c, id }) => {
     if (!fiado.veFiado(c)) c.exigir('clientes.ver_fiado');
     const r = bd.um('SELECT r.*, c.nome AS cliente, c.doc, c.telefone, u.nome AS usuario FROM recebimentos r JOIN clientes c ON c.id = r.cliente_id LEFT JOIN usuarios u ON u.id = r.usuario_id WHERE r.id = ?', id);

@@ -1,3 +1,4 @@
+import { PixAutomatico } from '../componentes/pix.tsx';
 import { Check, HandCoins, MessageCircle, Plus, Printer, ScanBarcode, Upload, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -109,14 +110,20 @@ function Receber({ c, aoFechar }: { c: any; aoFechar: () => void }) {
   const [caixa, setCaixa] = useState(false);
   const cx = useDados<any>('/caixa');
   const valor = v ?? divida;
+  const { eu } = useSessao();
+  const auto = eu.config.pix_automatico && forma === 'pix';
+  const [chave] = useState(() => `receber-${c.id}-${Date.now()}`);
+  const [caiu, setCaiu] = useState<{ id: number; valor: number } | null>(null);
+  const gravar = (pix_id = auto && caiu && caiu.valor === valor ? caiu.id : undefined) => { if (cx.data && !cx.data.aberto) return setCaixa(true); if (valor > divida) return avisarErro(`A dívida é de ${reais(divida)}.`); g.mutate(['POST', `/clientes/${c.id}/receber`, { valor, forma, dispensar_juros: semJuros, pix_id }]); };
   const g = useGravar<any>('Pagamento recebido.', (r) => { imprimir(`recibo/${r.id}`); aoFechar(); });
   if (caixa) return <AbrirCaixa aoFechar={() => setCaixa(false)} aoAbrir={() => { void cx.refetch(); setCaixa(false); }} />;
   return (
-    <JanelaForm titulo={`Receber de ${c.nome}`} aoFechar={aoFechar} gravando={g.isPending} botao={`Receber ${reais(valor)}`} aoGravar={() => { if (cx.data && !cx.data.aberto) return setCaixa(true); if (valor > divida) return avisarErro(`A dívida é de ${reais(divida)}.`); g.mutate(['POST', `/clientes/${c.id}/receber`, { valor, forma, dispensar_juros: semJuros }]); }}>
+    <JanelaForm titulo={`Receber de ${c.nome}`} aoFechar={aoFechar} gravando={g.isPending} espera={auto && cx.data?.aberto && caiu?.valor !== valor && !g.isPending ? 'Esperando o Pix…' : undefined} extra={auto && cx.data?.aberto && caiu?.valor !== valor && <button type="button" className="bt leve" disabled={g.isPending} onClick={() => gravar()}>Receber sem a confirmação</button>} botao={`Receber ${reais(valor)}`} aoGravar={() => gravar()}>
       <div className="pilha">
         <div className="lista-def num"><div><span>Compras em aberto</span><span>{reais(s.devendo)}</span></div>{s.juros > 0 && <div><span>Juros e multa por atraso</span><span>{semJuros ? <s>{reais(s.juros)}</s> : reais(s.juros)}</span></div>}<div className="total"><span>Total</span><span>{reais(divida)}</span></div></div>
         <Campo rotulo="Valor recebido" dica="Pode ser parcial. Quita primeiro as contas mais antigas."><Numero key={String(semJuros)} valor={valor} aoMudar={(x) => setV(x ?? 0)} className="grande" autoFocus /></Campo>
         <Campo rotulo="Forma"><Lista valor={forma} aoMudar={(x) => setForma(x as Forma)} opcoes={(['dinheiro', 'pix', 'debito', 'credito', 'cheque', 'transferencia'] as const).map((f) => [f, nomeForma(f)])} /></Campo>
+        {auto && cx.data?.aberto && valor > 0 && valor <= divida && <PixAutomatico valor={valor} chave={chave} gerarSozinho={v === null} aoPago={(id) => { setCaiu({ id, valor }); gravar(id); }} />}
         {s.juros > 0 && <Marcar valor={semJuros} aoMudar={(x) => { setSem(x); setV(null); }}>Dispensar juros e multa</Marcar>}
         {valor < divida && <p className="fraco">Vai continuar devendo {reais(divida - valor)}.</p>}
       </div>

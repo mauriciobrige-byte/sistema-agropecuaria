@@ -206,7 +206,7 @@ test('chat: aviso fica até responder ou dispensar, e cada vendedor só vê a pr
   const gerente = usuario(l.bd, 'Gil', 'Gerente');
   const destaque = async () => { const { avisos } = await import('../server/servicos/chat.ts'); return avisos(new Contexto(l.bd, gerente)).destaque; };
   assert.equal(await destaque(), false);
-  l.bd.exec('UPDATE caixas SET fechado_em = ?', '2020-01-01 00:00:00');
+  l.bd.exec('UPDATE caixas SET fechado_em = ? WHERE fechado_em IS NULL', '2020-01-01 00:00:00');
   assert.equal(await destaque(), true);
 });
 

@@ -2,7 +2,7 @@
 import { rmSync } from 'node:fs';
 import { cifrar } from './autenticacao.ts';
 import { Banco } from './banco.ts';
-import { CONFIG_PADRAO, gravarConfig } from './config.ts';
+import { CONFIG_PADRAO, gravarConfig, gravarNota } from './config.ts';
 import { popularDemo } from './demo.ts';
 import { agora } from './nucleo.ts';
 
@@ -19,6 +19,9 @@ const id = bd.inserir('usuarios', { nome: 'Dono da Loja', codigo: 101, login: 'a
 bd.transacao(() => popularDemo(bd, id));
 // Só neste banco de experiência: no sistema de verdade, cada pessoa tem a própria senha.
 bd.exec('UPDATE usuarios SET senha = ?', cifrar('demonstracao'));
+// Libera o Pix de teste, com um botão que finge o pagamento do cliente. Em uma loja de verdade ele não existe.
+gravarNota(bd, 'loja_ficticia', true);
+gravarConfig(bd, 'pix', { modo: 'teste' });
 bd.fechar();
 process.env.BANCO = arq;
 console.log('Demonstração: código 101 (Dono), 102 (Ana, caixa), 103 (Bruno, vendas) ou 104 (Carla, estoque). A senha de todos é "demonstracao".');

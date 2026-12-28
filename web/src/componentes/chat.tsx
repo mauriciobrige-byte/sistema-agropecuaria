@@ -7,7 +7,7 @@ import { api } from '../lib/api.ts';
 import { avisarErro, Janela, useDados, Vazio } from './base.tsx';
 
 type Pendente = { vendedor_id: number; vendedor: string; autor: string; n: number; ultima: number; texto: string; quando: string; venda_id: number | null; venda_status: string | null };
-export type DadosAvisos = { lado: 'caixa' | 'vendedor' | null; destaque: boolean; pendentes: Pendente[]; a_aceitar: number; voltaram: number };
+export type DadosAvisos = { lado: 'caixa' | 'vendedor' | null; destaque: boolean; pendentes: Pendente[]; a_aceitar: number; voltaram: number; esquecidas: number };
 type Alvo = { vendedor_id: number | null; venda_id?: number | null };
 
 let abrir: (a: Alvo) => void = () => {};
@@ -69,7 +69,7 @@ export function Chat() {
   return (
     <>
       {(cartoes.length > 0 || pilula) && <div className={`flutua ${pathname === '/vender' ? 'na-venda' : ''}`}>
-        {pilula && <div className="espera"><ShoppingBasket size={20} /><Link to="/aceites" className="cresce">{espera} {espera === 1 ? 'venda esperando' : 'vendas esperando'} você aceitar</Link><button className="bt leve p" aria-label="Lembrar depois" onClick={() => setVistas(espera)}><X size={16} /></button></div>}
+        {pilula && <div className="espera"><ShoppingBasket size={20} /><Link to="/aceites" className="cresce">{espera} {espera === 1 ? 'venda esperando' : 'vendas esperando'} você aceitar{d.esquecidas > 0 && `, ${d.esquecidas} de outro dia`}</Link><button className="bt leve p" aria-label="Lembrar depois" onClick={() => setVistas(espera)}><X size={16} /></button></div>}
         {cartoes.slice(0, 3).map((p) => <CartaoChat key={p.vendedor_id} p={p} lado={d.lado!} aoMudar={atualizar} aoAdiar={() => adiar(p)} />)}
         {cartoes.length > 3 && <button className="bt" onClick={() => abrirChat()}>Mais {cartoes.length - 3} para responder</button>}
       </div>}

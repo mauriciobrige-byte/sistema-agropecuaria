@@ -132,7 +132,7 @@ export function AjusteEstoque({ produto, inicial, aoFechar }: { produto?: any; i
         <Campo rotulo="O que aconteceu" classe="c6"><Lista valor={motivo} aoMudar={setMotivo} opcoes={[['perda', 'Perda, quebra ou furto (sai)'], ['vencido', 'Descarte por validade (sai)'], ['uso', 'Uso na própria loja (sai)'], ['ajuste', 'Correção para menos (sai)'], ['ajuste_mais', 'Correção para mais (entra)'], ['bonificacao', 'Bonificação recebida (entra)']]} /></Campo>
         <Campo rotulo="Quantidade" classe="c6" dica={f.data && `Saldo atual: ${qtd(f.data.estoque)} ${f.data.unidade}`}><QtdEstoque key={p?.id ?? 0} p={f.data ?? p} valor={n} aoMudar={setN} required /></Campo>
         {!!f.data?.controla_lote && (entrada ? <><Campo rotulo="Lote" classe="c6"><Texto valor={d.lote} aoMudar={(lote) => setD({ ...d, lote })} required /></Campo><Campo rotulo="Validade" classe="c6"><Texto type="date" valor={d.validade} aoMudar={(validade) => setD({ ...d, validade })} /></Campo></> : <Campo rotulo="Lote"><Lista vazio="O que vence primeiro" valor={d.lote_id} aoMudar={(lote_id) => setD({ ...d, lote_id })} opcoes={f.data.lotes.map((l: any) => [l.id, `${l.lote}, vence ${dataBr(l.validade) || 'sem data'}, saldo ${qtd(l.quantidade)}`])} /></Campo>)}
-        <Campo rotulo="Observação"><Texto valor={d.obs} aoMudar={(obs) => setD({ ...d, obs })} required={motivo === 'ajuste'} /></Campo>
+        <Campo rotulo="Por quê?" dica="Aparece no relatório de alterações do estoque"><Texto valor={d.obs} aoMudar={(obs) => setD({ ...d, obs })} required /></Campo>
       </div>
     </JanelaForm>
   );

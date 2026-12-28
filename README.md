@@ -31,7 +31,7 @@ Abra http://localhost:3333 e entre com o código `101`, senha `demonstracao`. É
 
 A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win + R`, digite `shell:startup` e coloque ali um atalho do `Iniciar.bat`.
 
-**Outros caixas e celulares:** a janela mostra o endereço, como `http://192.168.0.10:3333`. Se não abrir, libere o Node.js no firewall do Windows para **redes privadas** e peça para fixar o IP desse computador no roteador. Não exponha essa porta na internet.
+**Outros caixas e celulares:** em **Conectar celular**, aponte a câmera para o QR Code. A janela preta também mostra o endereço, como `http://192.168.0.10:3333`. Se não abrir, libere o Node.js no firewall do Windows para **redes privadas** e peça para fixar o IP desse computador no roteador. Não exponha essa porta na internet.
 
 **Atualizar para uma versão nova:** feche a janela preta, copie os arquivos novos por cima dos antigos, sem apagar a pasta `dados`, e abra o `Iniciar.bat`. Ele percebe a mudança e prepara tudo de novo.
 
@@ -55,7 +55,8 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 | Fiscal | NFC-e e NF-e de venda, NF-e sem venda (devolução ao fornecedor, brinde, conserto, demonstração), devolução, cancelamento, carta de correção, inutilização, XML do mês para o contador |
 | Gestão | Painel, comparativo de vendas mês a mês e ano a ano em tabela e gráfico, comissões e **meta mensal** por pessoa, relatórios com exportação para Excel, curva ABC, entregas, promoções, atacado |
 | Planilhas | Importar e exportar clientes, produtos, contas a pagar e contas a receber, em Excel ou CSV |
-| Segurança | Entrada por código e senha, seis perfis editáveis com 37 permissões e ajuste individual por pessoa, liberação na hora por quem tem a permissão, auditoria, backup diário |
+| Trilha de alterações | Toda mudança no caixa, no estoque e nos preços, com antes, depois, quem fez e quem liberou. Não se apaga, e uma conferência diária avisa se alguém mexeu no banco por fora |
+| Segurança | Entrada por código e senha, seis perfis editáveis com 38 permissões e ajuste individual por pessoa, liberação na hora por quem tem a permissão, auditoria, cópia diária no computador e no Google Drive |
 
 ## Trazer os dados do MaxData (ou de outro sistema)
 
@@ -84,7 +85,8 @@ A comissão de cada pessoa é definida em **Usuários**. Mudar o percentual vale
 
 Quem não tem a permissão "Aceitar no caixa as vendas dos vendedores" só **envia** a venda. Ela não sai do estoque, não entra no caixa e não aparece em relatório até ser aceita.
 
-- **No envio**, o sistema já confere preço, desconto, receita, cliente e estoque. O estoque não fica reservado.
+- **No envio**, o sistema já confere preço, desconto, receita, cliente e estoque, e **separa a mercadoria**: ninguém mais vende o que está separado, a não ser com liberação. A reserva vale até o fim do dia.
+- **Venda esquecida:** se passar de um dia para o outro sem aceite, aparece em vermelho na tela inicial e em **Aceite do caixa**, e solta a mercadoria.
 - **No caixa**, em **Aceite do caixa**, dá para corrigir, receber e aceitar, ou recusar com motivo. A recusa chega ao vendedor pelo chat, com o botão para corrigir e reenviar. O número da venda não muda.
 - **Vendedor errado:** o caixa troca no aceite ou depois. Comissão e meta passam para a outra pessoa, e a troca aparece no relatório do dia. Venda de mês fechado pede autorização.
 - **Desligar:** em **Configurações > Vendas**.
@@ -176,11 +178,36 @@ O sistema vem em **modo de teste**: as notas são simuladas e não têm valor fi
 
 Sem internet, a venda é registrada e a nota fica na fila, sendo enviada quando a conexão volta. Isso **não** é a contingência offline oficial da NFC-e: combine com o contador como agir em quedas longas.
 
-## Backup
+## Segurança do caixa e do estoque
 
-- Automático: uma cópia por dia em `dados/backups`, com as 30 últimas.
-- Manual: **Configurações > Backup**, só para quem tem essa permissão (de início, o Administrador). Guarde fora do computador da loja, porque o automático fica no mesmo disco.
-- Restaurar: feche o sistema, apague `loja.db-wal` e `loja.db-shm` se existirem, e troque `dados/loja.db` pela cópia (com esse mesmo nome).
+Em **Segurança** e em **Relatórios > Segurança** aparece toda mudança no caixa, no estoque e nos preços: o que foi, antes, depois, motivo, quem fez e quem liberou. O **Fechamento do dia** traz as que merecem atenção.
+
+- **Não se apaga:** o próprio banco de dados recusa alterar ou excluir lançamentos, caixas fechados e a trilha. Erro se corrige com um novo lançamento.
+- **Conferência diária:** compara saldos com movimentos, caixas fechados com lançamentos e a sequência dos registros. Se alguém mexer no arquivo por fora, a tela inicial avisa.
+- **Duas pessoas:** ajuste de estoque acima de R$ 200 e sangria acima de R$ 500 precisam da liberação de outra pessoa. Os valores mudam em **Configurações > Segurança**. O dono não precisa de liberação.
+- **Motivo:** todo ajuste de estoque pede um.
+- **Por pessoa:** cancelamentos, descontos, ajustes, preços mudados, sangrias e diferenças de cada um, lado a lado.
+
+**Limite:** quem tem a senha do Windows do computador do sistema e conhece bancos de dados pode adulterar o arquivo inteiro. A conferência acusa as mudanças comuns, mas a proteção de verdade é não dar essa senha e guardar as cópias no Google Drive em uma conta só do dono.
+
+## Pix confirmado sozinho
+
+Em **Configurações > Vendas e Pix**, escolha **Automática pelo Asaas**. Usa a mesma chave de API dos boletos, e o dinheiro cai na conta do Asaas, que precisa ter uma chave Pix cadastrada.
+
+- O QR Code sai com o valor da venda, vale 30 minutos e aceita um pagamento só.
+- Quando o dinheiro cai, a venda termina sozinha. Pagamento em análise pelo banco ainda não conta.
+- Sem internet, dá para concluir sem a confirmação com liberação de quem tem a permissão **Aceitar Pix sem a confirmação do banco**. Fica marcado na trilha.
+- Se o cliente pagar e a venda não for concluída, o valor aparece em **Segurança > Pix sem venda**.
+
+> Escrito pela documentação do Asaas e testado com respostas simuladas. **Ainda não recebeu um Pix real.** Teste primeiro no ambiente de teste do Asaas e depois com um valor pequeno.
+
+## Cópia de segurança
+
+- **No Google Drive:** instale o **Google Drive para computador** no computador do sistema, entre com a conta do dono e, em **Configurações > Backup**, escolha a pasta (costuma ser `G:\Meu Drive`). O sistema copia a cada 2 horas, se houver novidade, e ao fechar cada caixa. Confere cada cópia, guarda as 30 últimas e uma de cada mês, e avisa se parar.
+- **No computador:** uma cópia por dia em `dados/backups`, com as 30 últimas.
+- **Restaurar:** feche o sistema, apague `loja.db-wal` e `loja.db-shm` se existirem, e troque `dados/loja.db` pela cópia (com esse mesmo nome).
+
+A cópia contém clientes, vendas e a chave do Asaas. Não compartilhe a pasta.
 
 ## Senha perdida
 
@@ -193,7 +220,6 @@ npm run senha -- 101 novaSenha
 ## O que ainda não faz
 
 - Conversar com a maquininha (TEF): o valor é digitado nela, e o caixa informa a forma de pagamento.
-- Confirmar o recebimento do Pix: o QR Code sai pronto, mas é preciso conferir no aplicativo do banco.
 - Ler a balança por cabo: funciona com etiqueta de balança ou peso digitado.
 - Buscar sozinho na SEFAZ as notas emitidas contra o CNPJ da loja: o XML vem do fornecedor.
 - Desfazer sozinho a baixa de um boleto estornado no Asaas: isso é raro e precisa ser conferido lá.

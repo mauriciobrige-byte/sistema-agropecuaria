@@ -51,11 +51,11 @@ export function rotasAcesso({ app, bd, rota }: Rotas) {
 
   /** Só o que as telas de qualquer pessoa usam. O resto das configurações exige permissão, em /config. */
   rota('GET', '/eu', null, ({ c }) => {
-    const { empresa, vendas: v, fiscal: f, boletos: b } = lerConfig(bd);
+    const { empresa, vendas: v, fiscal: f, boletos: b, pix } = lerConfig(bd);
     return {
       ...publico(c.usuario),
       config: {
-        empresa, vendas: { pix_chave: v.pix_chave, mensagem_cupom: v.mensagem_cupom, aceite_caixa: v.aceite_caixa }, boletos: { provedor: b.provedor, ambiente: b.ambiente },
+        pix_automatico: pix.modo !== 'manual', empresa, vendas: { pix_chave: v.pix_chave, mensagem_cupom: v.mensagem_cupom, aceite_caixa: v.aceite_caixa }, boletos: { provedor: b.provedor, ambiente: b.ambiente },
         fiscal: { provedor: f.provedor, ambiente: f.ambiente, emitir_nfce_auto: f.emitir_nfce_auto, serie_nfce: f.serie_nfce, serie_nfe: f.serie_nfe, configurado: f.provedor === 'simulado' || !!f.token },
       },
     };

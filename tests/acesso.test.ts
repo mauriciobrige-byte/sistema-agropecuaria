@@ -93,7 +93,7 @@ test('quem não tem nenhuma permissão não recebe dado de nenhuma consulta', as
   const pasta = new URL('../server/rotas/', import.meta.url);
   const rotas = readdirSync(pasta).flatMap((f) => [...readFileSync(new URL(f, pasta), 'utf8').matchAll(/rota\('GET', '([^']+)'/g)].map((m) => m[1]!));
   assert.ok(rotas.length > 50);
-  const livres = new Set(['/eu', '/painel', '/busca', '/relatorios', '/qrcode', '/caixa', '/avisos', '/chat', '/autorizadores/:permissao']);
+  const livres = new Set(['/eu', '/painel', '/busca', '/relatorios', '/qrcode', '/caixa', '/avisos', '/chat', '/conectar', '/autorizadores/:permissao']);
   for (const r of rotas) {
     const res = await chamar('GET', `${r.replace(':permissao', 'vendas.criar').replace(':nome', 'vendas_dia').replace(':id', '1')}?q=e`, undefined, cookie);
     if (livres.has(r)) {
@@ -168,7 +168,7 @@ test('vendedor não vê dívida de cliente, venda de colega nem configuração d
   l.bd.exec('UPDATE vendas SET entrega_status = NULL WHERE id = ?', doDono);
   assert.equal((await chamar('GET', `/vendas/${doDono}`, undefined, c)).status, 403);
   const eu = (await chamar('GET', '/eu', undefined, c)).j;
-  assert.deepEqual(Object.keys(eu.config).sort(), ['boletos', 'empresa', 'fiscal', 'vendas']);
+  assert.deepEqual(Object.keys(eu.config).sort(), ['boletos', 'empresa', 'fiscal', 'pix_automatico', 'vendas']);
   assert.equal((await chamar('GET', '/vendedores', undefined, c)).status, 403);
   assert.equal((await chamar('GET', '/categorias', undefined, c)).j[0].margem, undefined);
 });
@@ -215,7 +215,7 @@ test('conferência: contagem às cegas, segunda pessoa e acerto por quem não co
   conf.contar(cx(ger), pr, 99_000);
   assert.equal(em(l.bd, pr).status, 'analise');
   assert.throws(() => conf.decidir(cx(ger), pr, { acao: 'acertar', causa: 'perda' }), /Quem contou/);
-  ajustar(l.dono, { produto_id: barato, motivo: 'perda', quantidade: -1000 });
+  ajustar(l.dono, { produto_id: barato, motivo: 'perda', quantidade: -1000, obs: 'Quebrou' });
   assert.throws(() => conf.decidir(l.dono, pr, { acao: 'acertar', causa: 'perda' }), /ajustado depois/);
   conf.decidir(l.dono, pr, { acao: 'recontar' });
   conf.contar(cx(a), pr, 99_000);
@@ -236,7 +236,7 @@ test('conferência: puxa diferença grande, ajuste manual, nunca contado e tempo
     l.bd.inserir('conferencia_contagens', { conferencia_id: c, produto_id: p, contado: 50_000 + dif, sistema: 50_000, custo4: 200_000, quando, usuario_id: l.dono.usuario.id });
   };
   contou(id.deu!, 8, -10_000); contou(id.pequena!, 8, -100); contou(id.ajustado!, 10, 0); contou(id.velho!, 200, 0); contou(id.emdia!, 8, 0); contou(id.negativo!, 8, 0);
-  for (let i = 0; i < 3; i++) ajustar(l.dono, { produto_id: id.ajustado!, motivo: 'perda', quantidade: -10 });
+  for (let i = 0; i < 3; i++) ajustar(l.dono, { produto_id: id.ajustado!, motivo: 'perda', quantidade: -10, obs: 'Quebrou' });
   l.bd.exec('UPDATE produtos SET estoque = -1000 WHERE id = ?', id.negativo!);
   const r = conf.analisarRisco(l.bd);
   assert.deepEqual(r.devidos.map((x) => [nomes.find((n) => id[n] === x.id), x.motivo]), [['deu', 'diferenca'], ['negativo', 'negativo'], ['ajustado', 'ajustes'], ['velho', 'tempo'], ['nunca', 'nunca']].sort((a, b) => r.devidos.findIndex((x) => x.id === id[a[0]!]) - r.devidos.findIndex((x) => x.id === id[b[0]!])));

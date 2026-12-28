@@ -4,6 +4,7 @@ import type { Banco } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { exigirCaixa, lancar } from './caixa.ts';
+import { conferirPix, usarPix } from './pix.ts';
 
 /** Títulos em aberto do cliente, do mais antigo ao mais novo, com multa e juros de hoje. */
 export function titulosAbertos(bd: Banco, cliente_id: number) {
@@ -46,11 +47,12 @@ export function verificarCredito(c: Contexto, cliente_id: number, valor: number)
  * Recebe um valor e quita as contas da mais antiga para a mais nova (ou só as escolhidas).
  * Em cada conta, paga primeiro os juros e depois o principal.
  */
-export function receber(c: Contexto, d: { cliente_id: number; valor: number; forma: Forma; dispensar_juros?: boolean; titulos?: number[] }) {
+export function receber(c: Contexto, d: { cliente_id: number; valor: number; forma: Forma; dispensar_juros?: boolean; titulos?: number[]; pix_id?: number | null }) {
   c.exigir('clientes.receber');
   if (d.forma === 'prazo' || d.forma === 'vale') throw new Erro('Escolha uma forma de pagamento à vista.');
   if (d.valor <= 0) throw new Erro('Informe o valor recebido.');
   if (d.dispensar_juros) c.exigir('clientes.perdoar_juros');
+  conferirPix(c, [d]);
   const cx = exigirCaixa(c);
   return c.bd.transacao(() => {
     let ts = titulosAbertos(c.bd, d.cliente_id);
@@ -69,6 +71,7 @@ export function receber(c: Contexto, d: { cliente_id: number; valor: number; for
       baixar(c, t.id, { principal, juros, forma: d.forma, caixa_id: cx.id, recebimento_id: rid });
     }
     lancar(c, cx.id, 'recebimento', d.forma, d.valor, { tipo: 'recebimento', id: rid });
+    if (d.forma === 'pix') usarPix(c, d, { recebimento_id: rid });
     const saldo = situacao(c.bd, d.cliente_id).devendo;
     c.bd.atualizar('recebimentos', rid, { saldo_depois: saldo });
     if (d.dispensar_juros) c.auditar('fiado.juros_dispensados', 'cliente', d.cliente_id, { valor: d.valor });

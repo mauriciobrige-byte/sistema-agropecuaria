@@ -1,4 +1,6 @@
+import { reais } from '../../shared/numeros.ts';
 import type { Linha } from '../banco.ts';
+import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
 
 export const caixaAberto = (c: Contexto) => c.bd.um('SELECT * FROM caixas WHERE usuario_id = ? AND fechado_em IS NULL', c.dono_caixa);
@@ -42,6 +44,8 @@ export function movimentar(c: Contexto, tipo: 'sangria' | 'suprimento', valor: n
   if (valor <= 0) throw new Erro('Informe um valor maior que zero.');
   if (!obs.trim()) throw new Erro('Diga o motivo, para a conferência do caixa.');
   const cx = exigirCaixa(c);
+  const limite = lerConfig(c.bd).seguranca.sangria_limite;
+  if (tipo === 'sangria' && limite && valor > limite) c.exigirOutraPessoa('caixa.sangria', `Sangria acima de ${reais(limite)} precisa que outra pessoa confira o dinheiro e libere.`);
   if (tipo === 'sangria') exigirDinheiro(c, cx.id, valor);
   c.bd.transacao(() => {
     lancar(c, cx.id, tipo, 'dinheiro', tipo === 'sangria' ? -valor : valor, { obs });

@@ -17,7 +17,17 @@ export const CONFIG_PADRAO = {
     emitir_nfce_auto: false, serie_nfce: '1', serie_nfe: '1', enviar_ibscbs: false, informacoes: '',
   },
   boletos: { provedor: 'simulado' as 'simulado' | 'asaas', ambiente: 'homologacao' as 'homologacao' | 'producao', token: '', avisar_cliente: false },
+  /** manual: o caixa confere no aplicativo do banco. asaas: o sistema espera o dinheiro cair. teste: só na loja fictícia. */
+  pix: { modo: 'manual' as 'manual' | 'asaas' | 'teste' },
+  /** Pasta fora do banco de dados, como a do Google Drive, que recebe uma cópia do sistema. */
+  copia: { pasta: '' },
+  /** Valores a partir dos quais uma pessoa só não basta. Zero desliga. */
+  seguranca: { ajuste_limite: 20_000, sangria_limite: 50_000, quebra_alerta: 1_000 },
 };
+/** Anotações do próprio sistema, fora das telas de configuração. */
+export const lerNota = <T>(bd: Banco, chave: string): T | null => { const v = bd.valor<string | undefined>('SELECT valor FROM config WHERE chave = ?', chave); return v ? JSON.parse(v) : null; };
+export const gravarNota = (bd: Banco, chave: string, valor: unknown) => { bd.exec('INSERT INTO config (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor', chave, JSON.stringify(valor)); };
+
 export type Config = typeof CONFIG_PADRAO;
 export type SecaoConfig = keyof Config;
 

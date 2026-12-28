@@ -261,3 +261,19 @@ body:has(.veu) .flutua .espera { display: none; }
 @media (max-width: 700px) { .relato th, .relato td { padding-left: 7px; padding-right: 7px; font-size: 13.5px; } .relato th:first-child, .relato td:first-child { padding-left: 14px; } .relato th:last-child, .relato td:last-child { padding-right: 14px; } }
 @media (prefers-reduced-motion: reduce) { .flutua > * { animation: none !important; } }
 @media print { .flutua { display: none !important; } }
+
+/* Pix que se confirma sozinho */
+.pix-pago { display: grid; justify-items: center; gap: 4px; padding: 26px; border-radius: 14px; background: var(--verde-claro); color: var(--verde2); } .pix-pago b { font-size: 22px; } .pix-pago .num { font-size: 26px; font-weight: 750; }
+.pix-espera { display: inline-flex; align-items: center; gap: 9px; font-weight: 650; } .pix-espera i { width: 11px; height: 11px; border-radius: 50%; background: var(--sol2); animation: pisca 1.3s ease-in-out infinite; }
+@keyframes pisca { 50% { opacity: .25; } } @media (prefers-reduced-motion: reduce) { .pix-espera i { animation: none; } }
+.passos { display: grid; gap: 12px; padding-left: 22px; }
+/* No celular, a tabela vira cartões */
+@media screen and (max-width: 700px) {
+  .cartoes { overflow: visible; } .cartoes table, .cartoes tbody, .cartoes tfoot, .cartoes tr { display: block; } .cartoes thead { display: none; }
+  .cartoes tbody tr { padding: 10px 16px; border-bottom: 1px solid var(--linha); }
+  .cartoes tbody td { display: flex; justify-content: flex-end; align-items: baseline; flex-wrap: wrap; gap: 0 5px; padding: 3px 0 !important; border: 0; font-size: 15px !important; text-align: right; white-space: normal; overflow-wrap: anywhere; }
+  .cartoes tbody td::before { content: attr(data-rotulo); margin-right: auto; padding-right: 10px; color: var(--tinta2); font-size: 13.5px; font-weight: 400; text-align: left; } .cartoes tbody td[data-rotulo='']::before { content: none; }
+  .cartoes tbody td > div { flex-basis: 100%; } .cartoes tbody td[data-vazia] { display: none; }
+  .cartoes tfoot tr { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 10px 16px; } .cartoes tfoot td { display: block; padding: 0 !important; border: 0; } .cartoes tfoot td:empty { display: none; }
+  .cartoes table:not(:has(thead)) tbody tr { display: flex; justify-content: space-between; gap: 14px; } .cartoes table:not(:has(thead)) tbody td { display: block; } .cartoes table:not(:has(thead)) tbody td:first-child { text-align: left; }
+}

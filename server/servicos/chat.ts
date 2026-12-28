@@ -1,6 +1,6 @@
 import type { Linha } from '../banco.ts';
 import { montarUsuario, SQL_USUARIO } from '../autenticacao.ts';
-import { agora, type Contexto, Erro, naoAchou, type Usuario } from '../nucleo.ts';
+import { agora, hoje, type Contexto, Erro, naoAchou, type Usuario } from '../nucleo.ts';
 
 /**
  * Cada vendedor tem uma conversa com o caixa. Do lado do caixa, quem aceita vendas vê todas e qualquer um responde:
@@ -19,10 +19,13 @@ function conversa(c: Contexto, vendedor_id: number | null | undefined) {
   return { lado, vendedor_id: vendedor_id as number };
 }
 
+/** Vendas que ficaram sem aceite de um dia para o outro. */
+export const esquecidas = (c: Contexto, lado: Lado = ladoDe(c.usuario)) => lado ? c.bd.valor(`SELECT COUNT(*) FROM vendas WHERE status IN ('aguardando'${lado === 'vendedor' ? `,'recusada'` : ''}) AND criado_em < ? ${lado === 'vendedor' ? `AND vendedor_id = ${c.usuario.id}` : ''}`, hoje()) : 0;
+
 /** O que pede atenção agora: mensagens sem resposta e vendas esperando o caixa. A tela consulta de poucos em poucos segundos. */
 export function avisos(c: Contexto) {
   const lado = ladoDe(c.usuario);
-  if (!lado) return { lado, destaque: false, pendentes: [], a_aceitar: 0, voltaram: 0 };
+  if (!lado) return { lado, destaque: false, pendentes: [], a_aceitar: 0, voltaram: 0, esquecidas: 0 };
   const pendentes = c.bd.todos(`SELECT m.vendedor_id, v.nome AS vendedor, COUNT(*) AS n, MAX(m.id) AS ultima FROM mensagens m JOIN usuarios v ON v.id = m.vendedor_id WHERE m.respondida = 0 AND m.do_caixa = ? AND v.ativo = 1 ${lado === 'vendedor' ? `AND m.vendedor_id = ${c.usuario.id}` : ''} GROUP BY m.vendedor_id ORDER BY ultima`, daVez(lado))
     .map((p) => ({ ...p, ...c.bd.um('SELECT m.texto, m.quando, m.venda_id, (SELECT status FROM vendas WHERE id = m.venda_id) AS venda_status, a.nome AS autor FROM mensagens m JOIN usuarios a ON a.id = m.autor_id WHERE m.id = ?', p.ultima) })) as Linha[];
   // Quem está com o caixa aberto é avisado em destaque; o dono, na sala dele, só vê o contador. Sem caixa aberto, avisa todos deste lado.
@@ -31,6 +34,7 @@ export function avisos(c: Contexto) {
     lado, destaque: !abertos.length || abertos.includes(c.usuario.id), pendentes,
     a_aceitar: lado === 'caixa' ? c.bd.valor(`SELECT COUNT(*) FROM vendas WHERE status = 'aguardando'`) : 0,
     voltaram: lado === 'vendedor' ? c.bd.valor(`SELECT COUNT(*) FROM vendas WHERE status = 'recusada' AND vendedor_id = ?`, c.usuario.id) : 0,
+    esquecidas: esquecidas(c, lado),
   };
 }
 

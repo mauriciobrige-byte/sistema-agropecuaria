@@ -112,10 +112,13 @@ export function Aceites() {
   const q = useDados<any[]>('/aceites', { cada: 5000 });
   const cx = useDados<any>('/caixa');
   const [rec, setRec] = useState<any>(null);
+  const deOutroDia = (v: any) => v.criado_em.slice(0, 10) < hojeIso();
+  const esquecidas = q.data?.filter(deOutroDia).length ?? 0;
   return (
     <Pagina titulo={caixa ? 'Vendas para aceitar' : 'Suas vendas no caixa'} sub={caixa ? 'A venda só entra no sistema depois que você receber e aceitar.' : 'Aqui ficam as vendas que o caixa ainda não aceitou e as que voltaram para corrigir.'} acoes={<Link className="bt pri" to="/vender"><ShoppingCart size={17} />Nova venda</Link>}>
       {caixa && cx.data && !cx.data.aberto && <Faixa tipo="alerta">Seu caixa está fechado. <Link to="/caixas">Abra o caixa</Link> para aceitar as vendas.</Faixa>}
-      <Estado q={q}>{q.data?.length ? <div className="grade dois">{q.data.map((v) => <section key={v.id} className="cartao dentro pilha p">
+      {!!esquecidas && <Faixa tipo="ruim">{esquecidas === 1 ? '1 venda ficou' : `${esquecidas} vendas ficaram`} sem aceite de outro dia. A mercadoria não está mais separada. {caixa ? 'Receba, recuse ou cancele cada uma.' : 'Reenvie ao caixa ou desista da venda.'}</Faixa>}
+      <Estado q={q}>{q.data?.length ? <div className="grade dois">{q.data.map((v) => <section key={v.id} className="cartao dentro pilha p">{deOutroDia(v) && <div><span className="selo ruim">Esquecida desde {dataHoraBr(v.criado_em).slice(0, 10)}</span></div>}
         <div className="linha entre"><b>Venda {v.id}{v.cliente && `, ${v.cliente}`}</b>{caixa ? <span className="fraco num">{dataHoraBr(v.criado_em)}</span> : <Selo s={v.status} />}</div>
         <div className="linha entre"><span>{caixa ? <>Vendedor: <b>{v.vendedor}</b></> : dataHoraBr(v.criado_em)}</span><b className="num" style={{ fontSize: 24 }}>{reais(v.total)}</b></div>
         <div className="fraco mini">{v.itens}</div>

@@ -71,7 +71,8 @@ export const paraJuntar = (bd: Banco, ids: number[]) => {
 
 const CANCELA = Symbol();
 /** Junta os cadastros em um só. Com `simular`, faz tudo, conta o resultado e desfaz. */
-export function juntar(c: Contexto, d: Juncao, simular: boolean) {
+export const juntar = (c: Contexto, d: Juncao, simular: boolean) => c.bd.destravar(() => juntarTudo(c, d, simular));
+function juntarTudo(c: Contexto, d: Juncao, simular: boolean) {
   c.exigir('produtos.editar');
   if (!simular) c.exigir('estoque.ajustar', 'Juntar cadastros muda o estoque dos produtos.');
   let r!: ReturnType<typeof executar>;

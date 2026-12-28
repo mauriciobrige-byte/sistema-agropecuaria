@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { cnpjValido, limpaDoc, UFS } from '../../shared/documentos.ts';
 import type { Rotas } from '../app.ts';
 import { filtroBusca } from '../banco.ts';
-import { gravarConfig, lerConfig, type SecaoConfig } from '../config.ts';
+import { gravarConfig, lerConfig, lerNota, type SecaoConfig } from '../config.ts';
 import { agora, Erro, hoje } from '../nucleo.ts';
+import { validarPasta } from '../servicos/copia.ts';
 import { curto, periodo, pos } from './comum.ts';
 
 const pct = pos.max(10_000);
@@ -17,13 +18,16 @@ const SECOES = {
   estoque: z.object({ alerta_validade_dias: pos.min(1).max(730), atualizar_preco_na_compra: z.boolean(), conferencia_por_dia: pos.max(200), conferencia_a: dias, conferencia_b: dias, conferencia_c: dias, conferencia_valor: pos.min(1), conferencia_pct: pct.min(1) }),
   fiscal: z.object({ provedor: z.enum(['simulado', 'focus']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(200), emitir_nfce_auto: z.boolean(), serie_nfce: curto, serie_nfe: curto, enviar_ibscbs: z.boolean(), informacoes: z.string().max(1000) }),
   boletos: z.object({ provedor: z.enum(['simulado', 'asaas']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(400), avisar_cliente: z.boolean() }),
+  pix: z.object({ modo: z.enum(['manual', 'asaas', 'teste']) }),
+  copia: z.object({ pasta: z.string().max(400) }),
+  seguranca: z.object({ ajuste_limite: pos, sangria_limite: pos, quebra_alerta: pos }),
 } as const;
 
 export function rotasGestao({ bd, rota }: Rotas) {
   rota('GET', '/config', 'config.gerir', () => {
     const c = lerConfig(bd);
     // Os tokens nunca voltam para a tela: só informa se existem.
-    return { ...c, fiscal: { ...c.fiscal, token: '', tem_token: !!c.fiscal.token }, boletos: { ...c.boletos, token: '', tem_token: !!c.boletos.token } };
+    return { ...c, ficticia: !!lerNota(bd, 'loja_ficticia'), fiscal: { ...c.fiscal, token: '', tem_token: !!c.fiscal.token }, boletos: { ...c.boletos, token: '', tem_token: !!c.boletos.token } };
   });
   rota('PUT', '/config/:secao', 'config.gerir', ({ c, p, corpo }) => {
     const s = p.secao as SecaoConfig;
@@ -32,6 +36,12 @@ export function rotasGestao({ bd, rota }: Rotas) {
     if (s === 'empresa') {
       if (v.cnpj && !cnpjValido(v.cnpj)) throw new Erro('CNPJ inválido.');
       v.cnpj = limpaDoc(v.cnpj);
+    }
+    if (s === 'pix' && v.modo === 'asaas' && !lerConfig(bd).boletos.token) throw new Erro('Primeiro salve a chave de API do Asaas na aba Boletos.');
+    if (s === 'pix' && v.modo === 'teste' && !lerNota(bd, 'loja_ficticia')) throw new Erro('O Pix de teste só existe na loja fictícia.');
+    if (s === 'copia') {
+      c.exigir('config.backup');
+      v.pasta = validarPasta(bd, v.pasta);
     }
     if (s === 'fiscal') {
       v.token ||= lerConfig(bd).fiscal.token;
@@ -48,7 +58,7 @@ export function rotasGestao({ bd, rota }: Rotas) {
       if (v.provedor === 'asaas') bd.exec(`UPDATE boletos SET status = 'cancelado', cancelado_em = ?, mensagem = 'Era um boleto de teste.' WHERE provedor = 'simulado' AND status IN ('pendente','registrado','recusado','cancelando')`, agora());
     }
     gravarConfig(bd, s, v);
-    c.auditar('config.salvar', undefined, null, { secao: s, ...(s === 'fiscal' || s === 'boletos' ? { provedor: v.provedor, ambiente: v.ambiente } : {}) });
+    c.auditar('config.salvar', undefined, null, { secao: s, ...(['pix', 'copia', 'seguranca'].includes(s) ? v : {}), ...(s === 'fiscal' || s === 'boletos' ? { provedor: v.provedor, ambiente: v.ambiente } : {}) });
   }, z.record(z.string(), z.any()));
 
   rota('GET', '/auditoria', 'auditoria.ver', ({ q }) => {

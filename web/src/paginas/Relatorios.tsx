@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { dataBr, dataHoraBr, pct, qtd, reais, reaisCusto } from '../../../shared/numeros.ts';
 import { nomeForma } from '../../../shared/regras.ts';
-import { Estado, Faixa, Pagina, Periodo, periodoPadrao, useDados, Vazio } from '../componentes/base.tsx';
+import { Estado, Faixa, Pagina, Periodo, periodoPadrao, Tabela, useDados, Vazio } from '../componentes/base.tsx';
 import { baixarArquivo, consulta, paraCsv } from '../lib/api.ts';
 
 const Destaque = ({ para, icone, nome, dica }: { para: string; icone: React.ReactNode; nome: string; dica: string }) => <Link to={para} className="cartao dentro linha fixa" style={{ textDecoration: 'none', color: 'inherit' }}>{icone}<span className="cresce"><b>{nome}</b><div className="mini fraco">{dica}</div></span><ChevronRight size={17} color="var(--tinta3)" /></Link>;
@@ -25,7 +25,7 @@ const planilha = (c: Col, l: any) => { const v = l[c.chave]; if (v === null || v
 export function Relatorio({ fixo }: { fixo?: string }) {
   const { nome } = useParams();
   const id = fixo ?? nome!;
-  const [p, setP] = useState(periodoPadrao(id === 'cancelamentos' ? 'hoje' : 'mes'));
+  const [p, setP] = useState(periodoPadrao(id === 'cancelamentos' || id.startsWith('alteracoes_') ? 'hoje' : 'mes'));
   const q = useDados<any>(`/relatorios/${id}${consulta(p)}`);
   const d = q.data?.id === id ? q.data : null;
   const dir = (c: Col) => (['texto', 'data', 'venda', 'formas'].includes(c.tipo) ? '' : 'dir num');
@@ -33,7 +33,7 @@ export function Relatorio({ fixo }: { fixo?: string }) {
     <Pagina titulo={d?.nome ?? 'Relatório'} sub={d?.descricao} acoes={d && <span className="linha nao-imprime"><button className="bt" onClick={() => window.print()}><Printer size={16} />Imprimir</button><button className="bt" onClick={() => baixarArquivo(`${id}-${p.de}-${p.ate}.csv`, paraCsv([d.colunas.map((c: Col) => c.titulo), ...d.linhas.map((l: any) => d.colunas.map((c: Col) => planilha(c, l)))]))}><Download size={16} />Abrir no Excel</button></span>}>
       {d?.periodo !== false && <div className="nao-imprime"><Periodo valor={p} aoMudar={setP} /></div>}
       {id === 'controlados' && <Faixa>Reúne o que a loja precisa mostrar em uma fiscalização: lote, saldo, receita e comprador. O envio oficial ao MAPA (SIPEAGRO) continua sendo feito pelo responsável técnico.</Faixa>}
-      <Estado q={q}>{d && <section className="cartao rolagem">{d.linhas.length ? <table><thead><tr>{d.colunas.map((c: Col) => <th key={c.chave} className={dir(c)}>{c.titulo}</th>)}</tr></thead><tbody>{d.linhas.map((l: any, i: number) => <tr key={i}>{d.colunas.map((c: Col) => <td key={c.chave} className={dir(c)}>{mostrar(c, l)}</td>)}</tr>)}</tbody>{d.colunas.some((c: Col) => c.soma) && <tfoot><tr>{d.colunas.map((c: Col, i: number) => <td key={c.chave} className={dir(c)}>{c.soma ? mostrar(c, { [c.chave]: d.linhas.reduce((s: number, l: any) => s + (l[c.chave] ?? 0), 0) }) : i === 0 ? 'Total' : ''}</td>)}</tr></tfoot>}</table> : <Vazio>Nada para mostrar neste período.</Vazio>}</section>}</Estado>
+      <Estado q={q}>{d && <section className="cartao">{d.linhas.length ? <Tabela><table><thead><tr>{d.colunas.map((c: Col) => <th key={c.chave} className={dir(c)}>{c.titulo}</th>)}</tr></thead><tbody>{d.linhas.map((l: any, i: number) => <tr key={i}>{d.colunas.map((c: Col) => <td key={c.chave} className={dir(c)}>{mostrar(c, l)}</td>)}</tr>)}</tbody>{d.colunas.some((c: Col) => c.soma) && <tfoot><tr>{d.colunas.map((c: Col, i: number) => <td key={c.chave} className={dir(c)}>{c.soma ? mostrar(c, { [c.chave]: d.linhas.reduce((s: number, l: any) => s + (l[c.chave] ?? 0), 0) }) : i === 0 ? 'Total' : ''}</td>)}</tr></tfoot>}</table></Tabela> : <Vazio>Nada para mostrar neste período.</Vazio>}</section>}</Estado>
     </Pagina>
   );
 }

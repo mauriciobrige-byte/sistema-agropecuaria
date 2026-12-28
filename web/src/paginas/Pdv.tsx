@@ -10,9 +10,10 @@ import { api, imprimir, pegar, usarPasse } from '../lib/api.ts';
 import { type Eu, SessaoCtx, usePode, useSessao } from '../lib/sessao.tsx';
 import { GerarBoletos } from './Boletos.tsx';
 import { BotaoChat } from '../componentes/chat.tsx';
+import { PixAutomatico } from '../componentes/pix.tsx';
 import { FormCliente } from './Clientes.tsx';
 
-type Prod = { id: number; nome: string; codigo: string; unidade: string; preco: number; preco_atacado: number | null; qtd_atacado: number | null; estoque: number; disponivel: number; controla_estoque: number; fracionado: number; exige_receita: TipoReceita; promocao: Promocao | null; carencia: string | null; indicacao: string | null; local: string | null; proximo_lote: { lote: string; validade: string | null } | null; embalagens?: Embalagem[] };
+type Prod = { id: number; nome: string; codigo: string; unidade: string; preco: number; preco_atacado: number | null; qtd_atacado: number | null; estoque: number; disponivel: number; reservado: number; controla_estoque: number; fracionado: number; exige_receita: TipoReceita; promocao: Promocao | null; carencia: string | null; indicacao: string | null; local: string | null; proximo_lote: { lote: string; validade: string | null } | null; embalagens?: Embalagem[] };
 /** `quantidade` e `preco` são da embalagem escolhida (`e`), ou da unidade do produto quando vai solto. */
 type Item = { chave: string; p: Prod; e?: Embalagem | null; quantidade: number; preco: number | null };
 type Cli = { id: number; nome: string; doc?: string | null; telefone?: string | null; /** Sem permissão para ver o fiado, estes três não chegam. */ limite?: number; devendo?: number; vencido?: number; bloqueado: number; credito: number; prazo_dias: number; propriedade?: string | null; autorizados?: string | null };
@@ -110,7 +111,9 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
   const partes = /^\s*([\d.,]+)\s*[*x]\s*(.*)$/i.exec(termo);
   const mult = partes ? lerQtd(partes[1]) : null;
   const busca = partes ? partes[2]! : termo;
-  const q = useDados<{ exato: boolean; quantidade?: number; embalagem_id?: number; itens: Prod[] }>(`/produtos/busca?q=${encodeURIComponent(busca.trim())}`);
+  // A mercadoria separada para esta própria venda conta como disponível.
+  const doPedido = c.pedido ? `&pedido=${c.pedido.id}` : '';
+  const q = useDados<{ exato: boolean; quantidade?: number; embalagem_id?: number; itens: Prod[] }>(`/produtos/busca?q=${encodeURIComponent(busca.trim())}${doPedido}`);
   const cx = useDados<{ aberto: any }>('/caixa');
   /** Quem não é caixa envia a venda; ela só vale quando o caixa aceita. */
   const envia = eu.config.vendas.aceite_caixa && !pode('vendas.aceitar');
@@ -144,7 +147,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
     if (!b) return;
     try {
       // Leitor de código de barras é mais rápido que a busca da tela: consulta na hora.
-      const r = b === busca.trim() && q.data && !q.isPlaceholderData ? q.data : await qc.fetchQuery({ queryKey: [`/produtos/busca?q=${encodeURIComponent(b)}`], queryFn: () => pegar(`/produtos/busca?q=${encodeURIComponent(b)}`), staleTime: 0 });
+      const r = b === busca.trim() && q.data && !q.isPlaceholderData ? q.data : await qc.fetchQuery({ queryKey: [`/produtos/busca?q=${encodeURIComponent(b)}${doPedido}`], queryFn: () => pegar(`/produtos/busca?q=${encodeURIComponent(b)}${doPedido}`), staleTime: 0 });
       const o = opcoesDe(r, b)[sel];
       if (!o) return avisarErro(`Nenhum produto encontrado para “${b}”.`);
       escolher(o, r.quantidade ?? n);
@@ -207,7 +210,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
         const itens: Item[] = [];
         const rs: Record<string, any> = {};
         for (const [n, i] of v.itens.entries()) {
-          const p = (await pegar(`/produtos/busca?q=${encodeURIComponent(i.codigo)}`)).itens.find((x: Prod) => x.id === i.produto_id);
+          const p = (await pegar(`/produtos/busca?q=${encodeURIComponent(i.codigo)}${ped ? `&pedido=${v.id}` : ''}`)).itens.find((x: Prod) => x.id === i.produto_id);
           if (!p) { avisarErro(`${i.nome} não está mais disponível.`); continue; }
           // No orçamento vale o preço combinado; ao repetir, vale o preço de hoje.
           const e: Embalagem | null = i.embalagem_id ? p.embalagens.find((x: Embalagem) => x.id === i.embalagem_id && x.fator === i.emb_fator) ?? null : null;
@@ -340,7 +343,7 @@ function Achado({ p, e, on, aoClicar }: Opcao & { on: boolean; aoClicar: () => v
       <span className="forte">{p.nome}{e && <span className="selo info" style={{ marginLeft: 8 }}>{e.nome}</span>}</span><span className="preco num dir">{reais(a.preco)}<span className="fraco mini"> /{e?.unidade ?? p.unidade}</span></span>
       <span className="linha mini fraco" style={{ gap: 6 }}><span>Cód. {p.codigo}</span>{p.local && <span>· {p.local}</span>}{l?.validade && <span>· vence {l.validade.slice(5, 7)}/{l.validade.slice(0, 4)}</span>}
         {p.exige_receita !== 'nao' && <span className="selo alerta">{RECEITAS[p.exige_receita]}</span>}{a.motivo === 'promocao' && <span className="selo bom">Promoção, era {reais(e ? e.preco ?? Math.round((p.preco * e.fator) / 1000) : p.preco)}</span>}{e && <span className="num">· {reais(Math.round((a.preco * 1000) / e.fator))} por {p.unidade}</span>}{!e && p.preco_atacado && p.qtd_atacado && <span className="selo">{reais(p.preco_atacado)} a partir de {qtd(p.qtd_atacado)}</span>}{p.carencia && <span>· Carência: {p.carencia}</span>}</span>
-      <span className="mini num dir">{p.controla_estoque ? (e ? cheias > 0 : p.disponivel > 0) ? <span className="fraco">{e ? `${cheias} ${e.unidade}` : `${qtd(p.disponivel)} ${p.unidade}`} em estoque</span> : <span className="ruim forte">Sem estoque</span> : ''}</span>
+      <span className="mini num dir">{p.controla_estoque ? (e ? cheias > 0 : p.disponivel > 0) ? <span className="fraco">{e ? `${cheias} ${e.unidade}` : `${qtd(p.disponivel)} ${p.unidade}`} em estoque</span> : <span className="ruim forte">{p.reservado > 0 ? 'Tudo separado para outra venda' : 'Sem estoque'}</span> : ''}{!e && p.reservado > 0 && p.disponivel > 0 && <span className="fraco">, {qtd(p.reservado)} separado</span>}</span>
     </button>
   );
 }
@@ -463,7 +466,7 @@ const OPCOES: { forma: Forma; icone: ReactNode; tecla: string }[] = [
   { forma: 'dinheiro', icone: <Banknote size={20} />, tecla: '1' }, { forma: 'pix', icone: <QrCode size={20} />, tecla: '2' }, { forma: 'debito', icone: <CreditCard size={20} />, tecla: '3' },
   { forma: 'credito', icone: <CreditCard size={20} />, tecla: '4' }, { forma: 'prazo', icone: <HandCoins size={20} />, tecla: '5' }, { forma: 'vale', icone: <Tag size={20} />, tecla: '6' },
 ];
-type Pg = { forma: Forma; valor: number; parcelas?: number; vencimentos?: { data: string; valor: number }[] };
+type Pg = { forma: Forma; valor: number; pix_id?: number; parcelas?: number; vencimentos?: { data: string; valor: number }[] };
 
 /** `envia`: quem vende só combina a forma de pagamento; quem recebe é o caixa, que abre com ela já preenchida (`inicial`). */
 function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConcluir, pedirCliente }: { envia: boolean; inicial?: Pg[]; total: number; cliente: Cli | null; pedido: () => object; chave: string; aoFechar: () => void; aoConcluir: (r: { id: number; troco: number; nota: any; aviso: string | null; prazo: boolean; aguardando?: boolean }) => void; pedirCliente: () => void }) {
@@ -485,20 +488,24 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
   const v = envia ? Math.min(valor ?? falta, falta) : valor ?? falta;
   const troco = !envia && forma === 'dinheiro' ? Math.max(0, v - falta) : 0;
   const datas = useMemo(() => { const p = ratear(Math.min(v, falta), Array(parcelas).fill(1)); return p.map((x, i) => ({ data: somaMeses(venc, i), valor: x })); }, [v, falta, parcelas, venc]);
-  const pix = useDados<{ codigo: string; imagem: string }>(!envia && forma === 'pix' && falta > 0 && v > 0 ? `/pix?valor=${v}&txid=V${chave.replace(/-/g, '').slice(0, 20)}` : null, { manter: false });
+  const auto = eu.config.pix_automatico && !envia;
+  /** Pix que o banco já confirmou, para este valor. */
+  const [caiu, setCaiu] = useState<{ id: number; valor: number } | null>(null);
+  const pixId = auto && forma === 'pix' && caiu?.valor === v ? caiu.id : undefined;
+  const pix = useDados<{ codigo: string; imagem: string }>(!auto && !envia && forma === 'pix' && falta > 0 && v > 0 ? `/pix?valor=${v}&txid=V${chave.replace(/-/g, '').slice(0, 20)}` : null, { manter: false });
   const precisaCliente = (forma === 'prazo' || forma === 'vale') && !cliente;
-  const linha = (): Pg => ({ forma, valor: v, ...(forma === 'prazo' ? { vencimentos: datas } : forma === 'credito' ? { parcelas } : {}) });
+  const linha = (pix_id = pixId): Pg => ({ forma, valor: v, ...(forma === 'prazo' ? { vencimentos: datas } : forma === 'credito' ? { parcelas } : forma === 'pix' && pix_id ? { pix_id } : {}) });
 
   const mandar = async (lista: Pg[]) => {
     setIndo(true);
     try { aoConcluir({ ...(await api('POST', '/vendas', { ...pedido(), pagamentos: lista })), troco: 0, prazo: false }); } catch (e) { avisarErro(e); } finally { setIndo(false); }
   };
-  async function concluir() {
+  async function concluir(pix_id?: number) {
     if (precisaCliente) return pedirCliente();
     if (v <= 0 && falta > 0) return avisarErro('Informe o valor.');
-    const lista = falta > 0 ? [...pags, linha()] : pags;
+    const lista = falta > 0 ? [...pags, linha(pix_id)] : pags;
     const soma = lista.reduce((s, p) => s + p.valor, 0);
-    if (soma < total) { setPags(lista); setValor(null); setParcelas(1); setForma('pix'); return; } // pagamento em mais de uma forma
+    if (soma < total) { setPags(lista); setValor(null); setCaiu(null); setParcelas(1); setForma(forma === 'pix' ? 'dinheiro' : 'pix'); return; } // pagamento em mais de uma forma
     if (envia) return mandar(lista);
     setIndo(true);
     try {
@@ -506,9 +513,11 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
       aoConcluir({ ...r, troco: soma - total, prazo: lista.some((p) => p.forma === 'prazo') });
     } catch (e) { avisarErro(e); } finally { setIndo(false); }
   }
-  const trocar = (f: Forma) => { setForma(f); setValor(null); setParcelas(1); };
+  /** Enter não pula a espera: só o botão próprio conclui sem o banco confirmar. */
+  const esperaPix = auto && forma === 'pix' && falta > 0 && !pixId;
+  const trocar = (f: Forma) => { setCaiu(null); setForma(f); setValor(null); setParcelas(1); };
   return (
-    <JanelaForm titulo={<>{envia ? 'Como vai pagar' : 'Receber'} <span className="num">{reais(total)}</span></>} extra={envia && <button type="button" className="bt" disabled={indo} onClick={() => void mandar([])}>O caixa combina</button>} tam="g" aoFechar={aoFechar} gravando={indo} aoGravar={() => void concluir()} botao={precisaCliente ? 'Escolher cliente' : falta - v > 0 ? `Lançar ${reais(v)} e continuar` : envia ? 'Enviar para o caixa' : inicial ? 'Receber e aceitar' : 'Concluir venda'}>
+    <JanelaForm titulo={<>{envia ? 'Como vai pagar' : 'Receber'} <span className="num">{reais(total)}</span></>} extra={envia ? <button type="button" className="bt" disabled={indo} onClick={() => void mandar([])}>O caixa combina</button> : esperaPix && <button type="button" className="bt leve" disabled={indo} onClick={() => void concluir()}>Concluir sem a confirmação</button>} tam="g" aoFechar={aoFechar} gravando={indo} espera={esperaPix && !indo ? 'Esperando o Pix…' : undefined} aoGravar={() => void concluir()} botao={precisaCliente ? 'Escolher cliente' : falta - v > 0 ? `Lançar ${reais(v)} e continuar` : envia ? 'Enviar para o caixa' : inicial ? 'Receber e aceitar' : 'Concluir venda'}>
       <div className="grade dois" onKeyDown={(e) => { const o = OPCOES.find((x) => e.altKey && x.tecla === e.key); if (o) { e.preventDefault(); trocar(o.forma); } }}>
         <div className="pilha">
           {pags.map((p, i) => <div key={i} className="linha entre fixa cartao" style={{ padding: '6px 6px 6px 14px' }}><span className="cresce">{nomeForma(p.forma)}</span><b className="num">{reais(p.valor)}</b><button type="button" className="bt leve p" aria-label="Tirar" onClick={() => setPags(pags.filter((_, k) => k !== i))}><Trash2 size={15} /></button></div>)}
@@ -520,7 +529,8 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
           {falta - v > 0 && <Faixa>Depois deste, ainda faltam <b className="num">{reais(falta - v)}</b>. Você poderá escolher outra forma.</Faixa>}
           {envia && <Faixa>O cliente paga no caixa. A venda só entra no sistema quando o caixa aceitar.</Faixa>}
           {forma === 'dinheiro' && !envia && <div className="cartao dado"><span className="fraco">Troco</span><b className="num" style={{ fontSize: 36 }}>{reais(troco)}</b></div>}
-          {forma === 'pix' && !envia && (pix.error ? <Faixa tipo="alerta">{pix.error.message}</Faixa> : pix.data && <div className="pilha p" style={{ justifyItems: 'center' }}><img src={pix.data.imagem} alt="QR Code do Pix" width={210} height={210} /><button type="button" className="bt p" onClick={() => { void navigator.clipboard?.writeText(pix.data!.codigo).then(() => avisar('Código Pix copiado.')); }}>Copiar código</button><span className="fraco mini" style={{ textAlign: 'center' }}>Confira o recebimento no aplicativo do banco antes de concluir.</span></div>)}
+          {forma === 'pix' && auto && falta > 0 && !precisaCliente && <PixAutomatico key={pags.length} valor={v} chave={`${chave}-${pags.length}`} gerarSozinho={valor === null} aoPago={(id) => { setCaiu({ id, valor: v }); void concluir(id); }} />}
+          {forma === 'pix' && !envia && !auto && (pix.error ? <Faixa tipo="alerta">{pix.error.message}</Faixa> : pix.data && <div className="pilha p" style={{ justifyItems: 'center' }}><img src={pix.data.imagem} alt="QR Code do Pix" width={210} height={210} /><button type="button" className="bt p" onClick={() => { void navigator.clipboard?.writeText(pix.data!.codigo).then(() => avisar('Código Pix copiado.')); }}>Copiar código</button><span className="fraco mini" style={{ textAlign: 'center' }}>Confira o recebimento no aplicativo do banco antes de concluir.</span></div>)}
           {forma === 'credito' && <Campo rotulo="Parcelas no cartão"><Lista valor={parcelas} aoMudar={(x) => setParcelas(Number(x))} opcoes={Array.from({ length: 12 }, (_, i) => [i + 1, i ? `${i + 1}x de ${reais(v / (i + 1))}` : 'À vista'])} /></Campo>}
           {!envia && (forma === 'debito' || forma === 'credito') && <p className="fraco">Passe o cartão na maquininha e conclua depois de aprovado.</p>}
           {forma === 'prazo' && cliente && <>

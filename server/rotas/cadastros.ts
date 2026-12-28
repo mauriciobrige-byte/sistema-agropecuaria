@@ -6,6 +6,7 @@ import { filtroBusca, type Linha, normaliza } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { comEmbalagens, embalagensDe, importarProdutos, proximoCodigo, salvarProduto } from '../servicos/compras.ts';
+import * as estoque from '../servicos/estoque.ts';
 import { entrar } from '../servicos/estoque.ts';
 import { juntar, paraJuntar, parecido, porCodigoAntigo, repetidos } from '../servicos/repetidos.ts';
 import { situacao, veFiado } from '../servicos/fiado.ts';
@@ -22,11 +23,13 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     if (!veFiado(c)) for (const k of ['devendo', 'vencido', ...(c.pode('clientes.limite') ? [] : ['limite', 'prazo_dias'])]) delete l[k];
     return l;
   };
-  const paraVenda = (c: Contexto, p: Linha) => {
+  const paraVenda = (c: Contexto, p: Linha, pedido: number | null = null) => {
+    const separado = estoque.reservado(bd, p.id, pedido);
     const s = p.granel_origem_id ? bd.um('SELECT nome, unidade, estoque FROM produtos WHERE id = ?', p.granel_origem_id) : null;
     return {
       ...semCusto(c, p), promocao: promocaoVigente(bd, p), fechado: s, embalagens: embalagensDe(bd, p.id),
-      disponivel: p.estoque + (s && p.granel_fator ? Math.floor(Math.max(0, s.estoque) / 1000) * p.granel_fator : 0),
+      reservado: separado,
+      disponivel: p.estoque - separado + (s && p.granel_fator ? Math.floor(Math.max(0, s.estoque) / 1000) * p.granel_fator : 0),
       proximo_lote: p.controla_lote ? bd.um('SELECT lote, validade, quantidade FROM lotes WHERE produto_id = ? AND quantidade > 0 AND (validade IS NULL OR validade >= ?) ORDER BY validade IS NULL, validade LIMIT 1', p.id, hoje()) : null,
     };
   };
@@ -34,23 +37,24 @@ export function rotasCadastros({ bd, rota }: Rotas) {
   /** Busca do caixa: código exato, código de barras, etiqueta de balança ou parte do nome. */
   rota('GET', '/produtos/busca', 'produtos.ver', ({ c, q }) => {
     const t = (q.q ?? '').trim();
-    if (!t) return { exato: false, itens: bd.todos('SELECT * FROM produtos WHERE ativo = 1 AND favorito = 1 ORDER BY nome LIMIT 24').map((p) => paraVenda(c, p)) };
+    const ped = Number(q.pedido) || null;
+    if (!t) return { exato: false, itens: bd.todos('SELECT * FROM produtos WHERE ativo = 1 AND favorito = 1 ORDER BY nome LIMIT 24').map((p) => paraVenda(c, p, ped)) };
     const bal = lerEtiquetaBalanca(t, lerConfig(bd).balanca);
     const pb = bal && bd.um('SELECT * FROM produtos WHERE codigo_balanca = ? AND ativo = 1', bal.codigo);
     if (pb) {
       const quantidade = bal.peso ?? (pb.preco ? Math.round((bal.preco! * 1000) / pb.preco) : 0);
-      return { exato: true, quantidade, itens: [paraVenda(c, pb)] };
+      return { exato: true, quantidade, itens: [paraVenda(c, pb, ped)] };
     }
     const velho = bal && porCodigoAntigo(bd, bal.codigo, 'balanca');
-    if (velho) return { exato: true, quantidade: bal.peso !== null ? Math.round((bal.peso * velho.fator) / 1000) : velho.produto.preco ? Math.round((bal.preco! * 1000) / velho.produto.preco) : 0, itens: [paraVenda(c, velho.produto)] };
+    if (velho) return { exato: true, quantidade: bal.peso !== null ? Math.round((bal.peso * velho.fator) / 1000) : velho.produto.preco ? Math.round((bal.preco! * 1000) / velho.produto.preco) : 0, itens: [paraVenda(c, velho.produto, ped)] };
     const ex = bd.um('SELECT * FROM produtos WHERE ativo = 1 AND (ean = ? OR codigo = ?) ORDER BY ean = ? DESC LIMIT 1', t, t, t);
-    if (ex) return { exato: true, itens: [paraVenda(c, ex)] };
+    if (ex) return { exato: true, itens: [paraVenda(c, ex, ped)] };
     const emb = bd.um('SELECT e.id, e.produto_id FROM produto_embalagens e JOIN produtos p ON p.id = e.produto_id WHERE e.ean = ? AND e.ativo = 1 AND p.ativo = 1', t);
-    if (emb) return { exato: true, embalagem_id: emb.id, itens: [paraVenda(c, bd.um('SELECT * FROM produtos WHERE id = ?', emb.produto_id)!)] };
+    if (emb) return { exato: true, embalagem_id: emb.id, itens: [paraVenda(c, bd.um('SELECT * FROM produtos WHERE id = ?', emb.produto_id)!, ped)] };
     const antigo = porCodigoAntigo(bd, t);
-    if (antigo) return { exato: true, embalagem_id: antigo.embalagem_id, itens: [paraVenda(c, antigo.produto)] };
+    if (antigo) return { exato: true, embalagem_id: antigo.embalagem_id, itens: [paraVenda(c, antigo.produto, ped)] };
     const f = filtroBusca('busca', t);
-    return { exato: false, itens: bd.todos(`SELECT * FROM produtos WHERE ativo = 1 AND ${f.sql} ORDER BY favorito DESC, busca LIKE ? DESC, estoque > 0 DESC, nome LIMIT 30`, ...f.args, `${normaliza(t)}%`).map((p) => paraVenda(c, p)) };
+    return { exato: false, itens: bd.todos(`SELECT * FROM produtos WHERE ativo = 1 AND ${f.sql} ORDER BY favorito DESC, busca LIKE ? DESC, estoque > 0 DESC, nome LIMIT 30`, ...f.args, `${normaliza(t)}%`).map((p) => paraVenda(c, p, ped)) };
   });
 
   rota('GET', '/produtos', 'produtos.ver', ({ c, q }) => {

@@ -114,6 +114,31 @@ export class Asaas implements ProvedorBoleto {
     const r = this.traduzir(j);
     return b.linha ? r : this.comLinha(r);
   }
+  /* Pix com valor fixo, para um pagamento só. A chave Pix é a que a loja cadastrou no Asaas. */
+  private async chavePix(): Promise<string> {
+    const { http, j } = await this.chamar('GET', '/pix/addressKeys?status=ACTIVE');
+    const k = http < 300 && j?.data?.find((x: any) => x.status === 'ACTIVE' && x.key);
+    if (!k) throw new Erro('Cadastre uma chave Pix na sua conta do Asaas e tente de novo.', 422, 'PIX');
+    return String(k.key);
+  }
+  async criar(d: { valor: number; ref: string; descricao: string; segundos: number }) {
+    const { http, j } = await this.chamar('POST', '/pix/qrCodes/static', { addressKey: await this.chavePix(), description: d.descricao, value: d.valor / 100, format: 'ALL', expirationSeconds: d.segundos, allowsMultiplePayments: false, externalReference: d.ref });
+    if (http >= 300 || !j?.id || !j?.payload) throw new Erro(`O Asaas não gerou o Pix: ${this.erro(j, http)}`, 422, 'PIX');
+    return { externo: String(j.id), codigo: String(j.payload) };
+  }
+  /** Só RECEIVED quer dizer dinheiro disponível na conta. CONFIRMED e análise de risco ainda podem voltar para quem pagou. */
+  async consultarPix(externo: string) {
+    const { http, j } = await this.chamar('GET', `/payments?pixQrCodeId=${encodeURIComponent(externo)}`);
+    if (http >= 300) throw new SemConexao(this.erro(j, http));
+    const l: any[] = (j?.data ?? []).filter((p: any) => !p.deleted && (p.pixQrCodeId === undefined || p.pixQrCodeId === null || String(p.pixQrCodeId) === externo));
+    const p = l.find((x) => x.status === 'RECEIVED');
+    if (p) return { status: 'pago' as const, pagamento: String(p.id), valor: Math.round(Number(p.value) * 100) };
+    return { status: l.some((x) => ['CONFIRMED', 'AWAITING_RISK_ANALYSIS'].includes(x.status)) ? 'analise' as const : 'aguardando' as const };
+  }
+  async cancelarPix(externo: string) {
+    const { http, j } = await this.chamar('DELETE', `/pix/qrCodes/static/${encodeURIComponent(externo)}`);
+    if (http >= 300 && http !== 404) throw new Erro(this.erro(j, http), 422, 'PIX');
+  }
   async cancelar(b: Linha) {
     const { http, j } = await this.chamar('DELETE', `/payments/${encodeURIComponent(b.externo)}`);
     if (http >= 300 && http !== 404) throw new Erro(`O Asaas não cancelou o boleto: ${this.erro(j, http)}`, 422, 'BOLETO');

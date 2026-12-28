@@ -7,12 +7,13 @@ import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { exigirCaixa, exigirDinheiro, lancar } from './caixa.ts';
 import { avisarVendedor } from './chat.ts';
 import * as estoque from './estoque.ts';
+import { conferirPix, usarPix } from './pix.ts';
 import { baixar, situacao, verificarCredito } from './fiado.ts';
 
 /** Com embalagem, `quantidade` e `preco` são de embalagens. */
 export type ItemVenda = { produto_id: number; embalagem_id?: number | null; quantidade: number; preco?: number | null; receita?: number | null };
 export type Receita = { tipo: string; numero: string; emissao: string; profissional: string; registro: string; uf?: string; art?: string; comprador?: string; comprador_doc?: string; propriedade?: string; alvo?: string; area?: string; obs?: string; retida?: boolean };
-export type Pagamento = { forma: Forma; valor: number; parcelas?: number; vencimentos?: { data: string; valor: number }[]; detalhe?: string };
+export type Pagamento = { forma: Forma; valor: number; parcelas?: number; vencimentos?: { data: string; valor: number }[]; detalhe?: string; /** Pix que o banco já confirmou. */ pix_id?: number | null };
 export type DadosVenda = {
   chave?: string; cliente_id?: number | null; vendedor_id?: number | null; itens: ItemVenda[]; receitas?: Receita[]; desconto?: number; frete?: number;
   pagamentos?: Pagamento[]; obs?: string; retirado_por?: string; doc_nota?: string; orcamento_id?: number | null;
@@ -173,6 +174,7 @@ export function enviarAoCaixa(c: Contexto, d: DadosVenda): number {
     const soma = (d.pagamentos ?? []).reduce((s, p) => s + p.valor, 0);
     if (d.pagamentos?.length && soma !== m.total) throw new Erro('O valor da forma de pagamento não bate com o total.');
     if (d.pagamentos?.some((p) => p.forma === 'prazo' || p.forma === 'vale') && !d.cliente_id) throw new Erro('Identifique o cliente para vender a prazo ou usar crédito.');
+    estoque.respeitarReserva(c, m.itens.map((i) => ({ produto_id: i.p.id, quantidade: i.quantidade })), d.pedido_id ?? null);
     // Faz a saída do estoque e desfaz: assim o vendedor já sabe na hora se falta produto.
     const DESFAZ = Symbol();
     try {
@@ -255,6 +257,9 @@ export function finalizar(c: Contexto, d: DadosVenda) {
     }
     if (vale && situacao(c.bd, d.cliente_id!).credito < vale) throw new Erro('O cliente não tem crédito suficiente.');
 
+    conferirPix(c, pags);
+    estoque.respeitarReserva(c, m.itens.map((i) => ({ produto_id: i.p.id, quantidade: i.quantidade })), d.pedido_id ?? null);
+
     /* Venda, receitas, itens e estoque */
     if (ped) d = { ...d, orcamento_id: null };
     if (d.orcamento_id && c.bd.um('SELECT status FROM vendas WHERE id = ?', d.orcamento_id)?.status !== 'orcamento') throw new Erro('Este orçamento já virou venda ou foi cancelado.');
@@ -295,6 +300,7 @@ export function finalizar(c: Contexto, d: DadosVenda) {
       c.bd.inserir('venda_pagamentos', { venda_id: venda, forma: p.forma, valor: p.valor - t, troco: t, parcelas: Math.max(1, p.parcelas ?? 1), detalhe: p.detalhe });
       lancar(c, cx.id, 'venda', p.forma, p.valor - t, { tipo: 'venda', id: venda });
       if (p.forma === 'prazo') criarParcelas(c, d.cliente_id!, venda, p);
+      if (p.forma === 'pix') usarPix(c, p, { venda_id: venda });
     }
     if (vale) c.bd.exec('UPDATE clientes SET credito = credito - ? WHERE id = ?', vale, d.cliente_id);
     if (c.autorizador) c.auditar('venda.autorizada', 'venda', venda, { total: m.total, desconto: m.desconto });

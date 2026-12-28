@@ -3,7 +3,7 @@ import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router';
 import { dataBr, dataHoraBr, reais, somaDias } from '../../../shared/numeros.ts';
 import { nomeForma } from '../../../shared/regras.ts';
-import { Campo, Estado, Faixa, hojeIso, Janela, JanelaForm, Numero, Pagina, Texto, useDados, useGravar } from '../componentes/base.tsx';
+import { Campo, Estado, Faixa, hojeIso, Janela, JanelaForm, Numero, Pagina, Tabela, Texto, useDados, useGravar } from '../componentes/base.tsx';
 import { imprimir } from '../lib/api.ts';
 
 export const TIPO_MOV: Record<string, string> = { venda: 'Vendas', recebimento: 'Fiado recebido', sangria: 'Sangrias', suprimento: 'Suprimentos', devolucao: 'Devoluções', cancelamento: 'Cancelamentos', pagamento: 'Contas pagas' };
@@ -13,7 +13,7 @@ const Certo = ({ v }: { v: number }) => <span className={v ? 'ruim forte' : 'bom
 const hora = (q: string, dia: boolean) => (dia ? q.slice(11, 16) : dataHoraBr(q));
 
 function Parte({ titulo, vazio, children }: { titulo: string; vazio?: string | false; children: ReactNode }) {
-  return <section className="cartao"><header><h2>{titulo}</h2></header>{vazio ? <p className="fraco" style={{ padding: '12px 18px' }}>{vazio}</p> : <div className="rolagem">{children}</div>}</section>;
+  return <section className="cartao"><header><h2>{titulo}</h2></header>{vazio ? <p className="fraco" style={{ padding: '12px 18px' }}>{vazio}</p> : <Tabela>{children}</Tabela>}</section>;
 }
 
 /** O mesmo relatório serve para a tela e para o papel: um caixa (parcial ou fechado) ou o dia inteiro da loja. */
@@ -55,6 +55,9 @@ export function RelatorioMovimento({ r, papel }: { r: any; papel?: boolean }) {
         {r.trocas.map((t: any, i: number) => <tr key={`t${i}`}><td className="num">{hora(t.quando, mesmoDia)}</td><td>Venda <V id={t.venda_id} /> passou de {t.de} para {t.para}<div className="mini fraco">por {t.usuario}</div></td><td /></tr>)}
       </tbody></table></Parte>}
       {r.banco?.length > 0 && <Parte titulo="Contas pagas e recebidas fora do caixa"><table><tbody>{r.banco.map((b: any, i: number) => <tr key={i}><td>{b.tipo === 'pagar' ? 'Pago' : 'Recebido'}: {b.descricao} {b.parcela}{b.pessoa && <div className="mini fraco">{b.pessoa}</div>}</td><td>{nomeForma(b.forma)}</td><td className="dir num">{b.tipo === 'pagar' ? '−' : ''}{reais(b.valor)}</td></tr>)}</tbody></table></Parte>}
+      {r.alteracoes && ([['estoque', 'Alterações no estoque e nos preços', 'Nenhuma correção, perda ou mudança de preço.'], ['caixa', 'Alterações no caixa', 'Nenhuma sangria, desconto ou mudança fora do comum.']] as const).map(([k, t, vazio]) => <Parte key={k} titulo={t} vazio={!r.alteracoes[k].length && vazio}><table><thead><tr><th>Hora</th><th>O que foi</th><th>{k === 'caixa' ? 'Venda ou caixa' : 'Produto'}</th><th className="dir">Antes</th><th className="dir">Depois</th><th className="dir">Mudança</th><th>Quem</th></tr></thead><tbody>
+        {r.alteracoes[k].map((l: any) => <tr key={l.id}><td className="num">{l.quando.slice(11, 16)}</td><td><b>{l.nome}</b>{l.detalhe && <div className="mini fraco">{l.detalhe}</div>}</td><td>{l.item}</td><td className="dir num">{l.antes}</td><td className="dir num">{l.depois}</td><td className="dir num forte">{l.valor}</td><td>{l.quem}{l.autorizou && <div className="mini fraco">liberado por {l.autorizou}</div>}</td></tr>)}
+      </tbody></table></Parte>)}
       <Parte titulo="Cada lançamento do caixa" vazio={!r.entradas.length && 'Nenhum lançamento.'}><table><thead><tr><th>Hora</th><th>O que foi</th><th>Cliente ou motivo</th><th>Forma</th><th className="dir">Entrou</th><th className="dir">Saiu</th></tr></thead><tbody>
         {r.entradas.map((m: any) => <tr key={m.id}><td className="num">{hora(m.quando, mesmoDia)}</td><td>{UM[m.tipo] ?? m.tipo} {m.ref_tipo === 'venda' && <V id={m.ref_id} />}{m.vendedor && <div className="mini fraco">{m.vendedor}</div>}</td><td>{m.cliente}{m.obs && <div className={m.cliente ? 'mini fraco' : ''}>{m.obs}</div>}</td><td>{nomeForma(m.forma)}</td><td className="dir num">{m.valor > 0 && reais(m.valor)}</td><td className="dir num">{m.valor < 0 && reais(-m.valor)}</td></tr>)}
       </tbody></table></Parte>

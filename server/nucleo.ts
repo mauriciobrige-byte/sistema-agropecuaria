@@ -1,6 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Permissao } from '../shared/permissoes.ts';
 import { nomePermissao } from '../shared/permissoes.ts';
-import type { Banco, Linha } from './banco.ts';
+import { Banco, type Linha } from './banco.ts';
 
 export class Erro extends Error {
   status: number;
@@ -26,6 +27,11 @@ const fmt = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, dateStyle: 'short',
 /** Data e hora no fuso da loja: "2026-12-27 14:03:09". Guardar assim simplifica "vendas de hoje". */
 export const agora = (minutos = 0) => fmt.format(new Date(Date.now() + minutos * 60_000)).replace(',', '');
 export const hoje = () => agora().slice(0, 10);
+
+/** Acompanha o pedido do começo ao fim, mesmo com esperas no meio (nota, boleto, Pix). */
+export const emNome = new AsyncLocalStorage<Contexto>();
+Banco.quem = () => { const c = emNome.getStore(); return { usuario: c?.usuario.id ?? null, autorizador: c?.autorizador?.id ?? null }; };
+Banco.agora = () => agora();
 
 /** Quem está fazendo a operação. Um gerente pode liberar uma ação pontual com o código e a senha dele. */
 export class Contexto {
@@ -60,6 +66,13 @@ export class Contexto {
     if (this.usuario.admin || this.autorizador?.admin) return;
     const quem = this.autorizador ? `${this.autorizador.nome} não tem o acesso master. ` : '';
     throw new Erro(`${quem}${motivo}`, 403, 'AUTORIZACAO', { permissao: 'master' });
+  }
+  /** Acima de um valor, uma pessoa só não basta: outra, com a permissão, precisa liberar. O dono não precisa. */
+  exigirOutraPessoa(p: Permissao, motivo: string) {
+    if (this.usuario.admin) return;
+    if (this.autorizador && this.autorizador.id !== this.usuario.id && this.autorizador.permissoes.has(p)) return;
+    const quem = this.autorizador?.id === this.usuario.id ? 'Você não pode liberar a própria ação. ' : '';
+    throw new Erro(`${quem}${motivo}`, 403, 'AUTORIZACAO', { permissao: p });
   }
   auditar(acao: string, entidade?: string, entidade_id?: number | null, detalhes?: Linha) {
     this.bd.inserir('auditoria', {

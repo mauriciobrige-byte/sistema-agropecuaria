@@ -1,3 +1,7 @@
+import { esquecidas, ladoDe } from './chat.ts';
+import { alertaCopia } from './copia.ts';
+import { pixSoltos } from './pix.ts';
+import { lerTrilha, ultimaConferencia } from './seguranca.ts';
 import { aplicaPct, somaDias, somaMeses } from '../../shared/numeros.ts';
 import { CAUSAS } from '../../shared/regras.ts';
 import type { Permissao } from '../../shared/permissoes.ts';
@@ -63,10 +67,12 @@ export function livroCaixa(c: Contexto, de: string, ate: string) {
 }
 
 export type Coluna = { chave: string; titulo: string; tipo: 'texto' | 'venda' | 'formas' | 'dinheiro' | 'qtd' | 'numero' | 'data' | 'pct' | 'custo'; soma?: boolean; custo?: boolean };
-type Relatorio = { nome: string; descricao: string; grupo: string; periodo: boolean; permissao?: Permissao | Permissao[]; /** Exigida além da permissão de relatórios. */ tambem?: Permissao; colunas: Coluna[]; dados: (bd: Banco, de: string, ate: string) => Linha[] };
+type Relatorio = { nome: string; descricao: string; grupo: string; periodo: boolean; permissao?: Permissao | Permissao[]; /** Exigida além da permissão de relatórios. */ tambem?: Permissao; colunas: Coluna[]; dados: (bd: Banco, de: string, ate: string, c: Contexto) => Linha[] };
 const col = (chave: string, titulo: string, tipo: Coluna['tipo'] = 'texto', o: Partial<Coluna> = {}): Coluna => ({ chave, titulo, tipo, soma: tipo === 'dinheiro', ...o });
 const lucro = [col('custo', 'Custo', 'dinheiro', { custo: true }), col('lucro', 'Lucro bruto', 'dinheiro', { custo: true }), col('margem', 'Margem', 'pct', { custo: true })];
 const comMargem = (l: Linha[]) => l.map((x) => ({ ...x, lucro: x.total - x.custo, margem: x.total ? Math.round(((x.total - x.custo) / x.total) * 10_000) : 0 }));
+
+const ALTERACOES = [col('quando', 'Quando', 'data'), col('nome', 'O que foi'), col('item', 'Produto, venda ou caixa'), col('antes', 'Antes'), col('depois', 'Depois'), col('valor', 'Mudança'), col('detalhe', 'Motivo e detalhes'), col('quem', 'Quem fez'), col('autorizou', 'Quem liberou')];
 
 export const RELATORIOS: Record<string, Relatorio> = {
   vendas_dia: { nome: 'Vendas por dia', descricao: 'Total, ticket médio e lucro de cada dia', grupo: 'Vendas', periodo: true,
@@ -117,6 +123,10 @@ export const RELATORIOS: Record<string, Relatorio> = {
         (SELECT GROUP_CONCAT(DISTINCT u.nome) FROM conferencia_contagens t JOIN usuarios u ON u.id = t.usuario_id WHERE t.conferencia_id = x.id) AS contou, CASE x.status WHEN 'conferido' THEN NULL ELSE d.nome END AS decidiu, x.obs
       FROM conferencias x JOIN produtos p ON p.id = x.produto_id JOIN conferencia_contagens k ON k.id = (SELECT MAX(id) FROM conferencia_contagens t WHERE t.conferencia_id = x.id) LEFT JOIN usuarios d ON d.id = x.fechada_por
       WHERE x.status IN ('conferido','acertado','mantido') AND x.fechada_em BETWEEN ? AND ? ORDER BY x.id DESC`, de, fim(ate)).map((l) => ({ ...l, causa: l.causa && CAUSAS[l.causa as keyof typeof CAUSAS] })) },
+  alteracoes_estoque: { nome: 'Alterações do estoque', descricao: 'Toda entrada, saída, correção e mudança de preço ou cadastro, com quem fez e quem liberou', grupo: 'Segurança', periodo: true, permissao: ['relatorios.ver', 'auditoria.ver'],
+    colunas: ALTERACOES, dados: (bd, de, ate, c) => lerTrilha(bd, { area: 'estoque', de, ate, custo: c.pode('produtos.ver_custo') }) },
+  alteracoes_caixa: { nome: 'Alterações do caixa', descricao: 'Todo valor que entrou, saiu, foi cancelado, devolvido ou mudado, com quem fez e quem liberou', grupo: 'Segurança', periodo: true, permissao: ['relatorios.ver', 'auditoria.ver'],
+    colunas: ALTERACOES, dados: (bd, de, ate, c) => lerTrilha(bd, { area: 'caixa', de, ate, custo: c.pode('produtos.ver_custo') }) },
   controlados: { nome: 'Livro de controlados e receituários', descricao: 'Entradas e saídas de produtos que exigem receita, com lote e documento', grupo: 'Fiscal e receituário', periodo: true, permissao: 'receitas.ver',
     colunas: [col('quando', 'Data', 'data'), col('produto', 'Produto'), col('registro_mapa', 'Reg. MAPA'), col('principio_ativo', 'Princípio ativo'), col('lote', 'Lote'), col('operacao', 'Operação'), col('entrada', 'Entrada', 'qtd'), col('saida', 'Saída', 'qtd'), col('saldo', 'Saldo', 'qtd'), col('documento', 'Receita / NF'), col('profissional', 'Profissional'), col('pessoa', 'Cliente / fornecedor'), col('doc', 'CPF/CNPJ')],
     dados: (bd, de, ate) => bd.todos(`SELECT m.quando, p.nome AS produto, p.registro_mapa, p.principio_ativo, l.lote, CASE m.tipo WHEN 'venda' THEN 'Venda' WHEN 'compra' THEN 'Compra' WHEN 'implantacao' THEN 'Estoque inicial' WHEN 'cancelamento' THEN 'Venda cancelada' WHEN 'cancelamento_compra' THEN 'Compra cancelada' WHEN 'devolucao' THEN 'Devolução' WHEN 'ajuste' THEN 'Correção' WHEN 'perda' THEN 'Perda' WHEN 'vencido' THEN 'Descarte por validade' WHEN 'uso' THEN 'Uso interno' WHEN 'inventario' THEN 'Inventário' WHEN 'nota_saida' THEN 'Saída com nota' WHEN 'nota_cancelada' THEN 'Nota cancelada' WHEN 'bonificacao' THEN 'Bonificação' WHEN 'abertura' THEN 'Abertura de embalagem' ELSE m.tipo END AS operacao, MAX(m.quantidade,0) AS entrada, MAX(-m.quantidade,0) AS saida, m.saldo,
@@ -139,7 +149,7 @@ export function gerar(c: Contexto, id: string, de: string, ate: string) {
   if (r.tambem) c.exigir(r.tambem);
   if (de > ate) throw new Erro('A data inicial é maior que a final.');
   const colunas = r.colunas.filter((x) => !x.custo || c.pode('produtos.ver_custo'));
-  const linhas = r.dados(c.bd, de, ate).map((l) => Object.fromEntries(colunas.map((x) => [x.chave, l[x.chave] ?? null])));
+  const linhas = r.dados(c.bd, de, ate, c).map((l) => Object.fromEntries(colunas.map((x) => [x.chave, l[x.chave] ?? null])));
   return { id, nome: r.nome, descricao: r.descricao, periodo: r.periodo, colunas, linhas };
 }
 
@@ -213,6 +223,14 @@ export function painel(c: Contexto) {
   if (c.pode('estoque.divergencias')) r.diferencas = bd.valor(`SELECT COUNT(*) FROM conferencias WHERE status = 'analise'`);
   if (c.pode('compras.gerir')) r.a_pedir = bd.valor(`SELECT COUNT(*) FROM pedidos_estoque WHERE status = 'sinalizado'`);
   if (c.pode('clientes.receber')) r.boletos_problema = bd.valor(`SELECT COUNT(*) FROM boletos WHERE status = 'recusado'`);
+  const lado = ladoDe(c.usuario);
+  if (lado) r.esquecidas = esquecidas(c, lado);
+  if (c.pode('caixa.ver_todos')) {
+    r.pix_soltos = pixSoltos(bd).length;
+    r.quebras = cfg.seguranca.quebra_alerta ? bd.valor('SELECT COUNT(*) FROM caixas WHERE fechado_em >= ? AND ABS(diferenca) >= ?', somaDias(h, -6), cfg.seguranca.quebra_alerta) : 0;
+  }
+  if (c.pode('auditoria.ver')) r.seguranca_problema = ultimaConferencia(bd)?.ok === false;
+  if (c.pode('config.backup')) r.copia = alertaCopia(bd);
   if (c.pode('fiscal.emitir')) r.notas_problema = bd.valor(`SELECT COUNT(*) FROM notas WHERE status IN ('rejeitada','pendente')`);
   return r;
 }

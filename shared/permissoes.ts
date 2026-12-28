@@ -13,6 +13,7 @@ export const GRUPOS_PERMISSAO = [
     ['caixa.operar', 'Abrir e fechar o próprio caixa'],
     ['caixa.sangria', 'Fazer sangria e suprimento'],
     ['caixa.ver_todos', 'Ver e conferir todos os caixas'],
+    ['caixa.pix_manual', 'Aceitar Pix sem a confirmação do banco'],
   ] },
   { grupo: 'Produtos e estoque', itens: [
     ['produtos.ver', 'Consultar produtos'],

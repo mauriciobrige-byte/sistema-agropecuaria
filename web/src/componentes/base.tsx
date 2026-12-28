@@ -61,6 +61,17 @@ export function Faixa({ tipo = 'info', children }: { tipo?: 'info' | 'alerta' | 
   const I = tipo === 'info' ? Info : tipo === 'bom' ? CheckCircle2 : AlertTriangle;
   return <div className={`faixa ${tipo}`}><I size={18} /><div className="cresce">{children}</div></div>;
 }
+/** No celular, cada linha vira um cartão, com o nome da coluna ao lado do valor: nada fica escondido do lado direito. */
+export function Tabela({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.querySelectorAll('table').forEach((t) => {
+      const nomes = [...t.querySelectorAll('thead th')].map((h) => h.textContent ?? '');
+      t.querySelectorAll('tbody tr').forEach((l) => [...l.children].forEach((c, i) => { (c as HTMLElement).dataset.rotulo = nomes[i] ?? ''; (c as HTMLElement).toggleAttribute('data-vazia', !c.textContent?.trim()); }));
+    });
+  });
+  return <div className="rolagem cartoes" ref={ref}>{children}</div>;
+}
 export const Vazio = ({ children, acao }: { children: ReactNode; acao?: ReactNode }) => <div className="vazio"><div>{children}</div>{acao}</div>;
 export const Carregando = () => <div className="fio">Carregando…</div>;
 export function Estado({ q, children }: { q: { isPending: boolean; error: Error | null; refetch: () => void }; children: ReactNode }) {
@@ -98,11 +109,11 @@ export function Janela({ titulo, aoFechar, children, rodape, tam = '' }: { titul
 }
 
 /** Janela com formulário: Enter grava, o botão trava enquanto envia. */
-export function JanelaForm({ titulo, aoFechar, aoGravar, gravando, botao = 'Salvar', perigo, children, tam, extra }: { titulo: ReactNode; aoFechar: () => void; aoGravar: () => void; gravando?: boolean; botao?: string; perigo?: boolean; children: ReactNode; tam?: '' | 'g' | 'gg'; extra?: ReactNode }) {
+export function JanelaForm({ titulo, aoFechar, aoGravar, gravando, botao = 'Salvar', perigo, children, tam, extra, espera }: { titulo: ReactNode; aoFechar: () => void; aoGravar: () => void; gravando?: boolean; botao?: string; perigo?: boolean; children: ReactNode; tam?: '' | 'g' | 'gg'; extra?: ReactNode; /** Enquanto houver, o botão principal fica parado com este texto. */ espera?: string }) {
   const id = useId();
   return (
-    <Janela titulo={titulo} aoFechar={aoFechar} tam={tam} rodape={<>{extra}<button className="bt" type="button" onClick={aoFechar}>Voltar</button><button className={`bt ${perigo ? 'perigo' : 'pri'}`} form={id} disabled={gravando}>{gravando ? 'Aguarde…' : botao}</button></>}>
-      <form id={id} onSubmit={(e) => { e.preventDefault(); if (!gravando) aoGravar(); }}>{children}</form>
+    <Janela titulo={titulo} aoFechar={aoFechar} tam={tam} rodape={<>{extra}<button className="bt" type="button" onClick={aoFechar}>Voltar</button><button className={`bt ${perigo ? 'perigo' : 'pri'}`} form={id} disabled={gravando || !!espera}>{espera ?? (gravando ? 'Aguarde…' : botao)}</button></>}>
+      <form id={id} onSubmit={(e) => { e.preventDefault(); if (!gravando && !espera) aoGravar(); }}>{children}</form>
     </Janela>
   );
 }

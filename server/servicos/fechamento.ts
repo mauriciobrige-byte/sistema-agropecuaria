@@ -1,6 +1,7 @@
 import type { Banco, Linha } from '../banco.ts';
 import { agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
 import { exigirCaixa, resumo } from './caixa.ts';
+import { lerTrilha } from './seguranca.ts';
 
 type Escopo = { caixa: Linha } | { dia: string };
 
@@ -106,5 +107,6 @@ export function relatorioDia(c: Contexto, dia: string): Linha {
     caixas: c.bd.todos('SELECT cx.id, u.nome AS operador, cx.aberto_em, cx.fechado_em, cx.abertura, cx.diferenca, cx.obs FROM caixas cx JOIN usuarios u ON u.id = cx.usuario_id WHERE cx.aberto_em BETWEEN ? AND ? OR cx.fechado_em BETWEEN ? AND ? ORDER BY cx.id', dia, `${dia} 23:59:59`, dia, `${dia} 23:59:59`),
     banco: c.bd.todos(`SELECT t.tipo, t.descricao, t.parcela, b.forma, b.principal + b.juros AS valor, COALESCE(c.nome, f.nome) AS pessoa FROM baixas b JOIN titulos t ON t.id = b.titulo_id LEFT JOIN clientes c ON c.id = t.cliente_id LEFT JOIN fornecedores f ON f.id = t.fornecedor_id WHERE b.caixa_id IS NULL AND b.estornada = 0 AND b.forma NOT IN ('devolucao','vale') AND b.principal + b.juros > 0 AND b.data = ? ORDER BY t.tipo, b.id`, dia),
     aguardando: c.bd.valor(`SELECT COUNT(*) FROM vendas WHERE status = 'aguardando'`),
+    alteracoes: { estoque: lerTrilha(c.bd, { area: 'estoque', de: dia, ate: dia, atencao: true, custo: false }).reverse(), caixa: lerTrilha(c.bd, { area: 'caixa', de: dia, ate: dia, atencao: true, custo: false }).filter((x) => !['cx.cancelamento', 'venda.cancelada', 'venda.vendedor', 'caixa.parcial'].includes(x.acao)).reverse() },
   };
 }

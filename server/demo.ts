@@ -138,6 +138,7 @@ export function popularDemo(bd: Banco, usuario_id: number) {
   const livres = bd.todos(`SELECT id, preco, fracionado, unidade FROM produtos WHERE exige_receita = 'nao' AND preco < 45000`);
   for (const [login, meta] of [['ana.demo', 1200000], ['bruno.demo', 900000]] as const) definirMeta(c, bd.valor('SELECT id FROM usuarios WHERE login = ?', login), meta);
   const sacos = bd.todos('SELECT id, produto_id FROM produto_embalagens');
+  bd.semTrilha(() => {
   historico(bd, r, vendedores, livres);
   for (let d = 45; d >= 1; d--) {
     const dia = somaDias(hoje(), -d);
@@ -176,6 +177,7 @@ export function popularDemo(bd: Banco, usuario_id: number) {
     fechar(c, { ...e, dinheiro: (e.dinheiro ?? 0) + (d % 9 === 0 ? -500 : 0) }, '');
     bd.exec('UPDATE caixas SET aberto_em = ?, fechado_em = ? WHERE id = ?', `${dia} 07:30:00`, `${dia} 18:05:00`, cx);
   }
+  });
   const fin = (n: string) => bd.valor('SELECT id FROM categorias_fin WHERE nome = ?', n);
   for (const [desc, categoria, valor, dia, fixo] of [['Aluguel da loja', 'Aluguel', 280000, 5, 1], ['Conta de luz', 'Energia, água e internet', 64000, 2, 0], ['Internet', 'Energia, água e internet', 12990, 9, 1], ['Contador', 'Contabilidade', 60000, 12, 1], ['Boleto Nutri Campo', 'Compra de mercadorias', 685000, -1, 0]] as const) {
     bd.inserir('titulos', { tipo: 'pagar', descricao: desc, categoria_id: fin(categoria), valor, vencimento: somaDias(hoje(), dia), emissao: hoje(), recorrente: fixo, criado_em: agora() });

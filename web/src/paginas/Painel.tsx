@@ -1,4 +1,4 @@
-import { AlertTriangle, Bell, CalendarClock, ChevronRight, ClipboardCheck, FileWarning, Flag, ScanBarcode, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
+import { AlertTriangle, Bell, CalendarClock, ChevronRight, ClipboardCheck, CloudOff, FileWarning, Flag, QrCode, ScanBarcode, ShieldAlert, ShoppingBasket, ShoppingCart, Truck, Users, Wallet } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
 import { pct, reais } from '../../../shared/numeros.ts';
@@ -37,6 +37,12 @@ export function Painel() {
         {!d.geral && d.metas?.map((x: any) => <CartaoMeta key={x.id} x={x} titulo="Sua meta do mês" />)}
         <div className="grade dois">
           <Cartao titulo="Precisa da sua atenção" dentro={false}>
+            {d.seguranca_problema && <Alerta para="/seguranca" icone={<ShieldAlert size={19} className="ruim" />}><b>Mudança feita por fora do sistema</b>. Veja o que a conferência achou.</Alerta>}
+            {d.pix_soltos > 0 && <Alerta para="/seguranca?aba=pix" icone={<QrCode size={19} className="ruim" />}>{s(d.pix_soltos, 'Pix recebido sem venda', 'Pix recebidos sem venda')}</Alerta>}
+            {d.esquecidas > 0 && <Alerta para="/aceites" icone={<ShoppingBasket size={19} className="ruim" />}>{s(d.esquecidas, 'venda de outro dia sem aceite', 'vendas de outros dias sem aceite')}</Alerta>}
+            {d.quebras > 0 && <Alerta para="/caixas" icone={<Wallet size={19} className="ruim" />}>{s(d.quebras, 'caixa fechado com diferença nesta semana', 'caixas fechados com diferença nesta semana')}</Alerta>}
+            {d.copia === 'falhou' && <Alerta para="/configuracoes?aba=backup" icone={<CloudOff size={19} className="ruim" />}>A cópia no Google Drive está parada há mais de um dia</Alerta>}
+            {d.copia === 'sem_pasta' && <Alerta para="/configuracoes?aba=backup" icone={<CloudOff size={19} className="alerta" />}>As cópias de segurança ficam só neste computador. Escolha a pasta do Google Drive</Alerta>}
             {d.notas_problema > 0 && <Alerta para="/notas?situacao=problema" icone={<FileWarning size={19} className="ruim" />}>{s(d.notas_problema, 'nota fiscal com problema', 'notas fiscais com problema')}</Alerta>}
             {d.vencidos > 0 && <Alerta para="/estoque?aba=validade" icone={<AlertTriangle size={19} className="ruim" />}>{s(d.vencidos, 'lote vencido na prateleira', 'lotes vencidos na prateleira')}</Alerta>}
             {d.boletos_problema > 0 && <Alerta para="/boletos" icone={<ScanBarcode size={19} className="ruim" />}>{s(d.boletos_problema, 'boleto recusado', 'boletos recusados')}</Alerta>}
@@ -49,7 +55,7 @@ export function Painel() {
             {d.a_conferir > 0 && <Alerta para="/estoque?aba=conferencia" icone={<ClipboardCheck size={19} className="alerta" />}>{s(d.a_conferir, 'produto para conferir', 'produtos para conferir')}</Alerta>}
             {d.entregas > 0 && pode('entregas.gerir') && <Alerta para="/entregas" icone={<Truck size={19} />}>{s(d.entregas, 'entrega pendente', 'entregas pendentes')}</Alerta>}
             {d.lembretes > 0 && pode('clientes.ver') && <Alerta para="/lembretes" icone={<Bell size={19} />}>{s(d.lembretes, 'cliente para chamar', 'clientes para chamar')}: hora de repor ou repetir a dose</Alerta>}
-            {![d.notas_problema, d.vencidos, d.pagar_hoje?.n, d.receber_vencido?.n, d.vencendo, d.acabando, d.a_pedir, d.diferencas, d.a_conferir, d.boletos_problema, d.entregas, d.lembretes].some((x) => x > 0) && <div className="vazio">Tudo em dia.</div>}
+            {![d.notas_problema, d.vencidos, d.pagar_hoje?.n, d.receber_vencido?.n, d.vencendo, d.acabando, d.a_pedir, d.diferencas, d.a_conferir, d.boletos_problema, d.entregas, d.lembretes, d.pix_soltos, d.esquecidas, d.quebras].some((x) => x > 0) && !d.copia && !d.seguranca_problema && <div className="vazio">Tudo em dia.</div>}
           </Cartao>
           {d.dias && <Cartao titulo="Vendas nos últimos 30 dias" acoes={pode('relatorios.ver') && <Link className="bt p" to="/comparar">Comparar meses e anos</Link>}><BarrasPorDia dados={d.dias} de={per.de} ate={per.ate} /></Cartao>}
           {d.geral && d.metas?.length > 0 && <Cartao titulo="Metas do mês" acoes={<Link className="bt p" to="/comissoes?aba=metas">Ver metas</Link>}><div className="pilha">{d.metas.map((x: any) => <div key={x.id} className="pilha p"><div className="linha entre"><b>{x.nome}</b><span className="num">{reais(x.vendido)} de {reais(x.meta)}</span></div><Medidor pct={x.pct} /><span className={`mini num ${x.falta ? 'fraco' : 'bom forte'}`}>{situacaoMeta(x)}</span></div>)}</div></Cartao>}

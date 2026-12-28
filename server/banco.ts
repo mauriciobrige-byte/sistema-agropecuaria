@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
@@ -8,19 +9,26 @@ type Params = SQLInputValue | boolean | undefined;
 
 const ler = (arq: string) => readFileSync(new URL(arq, import.meta.url), 'utf8');
 /** Cada item leva o banco da versão N para a N+1. Nunca altere um item já publicado: acrescente outro. */
-const MIGRACOES: string[] = [ler('./esquema.sql'), ler('./esquema-2.sql'), ler('./esquema-3.sql'), ler('./esquema-4.sql'), ler('./esquema-5.sql'), ler('./esquema-6.sql')];
+const MIGRACOES: string[] = [ler('./esquema.sql'), ler('./esquema-2.sql'), ler('./esquema-3.sql'), ler('./esquema-4.sql'), ler('./esquema-5.sql'), ler('./esquema-6.sql'), ler('./esquema-7.sql')];
 
 export class Banco {
   readonly con: DatabaseSync;
   readonly pasta: string | null;
   private cache = new Map<string, StatementSync>();
   private nivel = 0;
+  /** Quem está agindo agora. Preenchido em nucleo.ts, para a trilha de segurança saber de quem é cada mudança. */
+  static quem: () => { usuario: number | null; autorizador: number | null } = () => ({ usuario: null, autorizador: null });
+  static agora: () => string = () => new Date().toISOString().slice(0, 19).replace('T', ' ');
+  private livre = false;
+  private silencio = false;
+  private movendo = false;
 
   constructor(arquivo: string) {
     this.pasta = arquivo === ':memory:' ? null : path.dirname(path.resolve(arquivo));
     if (this.pasta) mkdirSync(this.pasta, { recursive: true });
     this.con = new DatabaseSync(arquivo);
     this.con.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+    this.funcoes();
     const { user_version: versao } = this.con.prepare('PRAGMA user_version').get() as { user_version: number };
     if (versao > MIGRACOES.length) throw new Error('Este banco foi criado por uma versão mais nova do sistema. Atualize o sistema.');
     for (let v = versao; v < MIGRACOES.length; v++) {
@@ -29,6 +37,37 @@ export class Banco {
         if (v === 0) this.sementes();
         this.con.exec(`PRAGMA user_version = ${v + 1}`);
       });
+    }
+  }
+
+  /** Funções que os gatilhos da trilha usam (esquema-7.sql). */
+  private funcoes() {
+    const f = (nome: string, fn: (...a: any[]) => SQLInputValue, varargs = false) => this.con.function(nome, { varargs }, fn);
+    f('quem', () => Banco.quem().usuario);
+    f('autorizou', () => Banco.quem().autorizador);
+    f('agora', () => Banco.agora());
+    f('liberado', () => Number(this.livre));
+    f('trilhar', () => Number(!this.silencio));
+    f('em_movimento', () => Number(this.movendo));
+    f('elo', (...a) => elo(a), true);
+  }
+  /** Mexe em registro protegido. Só para reorganizar cadastros repetidos: o total não muda e a trilha anota o resultado. */
+  destravar<T>(fn: () => T): T {
+    const antes = this.livre;
+    this.livre = true;
+    try { return fn(); } finally { this.livre = antes; }
+  }
+  /** O saldo muda junto com o movimento que o explica: a trilha anota só o movimento. */
+  movimento<T>(fn: () => T): T {
+    this.movendo = true;
+    try { return fn(); } finally { this.movendo = false; }
+  }
+  /** Só para montar a loja fictícia, que inventa vendas em datas passadas. */
+  semTrilha<T>(fn: () => T): T {
+    this.silencio = true;
+    try { return this.destravar(fn); } finally {
+      this.silencio = false;
+      this.exec(`UPDATE config SET valor = json_object('movimentos', (SELECT COALESCE(MAX(id), 0) FROM movimentos), 'caixa_movimentos', (SELECT COALESCE(MAX(id), 0) FROM caixa_movimentos), 'trilha', (SELECT COALESCE(MAX(id), 0) FROM trilha)) WHERE chave = 'trilha_inicio'`);
     }
   }
 
@@ -121,6 +160,9 @@ export class Banco {
     this.con.close();
   }
 }
+
+/** Resumo de uma linha da trilha, junto com o da linha anterior. */
+export const elo = (campos: unknown[]) => createHash('sha256').update(JSON.stringify(campos.map((x) => x ?? null))).digest('base64url').slice(0, 27);
 
 export const normaliza = (...t: (string | null | undefined)[]) =>
   t.filter(Boolean).join(' ').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
