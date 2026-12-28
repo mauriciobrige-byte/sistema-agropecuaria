@@ -97,7 +97,7 @@ export function sair(c: Contexto, produto_id: number, tipo: string, quantidade: 
 
 /** Quanto está separado para vendas de hoje que esperam o caixa. No dia seguinte, a venda esquecida deixa de segurar a mercadoria. */
 export const reservado = (bd: Banco, produto_id: number, exceto: number | null = null) =>
-  bd.valor(`SELECT COALESCE(SUM(i.quantidade), 0) FROM vendas v JOIN venda_itens i ON i.venda_id = v.id WHERE v.status = 'aguardando' AND v.criado_em >= ? AND i.produto_id = ? AND v.id <> ?`, hoje(), produto_id, exceto ?? 0);
+  bd.valor(`SELECT COALESCE(SUM(i.quantidade), 0) FROM vendas v JOIN venda_itens i ON i.venda_id = v.id WHERE v.status = 'aguardando' AND v.enviada_em >= ? AND i.produto_id = ? AND v.id <> ?`, hoje(), produto_id, exceto ?? 0);
 /** Quanto dá para vender agora, contando os sacos fechados que podem ser abertos. */
 export function livre(bd: Banco, p: Linha, exceto: number | null = null) {
   const lotes = p.controla_lote ? bd.valor('SELECT COALESCE(SUM(quantidade), 0) FROM lotes WHERE produto_id = ? AND (validade IS NULL OR validade >= ?)', p.id, hoje()) : p.estoque;
@@ -115,7 +115,7 @@ export function respeitarReserva(c: Contexto, itens: { produto_id: number; quant
     const l = livre(c.bd, p, exceto);
     // Falta de estoque mesmo sem reserva é avisada na saída.
     if (!l.reservado || quer > l.tem || quer <= l.tem - l.reservado) continue;
-    const v = c.bd.todos(`SELECT DISTINCT v.id FROM vendas v JOIN venda_itens i ON i.venda_id = v.id WHERE v.status = 'aguardando' AND v.criado_em >= ? AND i.produto_id = ? AND v.id <> ? ORDER BY v.id LIMIT 4`, hoje(), id, exceto ?? 0).map((x) => x.id);
+    const v = c.bd.todos(`SELECT DISTINCT v.id FROM vendas v JOIN venda_itens i ON i.venda_id = v.id WHERE v.status = 'aguardando' AND v.enviada_em >= ? AND i.produto_id = ? AND v.id <> ? ORDER BY v.id LIMIT 4`, hoje(), id, exceto ?? 0).map((x) => x.id);
     c.exigir('vendas.estoque_negativo', `"${p.nome}": ${l.tem - l.reservado > 0 ? `só ${fmtQtd(l.tem - l.reservado)} ${p.unidade} livre(s)` : 'nada livre'}. ${fmtQtd(l.reservado)} ${p.unidade} já estão separados para a venda ${v.join(', ')}, que espera o caixa.`);
   }
 }

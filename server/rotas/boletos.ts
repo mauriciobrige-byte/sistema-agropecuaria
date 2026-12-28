@@ -15,6 +15,7 @@ export function rotasBoletos({ bd, rota, boletos }: Rotas) {
     else if (q.situacao === 'cancelados') onde.push(`b.status = 'cancelado'`);
     else if (q.situacao === 'vencidos') { onde.push(`b.status = 'registrado' AND b.vencimento < ?`); args.push(hoje()); }
     else onde.push(`b.status IN ('pendente','registrado','recusado','cancelando')`);
+    if (q.venda) { onde.length = 0; args.length = 0; onde.push(`t.venda_id = ? AND b.status <> 'cancelado'`); args.push(Number(q.venda)); }
     if (q.cliente) { onde.push('b.cliente_id = ?'); args.push(Number(q.cliente)); }
     if (q.q) { const f = filtroBusca(`c.busca || ' ' || LOWER(t.descricao)`, q.q); onde.push(f.sql); args.push(...f.args); }
     return bd.todos(`SELECT ${CAMPOS} ${DE} WHERE ${onde.join(' AND ')} ORDER BY ${q.situacao === 'pagos' ? 'b.pago_em DESC' : 'b.vencimento'}, b.id LIMIT 500`, ...args);

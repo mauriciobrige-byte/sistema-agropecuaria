@@ -277,3 +277,7 @@ body:has(.veu) .flutua .espera { display: none; }
   .cartoes tfoot tr { display: flex; flex-wrap: wrap; justify-content: space-between; padding: 10px 16px; } .cartoes tfoot td { display: block; padding: 0 !important; border: 0; } .cartoes tfoot td:empty { display: none; }
   .cartoes table:not(:has(thead)) tbody tr { display: flex; justify-content: space-between; gap: 14px; } .cartoes table:not(:has(thead)) tbody td { display: block; } .cartoes table:not(:has(thead)) tbody td:first-child { text-align: left; }
 }
+.inicio { display: grid; gap: 22px; max-width: 860px; margin: 0 auto; width: 100%; }
+.logo-loja { display: grid; justify-items: center; gap: 14px; padding: 26px 12px 8px; } .logo-loja img { max-width: min(460px, 100%); max-height: 42vh; object-fit: contain; }
+.sem-logo { display: grid; justify-items: center; gap: 8px; color: var(--verde); text-align: center; } .sem-logo b { font-size: 34px; line-height: 1.15; }
+.mudancas { list-style: none; margin: 0; padding: 4px 18px 14px; } .mudancas h3 { margin: 14px 0 4px; font-size: 15px; color: var(--tinta3); } .mudancas .linha { padding: 8px 0; border-bottom: 1px solid var(--linha); align-items: baseline; }

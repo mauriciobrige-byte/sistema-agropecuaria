@@ -1,8 +1,8 @@
 export const GRUPOS_PERMISSAO = [
   { grupo: 'Vendas e caixa', itens: [
     ['vendas.criar', 'Vender e fazer orçamentos'],
-    ['vendas.prazo', 'Vender fiado (a prazo)'],
-    ['vendas.acima_limite', 'Liberar fiado acima do limite ou para cliente em atraso'],
+    ['vendas.prazo', 'Vender no boleto ou na carteira'],
+    ['vendas.acima_limite', 'Liberar venda a prazo acima do limite ou para cliente em atraso'],
     ['vendas.alterar_preco', 'Alterar o preço do item na venda'],
     ['vendas.estoque_negativo', 'Vender sem saldo em estoque'],
     ['vendas.aceitar', 'Aceitar no caixa as vendas dos vendedores e trocar o vendedor'],
@@ -12,6 +12,7 @@ export const GRUPOS_PERMISSAO = [
     ['entregas.gerir', 'Organizar entregas'],
     ['caixa.operar', 'Abrir e fechar o próprio caixa'],
     ['caixa.sangria', 'Fazer sangria e suprimento'],
+    ['contas.boletos', 'Cadastrar boletos das empresas e pagar os que vencem no dia'],
     ['caixa.ver_todos', 'Ver e conferir todos os caixas'],
     ['caixa.pix_manual', 'Aceitar Pix sem a confirmação do banco'],
   ] },
@@ -29,7 +30,7 @@ export const GRUPOS_PERMISSAO = [
     ['clientes.ver_fiado', 'Ver quanto cada cliente deve, limite e pagamentos'],
     ['clientes.editar', 'Cadastrar e alterar clientes'],
     ['clientes.limite', 'Definir limite de crédito e bloqueio'],
-    ['clientes.receber', 'Receber contas de clientes (fiado)'],
+    ['clientes.receber', 'Receber contas de clientes'],
     ['clientes.perdoar_juros', 'Dar desconto ou dispensar juros no recebimento'],
   ] },
   { grupo: 'Fiscal e receituário', itens: [
@@ -64,11 +65,11 @@ export const PERFIS_PADRAO: { nome: string; descricao: string; permissoes: Permi
   { nome: 'Gerente', descricao: 'Toca a loja, menos usuários e configurações', desconto_max: 2_000,
     permissoes: TODAS_PERMISSOES.filter((p) => !['usuarios.gerir', 'config.gerir', 'config.backup'].includes(p)) },
   { nome: 'Caixa', descricao: 'Aceita as vendas, recebe e emite nota', desconto_max: 300,
-    permissoes: ['vendas.criar', 'vendas.prazo', 'vendas.aceitar', 'vendas.cancelar', 'caixa.operar', 'produtos.ver', 'clientes.ver', 'clientes.ver_fiado', 'clientes.editar', 'clientes.receber', 'fiscal.emitir'] },
+    permissoes: ['vendas.criar', 'vendas.prazo', 'vendas.aceitar', 'vendas.cancelar', 'caixa.operar', 'contas.boletos', 'produtos.ver', 'clientes.ver', 'clientes.ver_fiado', 'clientes.editar', 'clientes.receber', 'fiscal.emitir'] },
   { nome: 'Vendedor', descricao: 'Vende e faz orçamentos', desconto_max: 500,
     permissoes: ['vendas.criar', 'caixa.operar', 'produtos.ver', 'clientes.ver', 'clientes.editar', 'entregas.gerir'] },
   { nome: 'Estoquista', descricao: 'Recebe mercadoria e cuida do estoque', desconto_max: 0,
     permissoes: ['produtos.ver', 'produtos.editar', 'produtos.ver_custo', 'estoque.ajustar', 'estoque.inventario', 'compras.gerir', 'entregas.gerir'] },
   { nome: 'Financeiro', descricao: 'Contas, notas e relatórios', desconto_max: 0,
-    permissoes: ['produtos.ver', 'produtos.ver_custo', 'vendas.ver_todas', 'caixa.ver_todos', 'clientes.ver', 'clientes.ver_fiado', 'clientes.editar', 'clientes.limite', 'clientes.receber', 'clientes.perdoar_juros', 'financeiro.ver', 'financeiro.editar', 'fiscal.gerir', 'fiscal.emitir', 'receitas.ver', 'relatorios.ver', 'dados.exportar', 'compras.gerir'] },
+    permissoes: ['produtos.ver', 'produtos.ver_custo', 'vendas.ver_todas', 'caixa.ver_todos', 'clientes.ver', 'clientes.ver_fiado', 'clientes.editar', 'clientes.limite', 'clientes.receber', 'clientes.perdoar_juros', 'financeiro.ver', 'financeiro.editar', 'contas.boletos', 'fiscal.gerir', 'fiscal.emitir', 'receitas.ver', 'relatorios.ver', 'dados.exportar', 'compras.gerir'] },
 ];

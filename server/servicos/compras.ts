@@ -209,7 +209,7 @@ export function mudarPreco(c: Contexto, id: number, preco: number, origem: strin
   c.auditar('produto.preco', 'produto', id, { de: antes, para: preco, origem });
 }
 
-const CAMPOS_PRODUTO = ['codigo', 'ean', 'nome', 'categoria_id', 'marca', 'unidade', 'preco', 'preco_atacado', 'qtd_atacado', 'margem', 'estoque_min', 'estoque_max', 'local', 'controla_estoque', 'controla_lote', 'fracionado', 'codigo_balanca', 'granel_origem_id', 'granel_fator', 'exige_receita', 'registro_mapa', 'principio_ativo', 'classe', 'carencia', 'indicacao', 'ciclo_dias', 'ciclo_texto', 'ncm', 'cest', 'origem', 'perfil_fiscal_id', 'favorito', 'ativo', 'obs'];
+const CAMPOS_PRODUTO = ['codigo', 'ean', 'nome', 'categoria_id', 'marca', 'unidade', 'preco', 'preco_atacado', 'qtd_atacado', 'margem', 'estoque_min', 'estoque_max', 'local', 'controla_estoque', 'controla_lote', 'fracionado', 'codigo_balanca', 'granel_origem_id', 'granel_fator', 'exige_receita', 'registro_mapa', 'principio_ativo', 'classe', 'carencia', 'indicacao', 'ciclo_dias', 'ciclo_texto', 'ncm', 'cest', 'origem', 'perfil_fiscal_id', 'ibscbs_classificacao', 'favorito', 'ativo', 'obs'];
 
 const semEspaco = (s: string) => s.replace(/\s+/g, '');
 export const embalagensDe = (bd: Banco, produto_id: number) => bd.todos('SELECT id, nome, unidade, fator, preco, ean FROM produto_embalagens WHERE produto_id = ? AND ativo = 1 ORDER BY fator, id', produto_id) as Embalagem[];

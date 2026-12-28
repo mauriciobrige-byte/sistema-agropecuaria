@@ -49,13 +49,17 @@ export const FORMAS = {
   pix: { nome: 'Pix', sefaz: '20' },
   debito: { nome: 'Cartão de débito', sefaz: '04' },
   credito: { nome: 'Cartão de crédito', sefaz: '03' },
-  prazo: { nome: 'Fiado / a prazo', sefaz: '05' },
+  carteira: { nome: 'Carteira', sefaz: '05' },
+  /** Só em vendas antigas. Hoje a pessoa escolhe boleto ou carteira. */
+  prazo: { nome: 'A prazo', sefaz: '05' },
   vale: { nome: 'Crédito do cliente', sefaz: '21' },
   cheque: { nome: 'Cheque', sefaz: '02' },
   boleto: { nome: 'Boleto', sefaz: '15' },
   transferencia: { nome: 'Transferência', sefaz: '18' },
 } as const;
 export type Forma = keyof typeof FORMAS;
+/** O cliente paga depois: não entra na gaveta e vira conta a receber. */
+export const ehPrazo = (f: string) => f === 'boleto' || f === 'carteira' || f === 'prazo';
 export const nomeForma = (f: string) => (FORMAS as Record<string, { nome: string }>)[f]?.nome ?? f;
 
 export const RECEITAS = {

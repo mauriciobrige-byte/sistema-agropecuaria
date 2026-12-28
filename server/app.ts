@@ -35,7 +35,7 @@ export type Rotas = {
 
 export const COOKIE = 'sessao';
 /** Onde vale o passe de quem vende com o próprio código no computador de outra pessoa. */
-const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /vendedores', 'GET /pix', 'POST /pix/cobrar', 'GET /pix/cobrancas/:id', 'POST /pix/cobrancas/:id/simular', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id', 'GET /avisos', 'GET /chat/:id', 'POST /chat', 'POST /chat/:id/visto']);
+const DE_VENDA = new Set(['GET /produtos/busca', 'GET /clientes', 'POST /clientes', 'GET /caixa', 'POST /caixa/abrir', 'GET /vendedores', 'GET /pix', 'POST /pix/cobrar', 'GET /pix/cobrancas/:id', 'POST /pix/cobrancas/:id/simular', 'POST /vendas', 'GET /vendas/:id', 'POST /orcamentos', 'PUT /orcamentos/:id', 'GET /avisos', 'GET /chat', 'GET /chat/:id', 'GET /chat/pessoa/:id', 'POST /chat/pessoa/:id', 'POST /chat/pessoa/:id/visto', 'POST /chat', 'POST /chat/:id/visto']);
 
 export async function criarApp(bd: Banco, op: { fiscal?: Fiscal; boletos?: Boletos; pix?: Pix; log?: boolean } = {}) {
   const app = Fastify({ logger: op.log ? { level: 'warn' } : false, bodyLimit: 15 * 1024 * 1024, 

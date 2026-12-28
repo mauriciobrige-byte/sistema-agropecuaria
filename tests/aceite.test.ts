@@ -67,7 +67,7 @@ test('venda do vendedor não entra no sistema até o caixa aceitar, e mantém o 
 test('envio confere estoque e cliente na hora, sem reservar nada', async () => {
   const { l, produto, chamar, como, venda } = await cena();
   assert.notEqual((await chamar(como.bruno, 'POST', '/vendas', venda({ itens: [{ produto_id: produto, quantidade: 51_000 }], pagamentos: [] }))).status, 200);
-  assert.notEqual((await chamar(como.bruno, 'POST', '/vendas', venda({ pagamentos: [{ forma: 'prazo', valor: 20_000 }] }))).status, 200);
+  assert.notEqual((await chamar(como.bruno, 'POST', '/vendas', venda({ pagamentos: [{ forma: 'carteira', valor: 20_000 }] }))).status, 200);
   assert.equal(l.bd.valor('SELECT COUNT(*) FROM vendas'), 0);
   assert.equal(l.p(produto).estoque, 50_000);
 });
@@ -165,9 +165,9 @@ test('fechamento parcial confere sem fechar, fica guardado e só mostra o espera
 test('relatório do dia: vendas a prazo com vencimentos, fiado recebido, cancelamentos e cada entrada', async () => {
   const { l, chamar, como, venda, ctx } = await cena();
   const cli = l.cliente({ nome: 'Fazenda Boa Vista' });
-  const { id } = (await chamar(como.bruno, 'POST', '/vendas', venda({ cliente_id: cli, pagamentos: [{ forma: 'prazo', valor: 20_000 }] }))).j;
+  const { id } = (await chamar(como.bruno, 'POST', '/vendas', venda({ cliente_id: cli, pagamentos: [{ forma: 'carteira', valor: 20_000 }] }))).j;
   const vencimentos = [{ data: '2099-01-10', valor: 15_000 }, { data: '2099-02-10', valor: 5_000 }];
-  assert.equal((await chamar(como.ana, 'POST', '/vendas', venda({ pedido_id: id, cliente_id: cli, pagamentos: [{ forma: 'prazo', valor: 20_000, vencimentos }] }))).status, 200);
+  assert.equal((await chamar(como.ana, 'POST', '/vendas', venda({ pedido_id: id, cliente_id: cli, pagamentos: [{ forma: 'carteira', valor: 20_000, vencimentos }] }))).status, 200);
   assert.equal((await chamar(como.ana, 'POST', `/clientes/${cli}/receber`, { valor: 5_000, forma: 'pix' })).status, 200);
   const errada = finalizar(ctx.ana, venda() as any);
   cancelar(ctx.ana, errada, 'Cliente errado');
@@ -175,7 +175,7 @@ test('relatório do dia: vendas a prazo com vencimentos, fiado recebido, cancela
     assert.deepEqual([r.vendas.n, r.vendas.total], [1, 20_000]);
     assert.deepEqual(r.prazo.map((x: any) => [x.id, x.cliente, x.vendedor, x.valor, x.parcelas.map((p: any) => p.vencimento)]), [[id, 'Fazenda Boa Vista', 'Bruno', 20_000, ['2099-01-10', '2099-02-10']]]);
     assert.deepEqual(r.canceladas.map((x: any) => [x.id, x.motivo]), [[errada, 'Cliente errado']]);
-    assert.deepEqual(r.entradas.map((x: any) => [x.tipo, x.forma, x.valor, x.cliente]), [['venda', 'prazo', 20_000, 'Fazenda Boa Vista'], ['recebimento', 'pix', 5_000, 'Fazenda Boa Vista'], ['venda', 'pix', 20_000, null], ['cancelamento', 'pix', -20_000, null]]);
+    assert.deepEqual(r.entradas.map((x: any) => [x.tipo, x.forma, x.valor, x.cliente]), [['venda', 'carteira', 20_000, 'Fazenda Boa Vista'], ['recebimento', 'pix', 5_000, 'Fazenda Boa Vista'], ['venda', 'pix', 20_000, null], ['cancelamento', 'pix', -20_000, null]]);
   }
   // Venda a prazo não vira diferença de gaveta.
   assert.equal(fechar(ctx.ana, { dinheiro: 5_000, pix: 5_000 }, '').diferenca, 0);

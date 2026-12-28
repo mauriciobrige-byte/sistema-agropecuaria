@@ -1,5 +1,6 @@
 import { strToU8, zipSync } from 'fflate';
 import { z } from 'zod';
+import { CLASSES, sugerirClasse } from '../../shared/reforma.ts';
 import { OPERACOES_NOTA, type OperacaoNota } from '../../shared/regras.ts';
 import type { Rotas } from '../app.ts';
 import { filtroBusca } from '../banco.ts';
@@ -7,12 +8,12 @@ import { Erro, naoAchou } from '../nucleo.ts';
 import { exigirVer } from '../servicos/vendas.ts';
 import { curto, int, opc, periodo, pos } from './comum.ts';
 
-const COLUNAS = 'n.id, n.modelo, n.finalidade, n.venda_id, n.provedor, n.ambiente, n.status, n.numero, n.serie, n.chave, n.protocolo, n.mensagem, n.url_danfe, n.url_xml, n.url_qrcode, n.url_consulta, n.url_cce, n.valor, n.tentativas, n.destinatario, n.criada_em, n.autorizada_em, n.cancelada_em, n.xml IS NOT NULL AS tem_xml';
+const COLUNAS = 'n.pendencia, n.tributos, n.id, n.modelo, n.finalidade, n.venda_id, n.provedor, n.ambiente, n.status, n.numero, n.serie, n.chave, n.protocolo, n.mensagem, n.url_danfe, n.url_xml, n.url_qrcode, n.url_consulta, n.url_cce, n.valor, n.tentativas, n.destinatario, n.criada_em, n.autorizada_em, n.cancelada_em, n.xml IS NOT NULL AS tem_xml';
 
 export function rotasFiscal({ bd, rota, fiscal }: Rotas) {
   rota('GET', '/notas', 'fiscal.emitir', ({ q }) => {
     const { de, ate } = periodo(q);
-    const f = q.situacao === 'problema' ? `n.status IN ('rejeitada','pendente','processando')` : `n.status <> 'descartada' AND n.criada_em BETWEEN ? AND ?`;
+    const f = q.situacao === 'problema' ? `(n.status IN ('rejeitada','pendente','processando') OR n.pendencia IS NOT NULL)` : `n.status <> 'descartada' AND n.criada_em BETWEEN ? AND ?`;
     return bd.todos(`SELECT ${COLUNAS}, COALESCE(c.nome, n.destinatario) AS cliente FROM notas n LEFT JOIN vendas v ON v.id = n.venda_id LEFT JOIN clientes c ON c.id = v.cliente_id WHERE ${f} ORDER BY n.id DESC LIMIT 500`, ...(q.situacao === 'problema' ? [] : [de, `${ate} 23:59:59`]));
   });
   rota('GET', '/notas/:id', null, ({ c, id }) => {
@@ -43,7 +44,13 @@ export function rotasFiscal({ bd, rota, fiscal }: Rotas) {
   }));
   rota('POST', '/notas/:id/descartar', 'fiscal.gerir', ({ c, id }) => fiscal.descartar(c, id));
   rota('POST', '/notas/:id/reenviar', 'fiscal.emitir', async ({ id }) => resumo(await fiscal.enviar(id)));
-  rota('POST', '/notas/:id/cancelar', 'fiscal.gerir', ({ c, id, corpo }) => fiscal.cancelar(c, id, corpo.justificativa), z.object({ justificativa: z.string().max(255) }));
+  /** Quem pode cancelar a venda também cancela a nota dela. Nota sem venda ou de devolução, só quem cuida das notas. */
+  rota('POST', '/notas/:id/cancelar', null, ({ c, id, corpo }) => {
+    const n = bd.um('SELECT venda_id, finalidade FROM notas WHERE id = ?', id);
+    const daVenda = n?.finalidade === 'venda' && c.pode('vendas.cancelar') && !c.pode('fiscal.gerir');
+    if (daVenda) exigirVer(c, bd.um('SELECT * FROM vendas WHERE id = ?', n.venda_id)!);
+    return fiscal.cancelar(c, id, corpo.justificativa, daVenda);
+  }, z.object({ justificativa: z.string().max(255) }));
   rota('POST', '/notas/:id/corrigir', 'fiscal.gerir', ({ c, id, corpo }) => fiscal.corrigir(c, id, corpo.texto), z.object({ texto: z.string().max(1000) }));
   rota('POST', '/notas/inutilizar', 'fiscal.gerir', ({ c, corpo }) => fiscal.inutilizar(c, corpo), z.object({ modelo: z.enum(['65', '55']), serie: curto.min(1), inicial: int.min(1), final: int.min(1), justificativa: z.string().max(255) }));
 
@@ -66,6 +73,17 @@ export function rotasFiscal({ bd, rota, fiscal }: Rotas) {
     res.header('content-type', 'application/zip').header('content-disposition', `attachment; filename="notas-${de}-a-${ate}.zip"`);
     return res.send(Buffer.from(zipSync(z)));
   });
+
+  /** O contador já acertou por fora: o aviso sai da lista. */
+  rota('POST', '/notas/:id/resolvida', 'fiscal.gerir', ({ c, id }) => { bd.atualizar('notas', id, { pendencia: null }); c.auditar('nota.resolvida', 'nota', id); });
+
+  /** Reforma tributária: produtos que ainda não têm classificação confirmada, com o palpite do sistema. */
+  rota('GET', '/reforma/produtos', 'produtos.editar', () => bd.todos(`SELECT p.id, p.codigo, p.nome, p.ncm, k.nome AS categoria FROM produtos p LEFT JOIN categorias k ON k.id = p.categoria_id LEFT JOIN perfis_fiscais f ON f.id = p.perfil_fiscal_id WHERE p.ativo = 1 AND p.ibscbs_classificacao IS NULL AND COALESCE(f.ibscbs_classificacao, '') = '' ORDER BY p.nome LIMIT 2000`).map((p) => ({ ...p, sugestao: sugerirClasse(p.ncm, p.nome) })));
+  rota('POST', '/reforma/produtos', 'produtos.editar', ({ c, corpo }) => bd.transacao(() => {
+    for (const x of corpo.itens) bd.atualizar('produtos', x.id, { ibscbs_classificacao: x.classe });
+    c.auditar('fiscal.reforma', undefined, null, { produtos: corpo.itens.length });
+    return { produtos: corpo.itens.length };
+  }), z.object({ itens: z.array(z.object({ id: int, classe: z.enum(Object.keys(CLASSES) as [string, ...string[]]) })).min(1).max(2000) }));
 
   const cod = z.string().trim();
   const perfil = z.object({

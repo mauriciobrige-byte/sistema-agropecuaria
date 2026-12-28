@@ -1,9 +1,10 @@
+import { mudancas } from '../servicos/mudancas.ts';
 import { createReadStream } from 'node:fs';
 import { z } from 'zod';
 import { cnpjValido, limpaDoc, UFS } from '../../shared/documentos.ts';
 import type { Rotas } from '../app.ts';
 import { filtroBusca } from '../banco.ts';
-import { gravarConfig, lerConfig, lerNota, type SecaoConfig } from '../config.ts';
+import { gravarConfig, gravarNota, lerConfig, lerNota, type SecaoConfig } from '../config.ts';
 import { agora, Erro, hoje } from '../nucleo.ts';
 import { validarPasta } from '../servicos/copia.ts';
 import { curto, periodo, pos } from './comum.ts';
@@ -16,7 +17,7 @@ const SECOES = {
   balanca: z.object({ digitos_codigo: z.number().int().min(4).max(6), conteudo: z.enum(['preco', 'peso']) }),
   financeiro: z.object({ multa: pct, juros_mes: pct, carencia_dias: pos.max(365), taxa_debito: pct, taxa_credito: pct, imposto_venda: pct }),
   estoque: z.object({ alerta_validade_dias: pos.min(1).max(730), atualizar_preco_na_compra: z.boolean(), conferencia_por_dia: pos.max(200), conferencia_a: dias, conferencia_b: dias, conferencia_c: dias, conferencia_valor: pos.min(1), conferencia_pct: pct.min(1) }),
-  fiscal: z.object({ provedor: z.enum(['simulado', 'focus']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(200), emitir_nfce_auto: z.boolean(), serie_nfce: curto, serie_nfe: curto, enviar_ibscbs: z.boolean(), informacoes: z.string().max(1000) }),
+  fiscal: z.object({ provedor: z.enum(['simulado', 'focus']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(200), emitir_nfce_auto: z.boolean(), serie_nfce: curto, serie_nfe: curto, enviar_ibscbs: z.boolean(), informacoes: z.string().max(1000), simples_ibscbs: z.enum(['das', 'regular']).default('das'), simples_efetiva: z.number().int().min(0).max(4000).default(0), simples_parte_cbs: z.number().int().min(0).max(10_000).default(1533), simples_parte_ibs: z.number().int().min(0).max(10_000).default(17), cbs_aliquota: z.number().int().min(0).max(5000).default(0) }),
   boletos: z.object({ provedor: z.enum(['simulado', 'asaas']), ambiente: z.enum(['homologacao', 'producao']), token: z.string().trim().max(400), avisar_cliente: z.boolean() }),
   pix: z.object({ modo: z.enum(['manual', 'asaas', 'teste']) }),
   copia: z.object({ pasta: z.string().max(400) }),
@@ -61,6 +62,11 @@ export function rotasGestao({ bd, rota }: Rotas) {
     gravarConfig(bd, s, v);
     c.auditar('config.salvar', undefined, null, { secao: s, ...(['pix', 'copia', 'seguranca', 'acesso'].includes(s) ? v : {}), ...(s === 'fiscal' || s === 'boletos' ? { provedor: v.provedor, ambiente: v.ambiente } : {}) });
   }, z.record(z.string(), z.any()));
+
+  /* Tela inicial: a logomarca e o que mudou nos produtos */
+  rota('GET', '/logo', null, () => ({ imagem: lerNota<string>(bd, 'logo') }));
+  rota('PUT', '/logo', 'config.gerir', ({ c, corpo }) => { gravarNota(bd, 'logo', corpo.imagem); c.auditar('config.logo', undefined, null, { tem: !!corpo.imagem }); }, z.object({ imagem: z.string().max(4_000_000, 'imagem grande demais').regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/, 'use uma imagem PNG ou JPG').nullable() }));
+  rota('GET', '/mudancas', null, ({ c }) => (c.pode('produtos.ver') ? mudancas(bd) : []));
 
   rota('GET', '/auditoria', 'auditoria.ver', ({ q }) => {
     const { de, ate } = periodo(q);

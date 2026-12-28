@@ -147,6 +147,27 @@ export class Asaas implements ProvedorBoleto {
 
 const VIVOS = `('pendente','registrado','recusado','cancelando')`;
 
+/** Prepara o boleto de uma conta. O registro no banco acontece em seguida, ou sozinho quando a internet voltar. */
+function novoBoleto(bd: Banco, id: number, usuario_id: number | null, vencimento?: string): number {
+  const cfg = lerConfig(bd);
+  const t = bd.um('SELECT t.*, c.nome, c.doc FROM titulos t LEFT JOIN clientes c ON c.id = t.cliente_id WHERE t.id = ?', id);
+  if (!t || t.tipo !== 'receber') throw naoAchou('Conta a receber');
+  if (!t.cliente_id) throw new Erro(`"${t.descricao}" não tem cliente. O boleto precisa de um pagador.`);
+  if (t.status !== 'aberto') throw new Erro(`"${t.descricao}" de ${t.nome} não está em aberto.`);
+  if (!t.doc || !docValido(t.doc)) throw new Erro(`Cadastre o CPF ou CNPJ de ${t.nome} para emitir o boleto.`, 422, 'BOLETO', { cliente_id: t.cliente_id });
+  if (bd.um(`SELECT 1 FROM boletos WHERE titulo_id = ? AND status IN ${VIVOS}`, id)) throw new Erro(`"${t.descricao}" de ${t.nome} já tem boleto.`);
+  const principal = t.valor - t.pago;
+  const atraso = Math.max(0, diasEntre(t.vencimento, hoje()));
+  if (atraso && !vencimento) throw new Erro(`A conta de ${t.nome} já venceu. Informe o novo vencimento do boleto.`, 422, 'VENCIDA');
+  return bd.inserir('boletos', {
+    titulo_id: id, cliente_id: t.cliente_id, ref: `bol-${id}-${randomUUID().slice(0, 13)}`, provedor: cfg.boletos.provedor, ambiente: cfg.boletos.provedor === 'simulado' ? 'simulacao' : cfg.boletos.ambiente,
+    principal, valor: principal + encargos(principal, atraso, cfg.financeiro), vencimento: atraso ? vencimento! : t.vencimento, multa: cfg.financeiro.multa, juros_mes: cfg.financeiro.juros_mes, criado_em: agora(), usuario_id,
+  });
+}
+/** Boleto ou carteira, toda venda a prazo nasce com o boleto de cada parcela, na mesma gravação da venda. */
+export const boletosDaVenda = (c: Contexto, venda_id: number) =>
+  c.bd.todos(`SELECT id FROM titulos WHERE venda_id = ? AND status = 'aberto' AND forma IS NOT NULL ORDER BY vencimento, id`, venda_id).map((t) => novoBoleto(c.bd, t.id, c.usuario.id));
+
 export class Boletos {
   bd: Banco;
   criarProvedor: (nome: string, ambiente: string) => ProvedorBoleto;
@@ -168,23 +189,8 @@ export class Boletos {
   /** Cria um boleto por conta. `vencimento` só vale para as já vencidas, que entram com multa e juros até hoje. */
   criar(c: Contexto, titulos: number[], vencimento?: string): number[] {
     c.exigir('clientes.receber');
-    const cfg = lerConfig(this.bd);
     if (vencimento && vencimento < hoje()) throw new Erro('O vencimento do boleto não pode estar no passado.');
-    return this.bd.transacao(() => titulos.map((id) => {
-      const t = this.bd.um('SELECT t.*, c.nome, c.doc FROM titulos t LEFT JOIN clientes c ON c.id = t.cliente_id WHERE t.id = ?', id);
-      if (!t || t.tipo !== 'receber') throw naoAchou('Conta a receber');
-      if (!t.cliente_id) throw new Erro(`"${t.descricao}" não tem cliente. O boleto precisa de um pagador.`);
-      if (t.status !== 'aberto') throw new Erro(`"${t.descricao}" de ${t.nome} não está em aberto.`);
-      if (!t.doc || !docValido(t.doc)) throw new Erro(`Cadastre o CPF ou CNPJ de ${t.nome} para emitir o boleto.`, 422, 'BOLETO', { cliente_id: t.cliente_id });
-      if (this.bd.um(`SELECT 1 FROM boletos WHERE titulo_id = ? AND status IN ${VIVOS}`, id)) throw new Erro(`"${t.descricao}" de ${t.nome} já tem boleto.`);
-      const principal = t.valor - t.pago;
-      const atraso = Math.max(0, diasEntre(t.vencimento, hoje()));
-      if (atraso && !vencimento) throw new Erro(`A conta de ${t.nome} já venceu. Informe o novo vencimento do boleto.`, 422, 'VENCIDA');
-      return this.bd.inserir('boletos', {
-        titulo_id: id, cliente_id: t.cliente_id, ref: `bol-${id}-${randomUUID().slice(0, 13)}`, provedor: cfg.boletos.provedor, ambiente: cfg.boletos.provedor === 'simulado' ? 'simulacao' : cfg.boletos.ambiente,
-        principal, valor: principal + encargos(principal, atraso, cfg.financeiro), vencimento: atraso ? vencimento! : t.vencimento, multa: cfg.financeiro.multa, juros_mes: cfg.financeiro.juros_mes, criado_em: agora(), usuario_id: c.usuario.id,
-      });
-    }));
+    return this.bd.transacao(() => titulos.map((id) => novoBoleto(this.bd, id, c.usuario.id, vencimento)));
   }
 
   private aplicar(id: number, r: RetornoBoleto) {
@@ -252,7 +258,7 @@ export class Boletos {
     const b = this.um(id);
     if (b.status === 'pago') throw new Erro('Este boleto já foi pago.');
     if (b.status === 'cancelado') return b;
-    this.bd.atualizar('boletos', id, { status: 'cancelando', mensagem: null });
+    this.bd.atualizar('boletos', id, { status: 'cancelando', mensagem: null, cancelado_por: c.usuario.id });
     c.auditar('boleto.cancelar', 'boleto', id, { valor: b.valor });
     return this.processar(id);
   }
@@ -269,10 +275,25 @@ export class Boletos {
     this.bd.exec(`UPDATE boletos SET status = 'cancelando', mensagem = 'Cancelado porque a conta foi paga na loja, cancelada ou mudou de valor.'
       WHERE status IN ('pendente','registrado','recusado') AND EXISTS (SELECT 1 FROM titulos t WHERE t.id = boletos.titulo_id AND (t.status <> 'aberto' OR t.valor - t.pago <> boletos.principal))`);
   }
+  /**
+   * Conta de venda a prazo em aberto nunca fica sem boleto: refaz quando o valor muda (pagamento parcial, devolução)
+   * ou quando a loja sai do modo de teste. Não refaz o que alguém cancelou nem o que já venceu.
+   */
+  garantir() {
+    const faltam = this.bd.todos(`SELECT t.id, c.doc FROM titulos t JOIN clientes c ON c.id = t.cliente_id WHERE t.tipo = 'receber' AND t.status = 'aberto' AND t.forma IS NOT NULL AND t.vencimento >= ?
+      AND NOT EXISTS (SELECT 1 FROM boletos b WHERE b.titulo_id = t.id AND (b.status IN ${VIVOS} OR b.status = 'pago' OR b.cancelado_por IS NOT NULL)) ORDER BY t.id LIMIT 60`, hoje());
+    for (const t of faltam) if (t.doc && docValido(t.doc)) novoBoleto(this.bd, t.id, null);
+  }
+  /** Logo depois da venda, sem fazer o caixa esperar pela resposta do banco. */
+  async registrarVenda(venda_id: number) {
+    for (const b of this.bd.todos(`SELECT b.id FROM boletos b JOIN titulos t ON t.id = b.titulo_id WHERE t.venda_id = ? AND b.status = 'pendente' ORDER BY b.id`, venda_id)) await this.processar(b.id);
+  }
   async rotina() {
     this.conferirContas();
     const antes = agora(-15);
     const fila = this.bd.todos(`SELECT id FROM boletos WHERE status IN ('pendente','cancelando') OR (status = 'registrado' AND provedor <> 'simulado' AND (consultado_em IS NULL OR consultado_em < ?)) ORDER BY status = 'registrado', consultado_em, id LIMIT 40`, antes);
     for (const b of fila) await this.processar(b.id);
+    // Por último: o boleto com o valor antigo já caiu, e o novo pode sair.
+    this.garantir();
   }
 }

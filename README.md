@@ -1,6 +1,6 @@
 # Sistema de gestão para loja agropecuária
 
-Caixa, estoque, fiado, boletos, compras, financeiro, comissões, receituário e notas fiscais em um só lugar. Roda no computador da loja e é usado pelo navegador, inclusive no celular ligado ao Wi-Fi da loja. Continua vendendo sem internet.
+Caixa, estoque, vendas a prazo, boletos, compras, financeiro, comissões, receituário e notas fiscais em um só lugar. Roda no computador da loja e é usado pelo navegador, inclusive no celular ligado ao Wi-Fi da loja. Continua vendendo sem internet.
 
 ## Experimentar em 2 minutos
 
@@ -50,7 +50,7 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 | Aceite do caixa | O vendedor envia a venda e o caixa confere, recebe e aceita, ou recusa com motivo. Dá para trocar o vendedor da venda |
 | Chat | Conversa entre o caixa e cada vendedor, com aviso flutuante por cima de qualquer tela até alguém responder |
 | Agropecuária | Saco que abre sozinho quando o granel acaba, lote e validade (sai primeiro o que vence primeiro, e o vencido é barrado), receita obrigatória por produto, livro de controlados, carência na tela, rastreio de quem comprou um lote, pós-venda (repor ração, repetir dose) |
-| Fiado | Limite por cliente, prazo de safra, juros e multa, bloqueio por atraso, pagamento parcial, extrato e cobrança pelo WhatsApp, quem retirou |
+| Vendas a prazo | Boleto ou carteira, sempre com boleto no Asaas. Limite por cliente, prazo de safra, juros e multa, bloqueio por atraso, pagamento parcial, extrato e cobrança pelo WhatsApp, quem retirou |
 | Boletos | Emissão pelo Asaas a partir da venda, da ficha do cliente ou em lote, envio pelo WhatsApp, baixa automática quando o cliente paga, cancelamento automático se ele pagar na loja |
 | Estoque | Um cadastro em KG ou UN vendido solto, em saco, fardo ou caixa, com baixa proporcional, validade, estoque baixo, lista de **produtos a pedir** que o estoquista sinaliza e quem compra envia ao fornecedor (sai sozinha quando a nota entra), custo médio, sugestão de compra com pedido pelo WhatsApp, perdas, **conferência diária às cegas** dos produtos com mais risco de desvio, inventário por categoria no celular |
 | Notas de entrada | Mercadoria pelo XML da nota ou digitada, e notas de despesa que vão direto para contas a pagar. Do XML saem produtos, lote, custo com IPI, ST e frete, conversão de fardo em unidade e parcelas |
@@ -103,7 +103,21 @@ Quem não tem a permissão "Aceitar no caixa as vendas dos vendedores" só **env
 
 A contagem é às cegas: o valor esperado só aparece depois. Cada conferência fica guardada como estava.
 
-**Relatório do fim do dia:** em **Fechamento do dia** (loja inteira) ou no próprio caixa. Traz vendas por forma e por vendedor, vendas a prazo com vencimentos, fiado recebido, cancelamentos, devoluções, trocas de vendedor, sangrias, conferência da gaveta e cada lançamento. Venda a prazo aparece, mas não conta como dinheiro na gaveta.
+**Venda aceita errada:** faça o **Fechamento parcial** no caixa. Abaixo da conferência aparecem as vendas do caixa, com **Trocar pagamento** e **Cancelar**, com ou sem nota emitida. A nota é cancelada junto e, na troca, sai outra. Se a SEFAZ não aceitar mais o cancelamento, a venda é corrigida e a nota fica marcada em Emissão de notas, para o contador.
+
+**Boleto e carteira:** toda venda a prazo gera o boleto de cada parcela e manda para o Asaas. O cliente precisa ter CPF ou CNPJ.
+
+**Boletos das empresas:** em **Boletos a pagar**, quem está no caixa cadastra, vê os do dia e anota o pagamento.
+
+**Nota fiscal em 2027 (reforma tributária):** o sistema segue o regime da loja, em Configurações, aba Loja.
+- *Regime normal:* CBS de 10,4% e IBS de 0,1% a partir de 01/01/2027, com 60% de redução nos insumos agropecuários. PIS e Cofins saem zerados. O preço da prateleira é o total que o cliente paga; o imposto é separado de dentro dele.
+- *Simples Nacional:* campos novos a partir de 01/03/2027, com a alíquota efetiva que o contador informa. Quem optou por pagar por fora do DAS escolhe isso na aba Nota fiscal.
+- Em Configurações, Tributação, confirme com o contador a classificação de cada produto.
+- Falta validar na homologação da SEFAZ antes de usar em produção.
+
+**Tela inicial:** logomarca da loja e o que mudou nos produtos. Os números ficam em **Relatório individual**.
+
+**Relatório do fim do dia:** em **Fechamento do dia** (loja inteira) ou no próprio caixa. Traz vendas por forma e por vendedor, vendas a prazo com vencimentos, contas recebidas, cancelamentos, devoluções, trocas de vendedor, sangrias, conferência da gaveta e cada lançamento. Venda a prazo aparece, mas não conta como dinheiro na gaveta.
 
 **Cancelamentos:** o motivo é obrigatório. O relatório usa o dia do cancelamento, não o da venda, e mostra quem cancelou e quem autorizou.
 

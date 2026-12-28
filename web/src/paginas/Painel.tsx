@@ -17,16 +17,18 @@ const Alerta = ({ para, icone, children }: { para: string; icone: ReactNode; chi
   <Link to={para} className="linha fixa" style={{ padding: '12px 18px', borderBottom: '1px solid var(--linha)', textDecoration: 'none', color: 'inherit' }}>{icone}<span className="cresce">{children}</span><ChevronRight size={17} color="var(--tinta3)" /></Link>
 );
 
+/** O número ao lado do menu: quantos avisos vermelhos há, já que a tela inicial não mostra mais nenhum. */
+export const contarAtencao = (d: any) => [d.seguranca_problema, d.copia === 'falhou', d.pix_soltos, d.esquecidas, d.quebras, d.notas_problema, d.vencidos, d.boletos_problema, d.pagar_hoje?.n, d.diferencas].filter((x) => x === true || x > 0).length;
+
 export function Painel() {
   const { eu } = useSessao();
   const pode = usePode();
   const q = useDados<any>('/painel', { cada: 60_000 });
   const d = q.data;
   const per = periodoPadrao('30d');
-  const h = new Date().getHours();
   const s = (n: number, um: string, mais: string) => <><b className="num">{n}</b> {n === 1 ? um : mais}</>;
   return (
-    <Pagina titulo={`${h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite'}, ${eu.nome.split(' ')[0]}`} sub={!d ? '' : d.geral ? 'Como está a loja agora.' : d.hoje ? 'Aqui estão as suas vendas.' : 'O que precisa de você hoje.'}>
+    <Pagina titulo="Relatório individual" sub={!d ? '' : `${eu.nome.split(' ')[0]}, ` + (!d ? '' : d.geral ? 'veja como está a loja agora.' : d.hoje ? 'aqui estão as suas vendas.' : 'veja o que precisa de você hoje.')}>
       <Estado q={q}>{d && <>
         {d.hoje && <div className="grade">
           <div className="cartao dado"><span className="fraco">Vendas de hoje</span><b className="num">{reais(d.hoje.total)}</b><Compara agora={d.hoje.total} antes={d.semana_passada.total} com="que há uma semana" /></div>
@@ -47,7 +49,7 @@ export function Painel() {
             {d.vencidos > 0 && <Alerta para="/estoque?aba=validade" icone={<AlertTriangle size={19} className="ruim" />}>{s(d.vencidos, 'lote vencido na prateleira', 'lotes vencidos na prateleira')}</Alerta>}
             {d.boletos_problema > 0 && <Alerta para="/boletos" icone={<ScanBarcode size={19} className="ruim" />}>{s(d.boletos_problema, 'boleto recusado', 'boletos recusados')}</Alerta>}
             {d.pagar_hoje?.n > 0 && <Alerta para="/financeiro" icone={<Wallet size={19} className="ruim" />}>{s(d.pagar_hoje.n, 'conta para pagar hoje ou atrasada', 'contas para pagar hoje ou atrasadas')}: {reais(d.pagar_hoje.total)}</Alerta>}
-            {d.receber_vencido?.n > 0 && <Alerta para="/clientes?filtro=vencido" icone={<Users size={19} className="alerta" />}>{reais(d.receber_vencido.total)} de fiado vencido</Alerta>}
+            {d.receber_vencido?.n > 0 && <Alerta para="/clientes?filtro=vencido" icone={<Users size={19} className="alerta" />}>{reais(d.receber_vencido.total)} de contas de clientes vencidas</Alerta>}
             {d.vencendo > 0 && <Alerta para="/estoque?aba=validade" icone={<CalendarClock size={19} className="alerta" />}>{s(d.vencendo, 'lote perto de vencer', 'lotes perto de vencer')}</Alerta>}
             {d.acabando > 0 && <Alerta para="/estoque?aba=baixo" icone={<ShoppingCart size={19} className="alerta" />}>{s(d.acabando, 'produto com estoque baixo', 'produtos com estoque baixo')}</Alerta>}
             {d.a_pedir > 0 && <Alerta para="/estoque?aba=pedidos" icone={<Flag size={19} className="alerta" />}>{s(d.a_pedir, 'produto sinalizado para pedir', 'produtos sinalizados para pedir')}</Alerta>}

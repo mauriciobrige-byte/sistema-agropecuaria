@@ -23,24 +23,26 @@ const venda = z.object({
   entrega: z.object({ data: data.optional(), endereco: curto.min(3, 'informe o endereço da entrega') }).nullish(),
 });
 
-export function rotasVendas({ bd, rota, fiscal }: Rotas) {
+export function rotasVendas({ bd, rota, fiscal, boletos }: Rotas) {
   rota('POST', '/vendas', 'vendas.criar', async ({ c, corpo }) => {
     const { emitir, ...d } = corpo;
     if (vendas.precisaAceite(c)) return { id: vendas.enviarAoCaixa(c, d), aguardando: true };
     const id = vendas.finalizar(c, d);
+    // O boleto já está gravado com a venda; o registro no banco não segura o caixa. Se falhar, a rotina tenta de novo.
+    void boletos.registrarVenda(id).catch((e) => console.error('Boleto da venda', id, e));
     let nota = null;
     let aviso: string | null = null;
     if (emitir) {
       // A venda já está gravada: problema na nota nunca desfaz a venda.
       try {
-        nota = await fiscal.enviar(fiscal.criar(c.pode('fiscal.emitir') ? c : new Contexto(bd, c.logado, c.autorizador), id, emitir));
+        nota = await fiscal.enviar(fiscal.criar(c.pode('fiscal.emitir') ? c : new Contexto(bd, c.logado, c.autorizador), id, emitir === 'auto' ? fiscal.modeloDa(id) : emitir));
       } catch (e) {
         if (!(e instanceof Erro)) throw e;
         aviso = e.message;
       }
     }
     return { id, nota: nota && { id: nota.id, status: nota.status, mensagem: nota.mensagem }, aviso };
-  }, venda.extend({ emitir: z.enum(['65', '55']).nullish() }));
+  }, venda.extend({ emitir: z.enum(['auto', '65', '55']).nullish() }));
 
   rota('GET', '/vendas', 'vendas.criar', ({ c, q }) => {
     const { de, ate } = periodo(q);
@@ -61,19 +63,57 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   rota('GET', '/aceites', 'vendas.criar', ({ c }) => {
     const todas = c.pode('vendas.aceitar');
     const onde = todas ? `v.status = 'aguardando'` : `v.status IN ('aguardando','recusada') AND ${c.usuario.id} IN (v.vendedor_id, v.usuario_id)`;
-    return bd.todos(`SELECT v.id, v.status, v.criado_em, v.total, v.desconto, v.cancelamento, v.pedido, v.vendedor_id, c.nome AS cliente, u.nome AS vendedor, k.nome AS recusou, (SELECT GROUP_CONCAT(printf('%g', i.quantidade*1.0/COALESCE(i.emb_fator, 1000)) || ' ' || COALESCE(i.emb_unidade, i.unidade) || ' ' || i.nome, ', ') FROM venda_itens i WHERE i.venda_id = v.id) AS itens
-      FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id LEFT JOIN usuarios k ON k.id = v.cancelada_por WHERE ${onde} ORDER BY v.id LIMIT 200`).map(({ pedido, ...v }) => ({ ...v, fala: chat.ehVendedor(c, v.vendedor_id), formas: JSON.parse(pedido ?? '{}').pagamentos?.map((p: any) => p.forma) ?? [] }));
+    return bd.todos(`SELECT v.id, v.status, v.criado_em, v.enviada_em, v.total, v.desconto, v.cancelamento, v.pedido, v.vendedor_id, c.nome AS cliente, u.nome AS vendedor, k.nome AS recusou, (SELECT GROUP_CONCAT(printf('%g', i.quantidade*1.0/COALESCE(i.emb_fator, 1000)) || ' ' || COALESCE(i.emb_unidade, i.unidade) || ' ' || i.nome, ', ') FROM venda_itens i WHERE i.venda_id = v.id) AS itens
+      FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id LEFT JOIN usuarios k ON k.id = v.cancelada_por WHERE ${onde} ORDER BY v.status = 'recusada' DESC, v.enviada_em, v.id LIMIT 200`).map(({ pedido, ...v }) => ({ ...v, fala: chat.ehVendedor(c, v.vendedor_id), formas: JSON.parse(pedido ?? '{}').pagamentos?.map((p: any) => p.forma) ?? [] }));
   });
   rota('POST', '/vendas/:id/recusar', 'vendas.aceitar', ({ c, id, corpo }) => vendas.recusar(c, id, corpo.motivo), z.object({ motivo: curto.min(5, 'explique o motivo') }));
   rota('POST', '/vendas/:id/vendedor', 'vendas.aceitar', ({ c, id, corpo }) => vendas.trocarVendedor(c, id, corpo.vendedor_id), z.object({ vendedor_id: int }));
+  const notaDa = (id: number) => bd.um(`SELECT id, modelo, status FROM notas WHERE venda_id = ? AND finalidade = 'venda' AND status IN ('autorizada','processando') ORDER BY id DESC`, id);
+  const notaRecusada = (e: unknown) => e instanceof Erro && ['NOTA_RECUSADA', 'SEM_CONEXAO'].includes(e.codigo ?? '');
   rota('POST', '/vendas/:id/cancelar', null, async ({ c, id, corpo }) => {
-    const nota = bd.um(`SELECT id FROM notas WHERE venda_id = ? AND finalidade='venda' AND status = 'autorizada'`, id);
-    if (nota) {
-      vendas.exigirVer(c, bd.um('SELECT * FROM vendas WHERE id = ?', id)!);
-      await fiscal.cancelar(c, nota.id, corpo.motivo, true);
+    const nota = notaDa(id);
+    let comNota = false;
+    if (nota?.status === 'autorizada') {
+      vendas.ensaiar(c, () => vendas.cancelar(c, id, corpo.motivo, true));
+      try {
+        await fiscal.cancelar(c, nota.id, corpo.motivo, true);
+      } catch (e) {
+        if (!corpo.mesmo_assim || !notaRecusada(e)) throw e;
+        comNota = true;
+      }
     }
-    vendas.cancelar(c, id, corpo.motivo);
-  }, z.object({ motivo: curto.min(5, 'explique o motivo') }));
+    vendas.cancelar(c, id, corpo.motivo, comNota);
+    return { nota_pendente: comNota };
+  }, z.object({ motivo: curto.min(5, 'explique o motivo'), mesmo_assim: z.boolean().optional() }));
+  /** Troca a forma de recebimento. A nota é cancelada e sai outra; se a SEFAZ não aceitar, a troca vale assim mesmo e a nota fica marcada para o contador. */
+  rota('POST', '/vendas/:id/pagamento', null, async ({ c, id, corpo }) => {
+    const { refazer_nota, ...d } = corpo;
+    const nota = notaDa(id);
+    if (nota?.status === 'processando') throw new Erro('A SEFAZ ainda está respondendo sobre a nota desta venda. Espere um instante e tente de novo.');
+    vendas.ensaiar(c, () => vendas.trocarPagamento(c, { ...d, venda_id: id }));
+    let aviso: string | null = null;
+    let cancelada = false;
+    if (nota && refazer_nota) {
+      try {
+        await fiscal.cancelar(c, nota.id, d.motivo.trim().length < 15 ? `Forma de pagamento errada: ${d.motivo.trim()}` : d.motivo, true);
+        cancelada = true;
+      } catch (e) {
+        if (!notaRecusada(e)) throw e;
+        aviso = (e as Erro).message;
+      }
+    }
+    vendas.trocarPagamento(c, { ...d, venda_id: id });
+    void boletos.registrarVenda(id).catch((e) => console.error('Boleto da venda', id, e));
+    if (nota && !cancelada) bd.atualizar('notas', nota.id, { pendencia: 'pagamento' });
+    if (!cancelada) return { nota: nota ? 'pendente' : null, aviso };
+    try {
+      const n = await fiscal.enviar(fiscal.criar(c.pode('fiscal.emitir') ? c : new Contexto(bd, c.logado, c.autorizador), id, nota!.modelo as '65' | '55'));
+      return { nota: n.status, aviso: n.status === 'autorizada' ? null : n.mensagem };
+    } catch (e) {
+      if (!(e instanceof Erro)) throw e;
+      return { nota: 'sem', aviso: e.message };
+    }
+  }, z.object({ pagamentos: venda.shape.pagamentos.unwrap().min(1), cliente_id: int.nullish(), motivo: curto.min(5, 'explique o motivo'), refazer_nota: z.boolean().default(true) }));
   rota('POST', '/vendas/:id/devolver', 'vendas.devolver', async ({ c, id, corpo }) => {
     const r = vendas.devolverVenda(c, { ...corpo, venda_id: id });
     if (!corpo.emitir_nota) return r;
@@ -90,6 +130,10 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   rota('GET', '/avisos', null, ({ c }) => chat.avisos(c));
   rota('GET', '/chat', null, ({ c }) => chat.conversas(c));
   rota('GET', '/chat/:id', null, ({ c, id }) => chat.ler(c, id));
+  /* Direto de uma pessoa para outra */
+  rota('GET', '/chat/pessoa/:id', null, ({ c, id }) => chat.lerPessoa(c, id));
+  rota('POST', '/chat/pessoa/:id', null, ({ c, id, corpo }) => chat.escreverPessoa(c, id, corpo.texto), z.object({ texto: z.string().trim().min(1, 'escreva a mensagem').max(1000) }));
+  rota('POST', '/chat/pessoa/:id/visto', null, ({ c, id, corpo }) => chat.dispensarPessoa(c, id, corpo.ate), z.object({ ate: int }));
   rota('POST', '/chat', null, ({ c, corpo }) => chat.escrever(c, corpo), z.object({ vendedor_id: int.nullish(), venda_id: int.nullish(), texto: z.string().trim().min(1, 'escreva a mensagem').max(1000) }));
   rota('POST', '/chat/:id/visto', null, ({ c, id, corpo }) => chat.dispensar(c, id, corpo.ate), z.object({ ate: int }));
 
@@ -133,6 +177,7 @@ export function rotasVendas({ bd, rota, fiscal }: Rotas) {
   rota('POST', '/caixa/movimento', 'caixa.sangria', ({ c, corpo }) => caixa.movimentar(c, corpo.tipo, corpo.valor, corpo.obs), z.object({ tipo: z.enum(['sangria', 'suprimento']), valor: int.min(1), obs: curto }));
   rota('POST', '/caixa/fechar', 'caixa.operar', ({ c, corpo }) => { const r = cego(c, fechamento.fechar(c, corpo.contagem, corpo.obs)); pedirCopia(); return r; }, z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
   rota('POST', '/caixa/conferir', 'caixa.operar', ({ c, corpo }) => fechamento.conferir(c, corpo.contagem, corpo.obs), z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
+  rota('GET', '/caixas/:id/vendas', null, ({ c, id }) => fechamento.vendasDoCaixa(c, id));
   rota('GET', '/caixas/:id/relatorio', null, ({ c, id, q }) => fechamento.relatorioCaixa(c, id, q.conferencia ? int.parse(Number(q.conferencia)) : null));
   rota('GET', '/fechamento-do-dia', null, ({ c, q }) => {
     if (!c.pode('caixa.ver_todos')) c.exigir('relatorios.ver');

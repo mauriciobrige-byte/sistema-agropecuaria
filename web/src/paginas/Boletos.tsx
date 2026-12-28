@@ -99,6 +99,20 @@ function Feitos({ ids, filtro, aoFechar }: { ids: number[]; filtro: string; aoFe
   return <Janela titulo="Boletos" aoFechar={aoFechar}><div className="pilha p">{q.data?.filter((x) => ids.includes(x.id)).map((x) => <button key={x.id} className="bt" style={{ justifyContent: 'space-between' }} onClick={() => setVer(x.id)}><span className="num">{dataBr(x.vencimento)}</span>{estado(x)}<span className="num">{reais(x.valor)}</span></button>)}</div></Janela>;
 }
 
+/** Os boletos que nasceram com a venda. Aparece ao concluir e na página da venda, e acompanha o registro no banco. */
+export function BoletosDaVenda({ venda }: { venda: number }) {
+  const { eu } = useSessao();
+  const pode = usePode()('clientes.receber');
+  const q = useDados<any[]>(pode ? `/boletos?venda=${venda}` : null, { cada: 4000 });
+  const [ver, setVer] = useState<number | null>(null);
+  if (!pode) return <Faixa>O boleto foi gerado e aparece em Boletos, para quem recebe as contas.</Faixa>;
+  return <div className="pilha p" style={{ width: '100%' }}>
+    {q.data?.map((b) => <button key={b.id} type="button" className="bt" style={{ justifyContent: 'space-between' }} onClick={() => setVer(b.id)}><span className="linha fixa" style={{ gap: 6 }}><ScanBarcode size={16} />Boleto <span className="num">{dataBr(b.vencimento)}</span></span>{estado(b)}<b className="num">{reais(b.valor)}</b></button>)}
+    {eu.config.boletos.provedor === 'simulado' && !!q.data?.length && <span className="mini fraco">Boletos em modo de teste: ainda não vão para o Asaas.</span>}
+    {ver && <VerBoleto id={ver} aoFechar={() => setVer(null)} />}
+  </div>;
+}
+
 export function VerBoleto({ id, aoFechar }: { id: number; aoFechar: () => void }) {
   const { eu } = useSessao();
   const pode = usePode();

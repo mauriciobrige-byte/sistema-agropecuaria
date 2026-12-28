@@ -1,3 +1,4 @@
+import { CLASSES } from '../../../shared/reforma.ts';
 import { Combine, Pencil, Plus, Printer, Scissors, SlidersHorizontal, Star, Trash2, Upload } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
@@ -104,7 +105,7 @@ export function FormProduto() {
   const trata = ['Medicamentos veterinários', 'Defensivos', 'Sementes'].includes(cat?.nome) || d.exige_receita !== 'nao';
   if (id && !q.data) return <Estado q={q}>{null}</Estado>;
   const salvar = () => {
-    const c = ['codigo', 'ean', 'nome', 'categoria_id', 'marca', 'unidade', 'preco', 'preco_atacado', 'qtd_atacado', 'estoque_min', 'estoque_max', 'local', 'controla_estoque', 'controla_lote', 'fracionado', 'codigo_balanca', 'granel_origem_id', 'granel_fator', 'exige_receita', 'registro_mapa', 'principio_ativo', 'classe', 'carencia', 'indicacao', 'ciclo_dias', 'ciclo_texto', 'ncm', 'cest', 'origem', 'perfil_fiscal_id', 'favorito', 'ativo', 'obs', 'embalagens', ...(custo ? ['margem', 'custo4'] : []), ...(id ? [] : ['estoque_inicial', 'lote', 'validade'])];
+    const c = ['codigo', 'ean', 'nome', 'categoria_id', 'marca', 'unidade', 'preco', 'preco_atacado', 'qtd_atacado', 'estoque_min', 'estoque_max', 'local', 'controla_estoque', 'controla_lote', 'fracionado', 'codigo_balanca', 'granel_origem_id', 'granel_fator', 'exige_receita', 'registro_mapa', 'principio_ativo', 'classe', 'carencia', 'indicacao', 'ciclo_dias', 'ciclo_texto', 'ncm', 'cest', 'origem', 'perfil_fiscal_id', 'ibscbs_classificacao', 'favorito', 'ativo', 'obs', 'embalagens', ...(custo ? ['margem', 'custo4'] : []), ...(id ? [] : ['estoque_inicial', 'lote', 'validade'])];
     const x = Object.fromEntries(c.map((k) => [k, d[k] === '' ? null : d[k]]).filter(([, v]) => v !== undefined));
     for (const k of ['ncm', 'cest', 'ean']) if (x[k]) x[k] = String(x[k]).replace(/\D/g, '');
     for (const k of ['preco_atacado', 'qtd_atacado', 'ciclo_dias']) if (!x[k]) x[k] = null;
@@ -156,6 +157,7 @@ export function FormProduto() {
         </div>}</Cartao>
         <Cartao titulo="Nota fiscal"><div className="form">
           <Campo rotulo="NCM" classe="c3" dica="8 números. Está na nota do fornecedor."><Texto valor={d.ncm} aoMudar={m('ncm')} inputMode="numeric" /></Campo><Campo rotulo="CEST" classe="c3"><Texto valor={d.cest} aoMudar={m('cest')} inputMode="numeric" /></Campo>
+          <Campo rotulo="IBS e CBS" classe="c6" dica="Ração, vacina e remédio de cão, gato e outros animais domésticos não têm a redução."><Lista vazio="Do grupo de tributação" valor={d.ibscbs_classificacao} aoMudar={(v) => m('ibscbs_classificacao')(v || null)} opcoes={Object.entries(CLASSES).map(([k, c]) => [k, c.nome])} /></Campo>
           <Campo rotulo="Grupo de tributação" classe="c6" dica="Os grupos são definidos com o contador em Configurações."><Lista vazio="Escolher" valor={d.perfil_fiscal_id} aoMudar={(v) => m('perfil_fiscal_id')(v ? Number(v) : null)} opcoes={(fis.data ?? []).map((f) => [f.id, f.nome])} /></Campo>
           <Campo rotulo="Origem" classe="c6"><Lista valor={d.origem} aoMudar={m('origem')} opcoes={[['0', 'Nacional'], ['1', 'Importado direto'], ['2', 'Importado, comprado no Brasil'], ['3', 'Nacional, importação entre 40% e 70%'], ['4', 'Nacional, processo produtivo básico'], ['5', 'Nacional, importação até 40%'], ['6', 'Importado direto, sem similar'], ['7', 'Importado sem similar, comprado no Brasil'], ['8', 'Nacional, importação acima de 70%']]} /></Campo>
           <div className="c6" style={{ alignSelf: 'end', paddingBottom: 9 }}><Marcar valor={d.ativo} aoMudar={m('ativo')}>Produto ativo</Marcar></div>

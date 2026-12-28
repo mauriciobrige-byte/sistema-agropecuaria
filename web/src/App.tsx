@@ -23,8 +23,10 @@ import { Estoque } from './paginas/Estoque.tsx';
 import { FechamentoDia } from './paginas/Fechamento.tsx';
 import { Caixas, Financeiro } from './paginas/Financeiro.tsx';
 import { Imprimir } from './paginas/Imprimir.tsx';
+import { Inicio } from './paginas/Inicio.tsx';
 import { Notas } from './paginas/Notas.tsx';
-import { Painel } from './paginas/Painel.tsx';
+import { BoletosPagar } from './paginas/Pagar.tsx';
+import { contarAtencao, Painel } from './paginas/Painel.tsx';
 import { Vender } from './paginas/Pdv.tsx';
 import { FichaProduto, FormProduto, Produtos, Promocoes } from './paginas/Produtos.tsx';
 import { Juntar, Repetidos } from './paginas/Repetidos.tsx';
@@ -33,13 +35,13 @@ import { Aceites, Entregas, Orcamentos, Venda, Vendas } from './paginas/Vendas.t
 
 type Item = { para: string; nome: string; icone: ComponentType<{ size?: number }>; perm?: Permissao | Permissao[]; selo?: string };
 const MENU: { grupo?: string; itens: Item[] }[] = [
-  { itens: [{ para: '/', nome: 'Início', icone: Home }] },
+  { itens: [{ para: '/', nome: 'Início', icone: Home }, { para: '/relatorio-individual', nome: 'Relatório individual', icone: BarChart3, selo: 'atencao' }] },
   { grupo: 'Vendas', itens: [
     { para: '/vendas', nome: 'Vendas', icone: ShoppingBasket, perm: 'vendas.criar' }, { para: '/aceites', nome: 'Aceite do caixa', icone: CheckCheck, perm: 'vendas.criar', selo: 'aceites' }, { para: '/orcamentos', nome: 'Orçamentos', icone: ClipboardList, perm: 'vendas.criar' },
-    { para: '/entregas', nome: 'Entregas', icone: Truck, perm: 'entregas.gerir', selo: 'entregas' }, { para: '/caixas', nome: 'Caixa', icone: Wallet, perm: ['caixa.operar', 'caixa.ver_todos'] }, { para: '/fechamento', nome: 'Fechamento do dia', icone: CalendarCheck, perm: ['caixa.ver_todos', 'relatorios.ver'] }, { para: '/cancelamentos', nome: 'Cancelamentos', icone: XCircle, perm: ['vendas.cancelar', 'relatorios.ver'] },
+    { para: '/entregas', nome: 'Entregas', icone: Truck, perm: 'entregas.gerir', selo: 'entregas' }, { para: '/caixas', nome: 'Caixa', icone: Wallet, perm: ['caixa.operar', 'caixa.ver_todos'] }, { para: '/pagar', nome: 'Boletos a pagar', icone: ScanBarcode, perm: 'contas.boletos', selo: 'boletos_hoje' }, { para: '/fechamento', nome: 'Fechamento do dia', icone: CalendarCheck, perm: ['caixa.ver_todos', 'relatorios.ver'] }, { para: '/cancelamentos', nome: 'Cancelamentos', icone: XCircle, perm: ['vendas.cancelar', 'relatorios.ver'] },
     { para: '/comissoes', nome: 'Comissões e metas', icone: HandCoins, perm: 'vendas.criar' },
   ] },
-  { grupo: 'Clientes', itens: [{ para: '/clientes', nome: 'Clientes', icone: Users, perm: 'clientes.ver' }, { para: '/boletos', nome: 'Boletos', icone: ScanBarcode, perm: 'clientes.receber', selo: 'boletos_problema' }, { para: '/lembretes', nome: 'Pós-venda', icone: Bell, perm: 'clientes.ver', selo: 'lembretes' }] },
+  { grupo: 'Clientes', itens: [{ para: '/clientes', nome: 'Clientes', icone: Users, perm: 'clientes.ver' }, { para: '/boletos', nome: 'Boletos de clientes', icone: ScanBarcode, perm: 'clientes.receber', selo: 'boletos_problema' }, { para: '/lembretes', nome: 'Pós-venda', icone: Bell, perm: 'clientes.ver', selo: 'lembretes' }] },
   { grupo: 'Mercadoria', itens: [
     { para: '/produtos', nome: 'Produtos', icone: Package, perm: 'produtos.ver' }, { para: '/estoque', nome: 'Estoque e pedidos', icone: Boxes, perm: ['produtos.ver', 'estoque.inventario', 'estoque.divergencias'], selo: 'a_pedir' },
     { para: '/contagem', nome: 'Contagem do dia', icone: ClipboardCheck, perm: ['estoque.inventario', 'estoque.divergencias'] }, { para: '/compras', nome: 'Notas de entrada', icone: FileInput, perm: 'compras.gerir' }, { para: '/fornecedores', nome: 'Fornecedores', icone: Warehouse, perm: 'compras.gerir' }, { para: '/promocoes', nome: 'Promoções', icone: Percent, perm: 'produtos.editar' },
@@ -96,7 +98,7 @@ function Casca() {
   const [senha, setSenha] = useState(false);
   const painel = useDados<any>('/painel', { cada: 60_000 });
   const av = useAvisos();
-  const selos: Record<string, number> = { ...painel.data, aceites: av?.lado === 'caixa' ? av.a_aceitar : av?.voltaram };
+  const selos: Record<string, number> = { ...painel.data, atencao: painel.data ? contarAtencao(painel.data) : 0, aceites: av?.lado === 'caixa' ? av.a_aceitar : av?.voltaram };
   useEffect(() => { setMenu(false); document.querySelector('.conteudo')?.scrollTo(0, 0); }, [local.pathname]);
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
@@ -134,9 +136,9 @@ function Casca() {
         </header>
         <main className="conteudo">
           <Routes>
-            <Route path="/" element={<Painel />} />
+            <Route path="/" element={<Inicio />} /><Route path="/relatorio-individual" element={<Painel />} />
             {R('/vendas', 'vendas.criar', <Vendas />)}{R('/vendas/:id', 'vendas.criar', <Venda />)}{R('/aceites', 'vendas.criar', <Aceites />)}{R('/fechamento', ['caixa.ver_todos', 'relatorios.ver'], <FechamentoDia />)}{R('/cancelamentos', ['vendas.cancelar', 'relatorios.ver'], <Relatorio fixo="cancelamentos" />)}{R('/dados', ['dados.exportar', 'produtos.editar', 'clientes.editar', 'financeiro.editar'], <Dados />)}{R('/orcamentos', 'vendas.criar', <Orcamentos />)}{R('/entregas', ['entregas.gerir', 'vendas.criar'], <Entregas />)}{R('/caixas', ['caixa.operar', 'caixa.ver_todos'], <Caixas />)}
-            {R('/clientes', 'clientes.ver', <Clientes />)}{R('/clientes/importar', 'clientes.editar', <Dados fixo="clientes" />)}{R('/clientes/:id', 'clientes.ver', <FichaCliente />)}{R('/boletos', 'clientes.receber', <Boletos />)}{R('/lembretes', 'clientes.ver', <Lembretes />)}
+            {R('/pagar', 'contas.boletos', <BoletosPagar />)}{R('/clientes', 'clientes.ver', <Clientes />)}{R('/clientes/importar', 'clientes.editar', <Dados fixo="clientes" />)}{R('/clientes/:id', 'clientes.ver', <FichaCliente />)}{R('/boletos', 'clientes.receber', <Boletos />)}{R('/lembretes', 'clientes.ver', <Lembretes />)}
             {R('/produtos', 'produtos.ver', <Produtos />)}{R('/produtos/novo', 'produtos.editar', <FormProduto />)}{R('/produtos/importar', 'produtos.editar', <Dados fixo="produtos" />)}{R('/produtos/repetidos', 'produtos.editar', <Repetidos />)}{R('/produtos/juntar', 'produtos.editar', <Juntar />)}{R('/produtos/:id', 'produtos.ver', <FichaProduto />)}{R('/produtos/:id/editar', 'produtos.editar', <FormProduto />)}
             {R('/estoque', ['produtos.ver', 'estoque.inventario', 'estoque.divergencias'], <Estoque />)}{R('/contagem', ['estoque.inventario', 'estoque.divergencias'], <ContagemDia />)}{R('/compras', 'compras.gerir', <Compras />)}{R('/compras/nova', 'compras.gerir', <NovaCompra />)}{R('/compras/despesa', 'compras.gerir', <NovaDespesa />)}{R('/fornecedores', 'compras.gerir', <Fornecedores />)}{R('/promocoes', 'produtos.editar', <Promocoes />)}
             {R('/financeiro', 'financeiro.ver', <Financeiro />)}{R('/notas', 'fiscal.emitir', <Notas />)}{R('/notas/nova', 'fiscal.emitir', <EmitirNota />)}{R('/comparar', 'relatorios.ver', <Comparar />)}{R('/comissoes', 'vendas.criar', <Comissoes />)}{R('/receituario', 'receitas.ver', <Relatorio fixo="controlados" />)}{R('/relatorios', 'relatorios.ver', <Relatorios />)}{R('/relatorios/:nome', ['relatorios.ver', 'auditoria.ver'], <Relatorio />)}

@@ -67,11 +67,11 @@ function Movimento() {
   const [p, setP] = useState(periodoPadrao('mes'));
   const q = useDados<{ linhas: any[]; entrou: number; saiu: number }>(`/financeiro/movimento${consulta(p)}`);
   const d = q.data;
-  const oque = (x: any) => ({ venda: `${x.n} ${x.n === 1 ? 'venda' : 'vendas'}`, recebimento: x.descricao ?? `${x.n} ${x.n === 1 ? 'recebimento' : 'recebimentos'} de fiado`, cancelamento: 'Vendas canceladas', devolucao: 'Devoluções a clientes', pagamento: x.descricao ?? 'Conta paga' } as Record<string, string>)[x.tipo] ?? x.tipo;
+  const oque = (x: any) => ({ venda: `${x.n} ${x.n === 1 ? 'venda' : 'vendas'}`, recebimento: x.descricao ?? `${x.n} ${x.n === 1 ? 'recebimento' : 'recebimentos'} de contas de clientes`, cancelamento: 'Vendas canceladas', devolucao: 'Devoluções a clientes', pagamento: x.descricao ?? 'Conta paga' } as Record<string, string>)[x.tipo] ?? x.tipo;
   return <><div className="linha entre nao-imprime"><Periodo valor={p} aoMudar={setP} />{d && <div className="linha"><button className="bt" onClick={() => window.print()}><Printer size={16} />Imprimir</button><button className="bt" onClick={() => baixarArquivo(`entradas-e-saidas-${p.de}-${p.ate}.csv`, paraCsv([['Dia', 'O que foi', 'De ou para', 'Forma', 'Valor'], ...d.linhas.map((x) => [dataBr(x.dia), oque(x), x.pessoa, nomeForma(x.forma), (x.valor / 100).toFixed(2).replace('.', ',')])]))}><Download size={16} />Abrir no Excel</button></div>}</div>
     <Estado q={q}>{d && <><div className="grade"><div className="cartao dado"><span className="fraco">Entrou</span><b className="num bom">{reais(d.entrou)}</b></div><div className="cartao dado"><span className="fraco">Saiu</span><b className="num">{reais(d.saiu)}</b></div><div className="cartao dado"><span className="fraco">Ficou</span><b className={`num ${d.entrou < d.saiu ? 'ruim' : ''}`}>{reais(d.entrou - d.saiu)}</b></div></div>
       <section className="cartao rolagem">{d.linhas.length ? <table><thead><tr><th>Dia</th><th>O que foi</th><th>De ou para</th><th>Forma</th><th className="dir">Entrou</th><th className="dir">Saiu</th></tr></thead><tbody>{d.linhas.map((x, i) => <tr key={i}><td className="num">{x.dia !== d.linhas[i - 1]?.dia && dataBr(x.dia)}</td><td>{oque(x)}</td><td>{x.pessoa}</td><td>{nomeForma(x.forma)}</td><td className="dir num">{x.valor > 0 && reais(x.valor)}</td><td className="dir num">{x.valor < 0 && reais(-x.valor)}</td></tr>)}</tbody></table> : <Vazio>Sem dinheiro entrando ou saindo neste período.</Vazio>}</section>
-      <p className="fraco mini">Venda fiada aparece só no dia em que o cliente paga. Cartão aparece no dia da venda, pelo valor cheio, antes da taxa da maquininha. Sangria e suprimento não contam: o dinheiro só muda de lugar.</p></>}</Estado></>;
+      <p className="fraco mini">Venda a prazo aparece só no dia em que o cliente paga. Cartão aparece no dia da venda, pelo valor cheio, antes da taxa da maquininha. Sangria e suprimento não contam: o dinheiro só muda de lugar.</p></>}</Estado></>;
 }
 
 function Fluxo() {
@@ -96,7 +96,7 @@ function Resultado() {
     <L n={`Vendas (${d.vendas})`} v={d.bruto} /><L n="Descontos" v={d.desconto} c="sub" menos /><L n="Devoluções" v={d.devolvido} c="sub" menos /><L n="Vendas líquidas" v={d.liquida} c="total" /><L n="Custo da mercadoria" v={d.custo} c="sub" menos /><L n={`Lucro bruto${d.liquida ? ` (${pct(Math.round((d.lucro_bruto / d.liquida) * 1000) * 10)})` : ''}`} v={d.lucro_bruto} c="total" />
     <L n="Taxas de cartão (estimadas)" v={d.taxas} c="sub" menos /><L n={d.impostos_estimados ? 'Impostos (estimados)' : 'Impostos'} v={d.impostos} c="sub" menos /><L n="Perdas de estoque" v={d.perdas} c="sub" menos />{d.despesas.map((x: any) => <L key={x.nome} n={x.nome} v={x.valor} c="sub" menos />)}{d.juros_recebidos > 0 && <L n="Juros recebidos" v={d.juros_recebidos} c="sub" />}{d.outras_receitas > 0 && <L n="Outras receitas" v={d.outras_receitas} c="sub" />}
     <div className="total"><span>Resultado</span><span className={d.resultado < 0 ? 'ruim' : 'bom'}>{reais(d.resultado)}</span></div>{d.retiradas > 0 && <L n="Retiradas do dono" v={d.retiradas} c="sub" menos />}</div></Cartao>
-    <div className="pilha"><Faixa>As vendas contam no dia em que foram feitas, inclusive as fiadas. As despesas contam no mês do vencimento. A compra de mercadoria não aparece como despesa: ela vira custo quando o produto é vendido.</Faixa>{d.impostos_estimados && d.impostos === 0 && <Faixa tipo="alerta">Os impostos não estão no cálculo. Lance o DAS como conta a pagar ou informe a alíquota em Configurações.</Faixa>}</div></div>}</Estado></>;
+    <div className="pilha"><Faixa>As vendas contam no dia em que foram feitas, inclusive as a prazo. As despesas contam no mês do vencimento. A compra de mercadoria não aparece como despesa: ela vira custo quando o produto é vendido.</Faixa>{d.impostos_estimados && d.impostos === 0 && <Faixa tipo="alerta">Os impostos não estão no cálculo. Lance o DAS como conta a pagar ou informe a alíquota em Configurações.</Faixa>}</div></div>}</Estado></>;
 }
 
 /* ---------- Caixa ---------- */
@@ -108,10 +108,12 @@ export function Caixas() {
   const [tela, setTela] = useState<null | 'abrir' | 'sangria' | 'suprimento' | 'fechar' | 'parcial'>(null);
   const [ver, setVer] = useState<{ caixa: number; conferencia?: number | null } | null>(null);
   const aguardando = useAvisos()?.a_aceitar ?? 0;
+  const hojePagar = useDados<any>('/painel').data?.boletos_hoje ?? 0;
   const c = meu.data?.aberto;
   const deAntes = c && c.aberto_em.slice(0, 10) < hojeIso();
   return (
     <Pagina titulo="Caixa" acoes={pode('caixa.operar') && (c ? <><button className="bt" onClick={() => setTela('sangria')}><ArrowUpFromLine size={16} />Sangria</button><button className="bt" onClick={() => setTela('suprimento')}><ArrowDownToLine size={16} />Suprimento</button><button className="bt" onClick={() => setTela('parcial')}><ClipboardCheck size={16} />Fechamento parcial</button><button className="bt pri" onClick={() => setTela('fechar')}><Lock size={16} />Fechar caixa</button></> : <button className="bt pri" onClick={() => setTela('abrir')}>Abrir caixa</button>)}>
+      {pode('contas.boletos') && hojePagar > 0 && <Faixa tipo="alerta">{hojePagar === 1 ? '1 boleto de empresa para pagar hoje.' : `${hojePagar} boletos de empresas para pagar hoje.`} <Link to="/pagar">Ver boletos</Link></Faixa>}
       {deAntes && <Faixa tipo="alerta">Este caixa está aberto desde {dataBr(c.aberto_em)}. Feche e abra um novo para cada dia ter o seu fechamento.</Faixa>}
       <Estado q={meu}>{c ? <Cartao titulo={`Seu caixa, aberto em ${dataHoraBr(c.aberto_em)}`}><div className="pilha"><ResumoCaixa c={c} />
         {c.conferencias.length > 0 && <div className="linha"><span className="fraco">Conferências deste caixa:</span>{c.conferencias.map((x: any) => <button key={x.id} className="bt p num" onClick={() => setVer({ caixa: c.id, conferencia: x.id })}>{x.quando.slice(11, 16)}, {x.diferenca ? `diferença de ${reais(x.diferenca)}` : 'certo'}</button>)}</div>}</div></Cartao> : pode('caixa.operar') && <Faixa>Seu caixa está fechado. Abra para começar o dia.</Faixa>}</Estado>
@@ -119,7 +121,7 @@ export function Caixas() {
       {tela === 'abrir' && <AbrirCaixa aoFechar={() => setTela(null)} aoAbrir={() => { void meu.refetch(); void lista.refetch(); setTela(null); }} />}
       {(tela === 'sangria' || tela === 'suprimento') && <MovCaixa tipo={tela} aoFechar={() => setTela(null)} />}
       {(tela === 'fechar' || tela === 'parcial') && c && <ContarCaixa c={c} parcial={tela === 'parcial'} aguardando={aguardando} aoFechar={() => setTela(null)} aoFeito={(caixa, conferencia) => { setTela(null); setVer({ caixa, conferencia }); }} />}
-      {ver && <VerRelatorio {...ver} aoFechar={() => setVer(null)} />}
+      {ver && <VerRelatorio key={ver.conferencia} {...ver} corrigir={!!c && ver.caixa === c.id} aoConferir={(conferencia) => setVer({ caixa: ver.caixa, conferencia })} aoFechar={() => setVer(null)} />}
     </Pagina>
   );
 }

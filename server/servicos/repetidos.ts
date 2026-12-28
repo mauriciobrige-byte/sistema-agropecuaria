@@ -88,7 +88,7 @@ function juntarTudo(c: Contexto, d: Juncao, simular: boolean) {
   return r;
 }
 
-const COMPLETA = ['categoria_id', 'marca', 'margem', 'local', 'registro_mapa', 'principio_ativo', 'classe', 'carencia', 'indicacao', 'ciclo_dias', 'ciclo_texto', 'ncm', 'cest', 'perfil_fiscal_id'];
+const COMPLETA = ['categoria_id', 'marca', 'margem', 'local', 'registro_mapa', 'principio_ativo', 'classe', 'carencia', 'indicacao', 'ciclo_dias', 'ciclo_texto', 'ncm', 'cest', 'perfil_fiscal_id', 'ibscbs_classificacao'];
 
 function executar(c: Contexto, d: Juncao) {
   const bd = c.bd;

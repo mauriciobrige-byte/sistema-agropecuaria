@@ -1,14 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Banknote, Clock, CreditCard, FileText, HandCoins, MessageCircle, Minus, PauseCircle, Plus, Printer, QrCode, ScanBarcode, ShoppingCart, Tag, Trash2, Truck, UserRound, X } from 'lucide-react';
+import { ArrowLeft, Banknote, Clock, CreditCard, FileText, MessageCircle, Minus, PauseCircle, Plus, Printer, QrCode, ScanBarcode, ShoppingCart, Tag, Trash2, Truck, UserRound, X, Wallet } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { formataDoc, linkWhats, UFS } from '../../../shared/documentos.ts';
 import { aplicaPct, dataBr, lerQtd, numero2, pct, qtd, ratear, reais, somaDias, somaMeses, totalItem } from '../../../shared/numeros.ts';
-import { comoVendido, type Embalagem, type Forma, nomeForma, palavrasNoNome, paraEstoque, precoVenda, type Promocao, RECEITAS, type TipoReceita } from '../../../shared/regras.ts';
+import { ehPrazo, comoVendido, type Embalagem, type Forma, nomeForma, palavrasNoNome, paraEstoque, precoVenda, type Promocao, RECEITAS, type TipoReceita } from '../../../shared/regras.ts';
 import { avisar, avisarErro, Campo, Escolher, Faixa, hojeIso, Janela, JanelaForm, Lista, Marcar, Numero, Segmento, Texto, useAtraso, useDados } from '../componentes/base.tsx';
 import { api, imprimir, pegar, usarPasse } from '../lib/api.ts';
 import { type Eu, SessaoCtx, usePode, useSessao } from '../lib/sessao.tsx';
-import { GerarBoletos } from './Boletos.tsx';
+import { BoletosDaVenda } from './Boletos.tsx';
 import { BotaoChat } from '../componentes/chat.tsx';
 import { PixAutomatico } from '../componentes/pix.tsx';
 import { FormCliente } from './Clientes.tsx';
@@ -16,7 +16,7 @@ import { FormCliente } from './Clientes.tsx';
 type Prod = { id: number; nome: string; codigo: string; unidade: string; preco: number; preco_atacado: number | null; qtd_atacado: number | null; estoque: number; disponivel: number; reservado: number; controla_estoque: number; fracionado: number; exige_receita: TipoReceita; promocao: Promocao | null; carencia: string | null; indicacao: string | null; local: string | null; proximo_lote: { lote: string; validade: string | null } | null; embalagens?: Embalagem[] };
 /** `quantidade` e `preco` são da embalagem escolhida (`e`), ou da unidade do produto quando vai solto. */
 type Item = { chave: string; p: Prod; e?: Embalagem | null; quantidade: number; preco: number | null };
-type Cli = { id: number; nome: string; doc?: string | null; telefone?: string | null; /** Sem permissão para ver o fiado, estes três não chegam. */ limite?: number; devendo?: number; vencido?: number; bloqueado: number; credito: number; prazo_dias: number; propriedade?: string | null; autorizados?: string | null };
+type Cli = { id: number; nome: string; doc?: string | null; telefone?: string | null; /** Sem permissão para ver as contas, estes três não chegam. */ limite?: number; devendo?: number; vencido?: number; bloqueado: number; credito: number; prazo_dias: number; propriedade?: string | null; autorizados?: string | null };
 type Carrinho = { chave: string; itens: Item[]; cliente: Cli | null; desconto: number; frete: number; obs: string; retirado_por: string; vendedor_id: number | null; doc_nota: string; entrega: { data: string; endereco: string } | null; orcamento_id: number | null; pedido?: Pedido | null };
 /** Venda que já foi enviada ao caixa e está sendo aceita por ele ou corrigida por quem vendeu. */
 type Pedido = { id: number; vendedor: string; vendedor_id: number; pagamentos: Pg[] };
@@ -279,7 +279,7 @@ function Pdv({ pausado, dono, porPin, trocarVendedor, aoTerminar }: { pausado: b
         </div>
         <div className="dirt">
           <button className="cli" onClick={() => setTela('cliente')}><UserRound size={20} />
-            <span className="cresce corta">{c.cliente ? <><b>{c.cliente.nome}</b><br /><span className="mini fraco">{c.cliente.propriedade || (c.cliente.limite === undefined || c.cliente.devendo === undefined ? formataDoc(c.cliente.doc) : c.cliente.limite ? `Limite livre: ${reais(Math.max(0, c.cliente.limite - c.cliente.devendo))}` : 'Sem limite de fiado')}</span></> : 'Escolher cliente'}</span>
+            <span className="cresce corta">{c.cliente ? <><b>{c.cliente.nome}</b><br /><span className="mini fraco">{c.cliente.propriedade || (c.cliente.limite === undefined || c.cliente.devendo === undefined ? formataDoc(c.cliente.doc) : c.cliente.limite ? `Limite livre: ${reais(Math.max(0, c.cliente.limite - c.cliente.devendo))}` : 'Só compra à vista')}</span></> : 'Escolher cliente'}</span>
             {!!c.cliente?.vencido && <span className="selo ruim">Deve {reais(c.cliente.vencido)} vencido</span>}<kbd>F3</kbd></button>
           <div className="itens">
             {!c.itens.length && <div className="vazio"><ShoppingCart size={30} />Os produtos da venda aparecem aqui.</div>}
@@ -464,7 +464,7 @@ function FormReceita({ itens, valores, cliente, aoFechar, aoSalvar }: { itens: I
 
 const OPCOES: { forma: Forma; icone: ReactNode; tecla: string }[] = [
   { forma: 'dinheiro', icone: <Banknote size={20} />, tecla: '1' }, { forma: 'pix', icone: <QrCode size={20} />, tecla: '2' }, { forma: 'debito', icone: <CreditCard size={20} />, tecla: '3' },
-  { forma: 'credito', icone: <CreditCard size={20} />, tecla: '4' }, { forma: 'prazo', icone: <HandCoins size={20} />, tecla: '5' }, { forma: 'vale', icone: <Tag size={20} />, tecla: '6' },
+  { forma: 'credito', icone: <CreditCard size={20} />, tecla: '4' }, { forma: 'boleto', icone: <ScanBarcode size={20} />, tecla: '5' }, { forma: 'carteira', icone: <Wallet size={20} />, tecla: '6' }, { forma: 'vale', icone: <Tag size={20} />, tecla: '7' },
 ];
 type Pg = { forma: Forma; valor: number; pix_id?: number; parcelas?: number; vencimentos?: { data: string; valor: number }[] };
 
@@ -483,7 +483,7 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
   const [valor, setValor] = useState<number | null>(null);
   const [parcelas, setParcelas] = useState(ultimo?.vencimentos?.length || ultimo?.parcelas || 1);
   const [venc, setVenc] = useState(ultimo?.vencimentos?.[0]?.data ?? somaDias(hojeIso(), cliente?.prazo_dias ?? 30));
-  const [emitir, setEmitir] = useState<'' | '65' | '55'>(pode('fiscal.emitir') && eu.config.fiscal.emitir_nfce_auto ? '65' : '');
+  const [emitir, setEmitir] = useState<'' | 'auto' | '65' | '55'>(pode('fiscal.emitir') && eu.config.fiscal.emitir_nfce_auto ? 'auto' : '');
   const [indo, setIndo] = useState(false);
   const v = envia ? Math.min(valor ?? falta, falta) : valor ?? falta;
   const troco = !envia && forma === 'dinheiro' ? Math.max(0, v - falta) : 0;
@@ -493,8 +493,10 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
   const [caiu, setCaiu] = useState<{ id: number; valor: number } | null>(null);
   const pixId = auto && forma === 'pix' && caiu?.valor === v ? caiu.id : undefined;
   const pix = useDados<{ codigo: string; imagem: string }>(!auto && !envia && forma === 'pix' && falta > 0 && v > 0 ? `/pix?valor=${v}&txid=V${chave.replace(/-/g, '').slice(0, 20)}` : null, { manter: false });
-  const precisaCliente = (forma === 'prazo' || forma === 'vale') && !cliente;
-  const linha = (pix_id = pixId): Pg => ({ forma, valor: v, ...(forma === 'prazo' ? { vencimentos: datas } : forma === 'credito' ? { parcelas } : forma === 'pix' && pix_id ? { pix_id } : {}) });
+  const precisaCliente = (ehPrazo(forma) || forma === 'vale') && !cliente;
+  /** Toda venda a prazo gera boleto, e o banco exige o documento de quem paga. */
+  const semDoc = ehPrazo(forma) && !!cliente && !cliente.doc;
+  const linha = (pix_id = pixId): Pg => ({ forma, valor: v, ...(ehPrazo(forma) ? { vencimentos: datas } : forma === 'credito' ? { parcelas } : forma === 'pix' && pix_id ? { pix_id } : {}) });
 
   const mandar = async (lista: Pg[]) => {
     setIndo(true);
@@ -502,6 +504,7 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
   };
   async function concluir(pix_id?: number) {
     if (precisaCliente) return pedirCliente();
+    if (semDoc && falta > 0) return avisarErro('Cadastre o CPF ou CNPJ do cliente para gerar o boleto.');
     if (v <= 0 && falta > 0) return avisarErro('Informe o valor.');
     const lista = falta > 0 ? [...pags, linha(pix_id)] : pags;
     const soma = lista.reduce((s, p) => s + p.valor, 0);
@@ -510,7 +513,7 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
     setIndo(true);
     try {
       const r = await api('POST', '/vendas', { ...pedido(), pagamentos: lista, emitir: emitir || null });
-      aoConcluir({ ...r, troco: soma - total, prazo: lista.some((p) => p.forma === 'prazo') });
+      aoConcluir({ ...r, troco: soma - total, prazo: lista.some((p) => ehPrazo(p.forma)) });
     } catch (e) { avisarErro(e); } finally { setIndo(false); }
   }
   /** Enter não pula a espera: só o botão próprio conclui sem o banco confirmar. */
@@ -521,7 +524,7 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
       <div className="grade dois" onKeyDown={(e) => { const o = OPCOES.find((x) => e.altKey && x.tecla === e.key); if (o) { e.preventDefault(); trocar(o.forma); } }}>
         <div className="pilha">
           {pags.map((p, i) => <div key={i} className="linha entre fixa cartao" style={{ padding: '6px 6px 6px 14px' }}><span className="cresce">{nomeForma(p.forma)}</span><b className="num">{reais(p.valor)}</b><button type="button" className="bt leve p" aria-label="Tirar" onClick={() => setPags(pags.filter((_, k) => k !== i))}><Trash2 size={15} /></button></div>)}
-          <div className="formas">{OPCOES.filter((o) => o.forma !== 'vale' || (cliente?.credito ?? 0) > 0).map((o) => <button type="button" key={o.forma} className={forma === o.forma ? 'on' : ''} aria-pressed={forma === o.forma} title={`Alt+${o.tecla}`} onClick={() => trocar(o.forma)}>{o.icone}{o.forma === 'prazo' ? 'Fiado' : o.forma === 'vale' ? `Crédito (${numero2(cliente!.credito)})` : nomeForma(o.forma).replace('Cartão de ', '').replace(/^./, (x) => x.toUpperCase())}</button>)}</div>
+          <div className="formas">{OPCOES.filter((o) => o.forma !== 'vale' || (cliente?.credito ?? 0) > 0).map((o) => <button type="button" key={o.forma} className={forma === o.forma ? 'on' : ''} aria-pressed={forma === o.forma} title={`Alt+${o.tecla}`} onClick={() => trocar(o.forma)}>{o.icone}{o.forma === 'vale' ? `Crédito (${numero2(cliente!.credito)})` : nomeForma(o.forma).replace('Cartão de ', '').replace(/^./, (x) => x.toUpperCase())}</button>)}</div>
           <Campo rotulo={forma === 'dinheiro' && !envia ? 'Quanto o cliente deu' : 'Valor'}><Numero key={`${forma}${pags.length}`} valor={v} aoMudar={(x) => setValor(x ?? 0)} className="grande" autoFocus /></Campo>
           {forma === 'dinheiro' && !envia && <div className="linha">{[...new Set([falta, ...[1000, 2000, 5000, 10_000, 20_000].map((n) => Math.ceil(falta / n) * n)])].filter((n) => n >= falta && n > 0).slice(0, 5).map((n) => <button type="button" key={n} className="bt p num" onClick={() => setValor(n)}>{n === falta ? 'Exato' : reais(n)}</button>)}</div>}
         </div>
@@ -533,14 +536,15 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
           {forma === 'pix' && !envia && !auto && (pix.error ? <Faixa tipo="alerta">{pix.error.message}</Faixa> : pix.data && <div className="pilha p" style={{ justifyItems: 'center' }}><img src={pix.data.imagem} alt="QR Code do Pix" width={210} height={210} /><button type="button" className="bt p" onClick={() => { void navigator.clipboard?.writeText(pix.data!.codigo).then(() => avisar('Código Pix copiado.')); }}>Copiar código</button><span className="fraco mini" style={{ textAlign: 'center' }}>Confira o recebimento no aplicativo do banco antes de concluir.</span></div>)}
           {forma === 'credito' && <Campo rotulo="Parcelas no cartão"><Lista valor={parcelas} aoMudar={(x) => setParcelas(Number(x))} opcoes={Array.from({ length: 12 }, (_, i) => [i + 1, i ? `${i + 1}x de ${reais(v / (i + 1))}` : 'À vista'])} /></Campo>}
           {!envia && (forma === 'debito' || forma === 'credito') && <p className="fraco">Passe o cartão na maquininha e conclua depois de aprovado.</p>}
-          {forma === 'prazo' && cliente && <>
+          {ehPrazo(forma) && cliente && <>
+            {semDoc ? <Faixa tipo="alerta">Falta o CPF ou CNPJ de {cliente.nome}. Sem ele o banco não registra o boleto. <button type="button" className="bt p" onClick={pedirCliente}>Escolher ou cadastrar cliente</button> <Link to={`/clientes/${cliente.id}`}>Abrir a ficha</Link></Faixa> : <p className="fraco">{forma === 'boleto' ? 'O cliente paga pelo boleto.' : 'Fica na carteira da loja: o cliente pode pagar aqui ou pelo boleto.'} O boleto de cada parcela vai sozinho para o Asaas.</p>}
             {cliente.limite === undefined || cliente.devendo === undefined ? <p className="fraco">O sistema confere o limite do cliente ao concluir.</p> : <div className="lista-def num"><div><span>Limite</span><span>{reais(cliente.limite)}</span></div><div><span>Já deve</span><span className={cliente.vencido ? 'ruim' : ''}>{reais(cliente.devendo)}</span></div><div><span>Fica devendo</span><b className={cliente.devendo + v > cliente.limite ? 'ruim' : ''}>{reais(cliente.devendo + v)}</b></div></div>}
             <div className="form"><Campo rotulo="Parcelas" classe="c4"><Lista valor={parcelas} aoMudar={(x) => setParcelas(Number(x))} opcoes={Array.from({ length: 24 }, (_, i) => [i + 1, `${i + 1}x`])} /></Campo><Campo rotulo="Primeiro vencimento" classe="c8"><Texto type="date" min={hojeIso()} valor={venc} aoMudar={(x) => x && setVenc(x)} /></Campo></div>
             <div className="linha"><button type="button" className="bt p" onClick={() => setVenc(somaDias(hojeIso(), 30))}>30 dias</button><button type="button" className="bt p" onClick={() => setVenc(somaDias(hojeIso(), 60))}>60 dias</button><button type="button" className="bt p" onClick={() => setVenc(somaMeses(hojeIso(), 6))}>Safra (6 meses)</button></div>
             {parcelas > 1 && <p className="fraco mini num">{datas.map((d) => `${dataBr(d.data)}: ${reais(d.valor)}`).join('  ·  ')}</p>}
           </>}
-          {precisaCliente && <Faixa tipo="alerta">Para {forma === 'prazo' ? 'vender fiado' : 'usar crédito'}, primeiro escolha o cliente.</Faixa>}
-          {!envia && pode('fiscal.emitir') && <Campo rotulo="Nota fiscal" dica={eu.config.fiscal.provedor === 'simulado' ? 'Modo de teste: a nota não tem valor fiscal.' : eu.config.fiscal.ambiente === 'homologacao' ? 'Ambiente de homologação: sem valor fiscal.' : undefined}><Lista valor={emitir} aoMudar={(x) => setEmitir(x as '')} opcoes={[['', 'Não emitir agora'], ['65', 'NFC-e (cupom fiscal)'], ['55', 'NF-e (nota grande)']]} /></Campo>}
+          {precisaCliente && <Faixa tipo="alerta">Para {ehPrazo(forma) ? 'vender a prazo' : 'usar crédito'}, primeiro escolha o cliente.</Faixa>}
+          {!envia && pode('fiscal.emitir') && <Campo rotulo="Nota fiscal" dica={eu.config.fiscal.provedor === 'simulado' ? 'Modo de teste: a nota não tem valor fiscal.' : eu.config.fiscal.ambiente === 'homologacao' ? 'Ambiente de homologação: sem valor fiscal.' : undefined}><Lista valor={emitir} aoMudar={(x) => setEmitir(x as '')} opcoes={[['auto', 'Emitir a nota (o sistema escolhe)'], ['65', 'NFC-e (cupom fiscal)'], ['55', 'NF-e (nota grande)'], ['', 'Não emitir agora']]} /></Campo>}
         </div>
       </div>
     </JanelaForm>
@@ -549,9 +553,6 @@ function Pagar({ envia, inicial, total, cliente, pedido, chave, aoFechar, aoConc
 
 function Concluida({ v, aoFechar }: { v: { id: number; troco: number; total: number; nota: any; aviso: string | null; cliente: Cli | null; prazo: boolean; aguardando?: boolean; aceita?: boolean }; aoFechar: () => void }) {
   const { eu } = useSessao();
-  const pode = usePode();
-  const [boleto, setBoleto] = useState(false);
-  if (boleto) return <GerarBoletos filtro={`venda=${v.id}`} aoFechar={() => setBoleto(false)} />;
   if (v.aguardando) return (
     <Janela titulo={`Venda ${v.id} enviada para o caixa`} aoFechar={aoFechar} rodape={<button className="bt pri g larga" autoFocus onClick={aoFechar}>Próximo cliente</button>}>
       <div className="pilha" style={{ textAlign: 'center' }}><div className="num" style={{ fontSize: 40, fontWeight: 750 }}>{reais(v.total)}</div><p>Peça para o cliente passar no caixa e informar o número <b className="num">{v.id}</b>{v.cliente && <> ou o nome <b>{v.cliente.nome}</b></>}.</p><p className="fraco">Ela entra no sistema quando o caixa aceitar. Se precisar de correção, você recebe um aviso na tela.</p></div>
@@ -564,9 +565,9 @@ function Concluida({ v, aoFechar }: { v: { id: number; troco: number; total: num
         {v.aviso && <Faixa tipo="alerta">A venda foi registrada, mas a nota não saiu. {v.aviso}</Faixa>}
         {v.nota && v.nota.status !== 'autorizada' && <Faixa tipo="alerta">A venda foi registrada. Nota {v.nota.status === 'rejeitada' ? 'rejeitada' : 'pendente'}: {v.nota.mensagem}</Faixa>}
         {v.nota?.status === 'autorizada' && <Faixa tipo="bom">Nota emitida{eu.config.fiscal.provedor === 'simulado' ? ' em modo de teste, sem valor fiscal' : ''}.</Faixa>}
+        {v.prazo && <BoletosDaVenda venda={v.id} />}
         <div className="linha" style={{ justifyContent: 'center' }}>
           <button className="bt" onClick={() => imprimir(`venda/${v.id}`)}><Printer size={17} />Imprimir cupom</button>
-          {v.prazo && pode('clientes.receber') && <button className="bt" onClick={() => setBoleto(true)}><ScanBarcode size={17} />Gerar boleto</button>}
           {v.cliente?.telefone && <a className="bt" target="_blank" rel="noreferrer" href={linkWhats(v.cliente.telefone, `Olá, ${v.cliente.nome.split(' ')[0]}! Sua compra na ${eu.config.empresa.nome} ficou em ${reais(v.total)}. Obrigado!`)}><MessageCircle size={17} />Agradecer no WhatsApp</a>}
         </div>
       </div>

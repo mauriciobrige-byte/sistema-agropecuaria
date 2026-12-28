@@ -1,12 +1,13 @@
 import { limpaDoc, docValido } from '../../shared/documentos.ts';
 import { custoTotal, diasEntre, pct, ratear, reais, somaDias, totalItem } from '../../shared/numeros.ts';
-import { type Embalagem, type Forma, FORMAS, paraEstoque, precoAutomatico, precoVenda, type Promocao, RECEITAS } from '../../shared/regras.ts';
+import { ehPrazo, type Embalagem, type Forma, FORMAS, nomeForma, paraEstoque, precoAutomatico, precoVenda, type Promocao, RECEITAS } from '../../shared/regras.ts';
 import type { Banco, Linha } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { exigirCaixa, exigirDinheiro, lancar } from './caixa.ts';
 import { avisarVendedor } from './chat.ts';
 import * as estoque from './estoque.ts';
+import { boletosDaVenda } from './boletos.ts';
 import { conferirPix, usarPix } from './pix.ts';
 import { baixar, situacao, verificarCredito } from './fiado.ts';
 
@@ -142,6 +143,17 @@ function validarReceitas(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar
   }
 }
 
+/** Toda venda a prazo gera boleto, e o banco não registra boleto sem CPF ou CNPJ. */
+function exigirPagador(c: Contexto, d: DadosVenda) {
+  const ps = d.pagamentos ?? [];
+  if (ps.some((p) => ehPrazo(p.forma) || p.forma === 'vale') && !d.cliente_id) throw new Erro('Identifique o cliente para vender no boleto, na carteira ou usar crédito.');
+  if (!ps.some((p) => ehPrazo(p.forma))) return;
+  const cli = c.bd.um('SELECT nome, doc FROM clientes WHERE id = ?', d.cliente_id);
+  if (!cli?.doc || !docValido(cli.doc)) throw new Erro(`Cadastre o CPF ou CNPJ de ${cli?.nome ?? 'quem compra'}: sem ele o banco não registra o boleto.`, 422, 'BOLETO', { cliente_id: d.cliente_id });
+}
+/** "A prazo" é como as versões antigas mandavam. Vale como carteira. */
+const semAntigas = (d: DadosVenda): DadosVenda => (d.pagamentos?.some((p) => p.forma === 'prazo') ? { ...d, pagamentos: d.pagamentos.map((p) => (p.forma === 'prazo' ? { ...p, forma: 'carteira' as Forma } : p)) } : d);
+
 /** Vale tanto para quem envia ao caixa quanto para quem conclui. Devolve o documento da nota já limpo. */
 function validar(c: Contexto, d: DadosVenda, m: ReturnType<typeof montar>) {
   const minimo = lerConfig(c.bd).vendas.exigir_cliente_acima;
@@ -162,9 +174,10 @@ function pedidoVivo(c: Contexto, id: number): Linha {
   if (v.status !== 'aguardando' && v.status !== 'recusada') throw new Erro(v.status === 'concluida' ? `A venda ${id} já foi aceita.` : `A venda ${id} não está mais esperando o caixa.`, 409, 'JA_ACEITA');
   return v;
 }
-/** Confere tudo o que a venda exige, mas não mexe em estoque, caixa, fiado nem relatórios. */
+/** Confere tudo o que a venda exige, mas não mexe em estoque, caixa, contas nem relatórios. */
 export function enviarAoCaixa(c: Contexto, d: DadosVenda): number {
   c.exigir('vendas.criar');
+  d = semAntigas(d);
   const repetida = d.chave && c.bd.um('SELECT id FROM vendas WHERE chave = ?', d.chave);
   if (repetida) return repetida.id;
   return c.bd.transacao(() => {
@@ -173,7 +186,7 @@ export function enviarAoCaixa(c: Contexto, d: DadosVenda): number {
     const doc = validar(c, d, m);
     const soma = (d.pagamentos ?? []).reduce((s, p) => s + p.valor, 0);
     if (d.pagamentos?.length && soma !== m.total) throw new Erro('O valor da forma de pagamento não bate com o total.');
-    if (d.pagamentos?.some((p) => p.forma === 'prazo' || p.forma === 'vale') && !d.cliente_id) throw new Erro('Identifique o cliente para vender a prazo ou usar crédito.');
+    exigirPagador(c, d);
     estoque.respeitarReserva(c, m.itens.map((i) => ({ produto_id: i.p.id, quantidade: i.quantidade })), d.pedido_id ?? null);
     // Faz a saída do estoque e desfaz: assim o vendedor já sabe na hora se falta produto.
     const DESFAZ = Symbol();
@@ -181,7 +194,9 @@ export function enviarAoCaixa(c: Contexto, d: DadosVenda): number {
       c.bd.transacao(() => { for (const i of m.itens) estoque.sair(c, i.p.id, 'venda', i.quantidade); throw DESFAZ; });
     } catch (e) { if (e !== DESFAZ) throw e; }
     if (!ped && d.orcamento_id && c.bd.um('SELECT status FROM vendas WHERE id = ?', d.orcamento_id)?.status !== 'orcamento') throw new Erro('Este orçamento já virou venda ou foi cancelado.');
-    const cab = { ...cabecalho(c, d, m), chave: d.chave, status: 'aguardando', doc_nota: doc || null, pedido: JSON.stringify({ pagamentos: d.pagamentos ?? [], receitas: d.receitas ?? [], receita_do_item: d.itens.map((i) => i.receita ?? null) }) };
+    // Mexer em uma venda que já está na fila não faz perder o lugar. Voltou recusada ou ficou de outro dia: entra no fim.
+    const enviada_em = ped?.status === 'aguardando' && ped.enviada_em >= hoje() ? undefined : agora();
+    const cab = { ...cabecalho(c, d, m), chave: d.chave, enviada_em, status: 'aguardando', doc_nota: doc || null, pedido: JSON.stringify({ pagamentos: d.pagamentos ?? [], receitas: d.receitas ?? [], receita_do_item: d.itens.map((i) => i.receita ?? null) }) };
     let id: number;
     if (ped) {
       id = ped.id;
@@ -230,6 +245,7 @@ export function trocarVendedor(c: Contexto, id: number, vendedor_id: number) {
 
 export function finalizar(c: Contexto, d: DadosVenda) {
   c.exigir('vendas.criar');
+  d = semAntigas(d);
   // Mesmo pedido enviado duas vezes (duplo clique, rede lenta) não vira duas vendas.
   const repetida = d.chave && c.bd.um('SELECT id FROM vendas WHERE chave = ?', d.chave);
   if (repetida) return repetida.id as number;
@@ -248,9 +264,9 @@ export function finalizar(c: Contexto, d: DadosVenda) {
     if (pago < m.total) throw new Erro(`Falta receber ${reais(m.total - pago)}.`);
     const troco = pago - m.total;
     if (troco > dinheiro) throw new Erro('O troco só pode sair de pagamento em dinheiro.');
-    const prazo = pags.filter((p) => p.forma === 'prazo').reduce((s, p) => s + p.valor, 0);
+    const prazo = pags.filter((p) => ehPrazo(p.forma)).reduce((s, p) => s + p.valor, 0);
     const vale = pags.filter((p) => p.forma === 'vale').reduce((s, p) => s + p.valor, 0);
-    if ((prazo || vale) && !d.cliente_id) throw new Erro('Identifique o cliente para vender a prazo ou usar crédito.');
+    exigirPagador(c, d);
     if (prazo) {
       c.exigir('vendas.prazo');
       verificarCredito(c, d.cliente_id!, prazo);
@@ -299,9 +315,10 @@ export function finalizar(c: Contexto, d: DadosVenda) {
       trocoResta -= t;
       c.bd.inserir('venda_pagamentos', { venda_id: venda, forma: p.forma, valor: p.valor - t, troco: t, parcelas: Math.max(1, p.parcelas ?? 1), detalhe: p.detalhe });
       lancar(c, cx.id, 'venda', p.forma, p.valor - t, { tipo: 'venda', id: venda });
-      if (p.forma === 'prazo') criarParcelas(c, d.cliente_id!, venda, p);
+      if (ehPrazo(p.forma)) criarParcelas(c, d.cliente_id!, venda, p);
       if (p.forma === 'pix') usarPix(c, p, { venda_id: venda });
     }
+    if (prazo) boletosDaVenda(c, venda);
     if (vale) c.bd.exec('UPDATE clientes SET credito = credito - ? WHERE id = ?', vale, d.cliente_id);
     if (c.autorizador) c.auditar('venda.autorizada', 'venda', venda, { total: m.total, desconto: m.desconto });
     return venda;
@@ -316,14 +333,20 @@ function criarParcelas(c: Contexto, cliente_id: number, venda_id: number, p: Pag
   const cat = c.bd.valor(`SELECT id FROM categorias_fin WHERE nome = 'Venda a prazo'`);
   venc.forEach((v, k) => c.bd.inserir('titulos', {
     tipo: 'receber', cliente_id, categoria_id: cat, descricao: `Venda ${venda_id}`, documento: String(venda_id), parcela: `${k + 1}/${venc.length}`,
-    emissao: hoje(), vencimento: v.data, valor: v.valor, venda_id, criado_em: agora(),
+    emissao: hoje(), vencimento: v.data, valor: v.valor, venda_id, forma: p.forma, criado_em: agora(),
   }));
 }
 
 const lotesDoItem = (c: Contexto, item_id: number) => c.bd.todos('SELECT * FROM venda_item_lotes WHERE item_id = ? ORDER BY id DESC', item_id);
 
 /** A nota autorizada precisa ser cancelada antes (rota cuida disso). Aqui desfaz estoque, contas e dinheiro. */
-export function cancelar(c: Contexto, id: number, motivo: string) {
+const DESFAZER = Symbol();
+/** Faz tudo e desfaz: descobre o que impediria, antes de mexer na nota, que não tem volta. */
+export function ensaiar(c: Contexto, fn: () => unknown) {
+  try { c.bd.transacao(() => { fn(); throw DESFAZER; }); } catch (e) { if (e !== DESFAZER) throw e; }
+}
+/** `comNota`: a SEFAZ não aceitou cancelar a nota, e a pessoa decidiu desfazer a venda mesmo assim. */
+export function cancelar(c: Contexto, id: number, motivo: string, comNota = false) {
   const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', id);
   if (!v) throw naoAchou('Venda');
   const esperando = v.status === 'aguardando' || v.status === 'recusada';
@@ -343,8 +366,9 @@ export function cancelar(c: Contexto, id: number, motivo: string) {
     }
     if (v.status !== 'concluida') throw new Erro('Esta venda não pode ser cancelada.');
     if (v.devolvido > 0) throw new Erro('Esta venda já teve devolução. Devolva os itens restantes em vez de cancelar.');
-    if (c.bd.um(`SELECT 1 FROM notas WHERE venda_id = ? AND finalidade = 'venda' AND status IN ('autorizada','processando')`, id)) throw new Erro('Cancele a nota fiscal antes de cancelar a venda.', 409, 'NOTA');
-    if (c.bd.valor(`SELECT COUNT(*) FROM titulos WHERE venda_id = ? AND pago > 0`, id)) throw new Erro('Já houve pagamento do fiado desta venda. Faça uma devolução em vez de cancelar.');
+    if (comNota) c.bd.exec(`UPDATE notas SET pendencia = 'cancelada' WHERE venda_id = ? AND finalidade = 'venda' AND status = 'autorizada'`, id);
+    if (c.bd.um(`SELECT 1 FROM notas WHERE venda_id = ? AND finalidade = 'venda' AND status IN ('processando'${comNota ? '' : `,'autorizada'`})`, id)) throw new Erro('Cancele a nota fiscal antes de cancelar a venda.', 409, 'NOTA');
+    if (c.bd.valor(`SELECT COUNT(*) FROM titulos WHERE venda_id = ? AND pago > 0`, id)) throw new Erro('Já houve pagamento de parcela desta venda. Faça uma devolução em vez de cancelar.');
     for (const i of c.bd.todos('SELECT * FROM venda_itens WHERE venda_id = ?', id)) {
       estoque.devolver(c, i.produto_id, 'cancelamento', i.quantidade, lotesDoItem(c, i.id) as any, { tipo: 'venda', id });
     }
@@ -360,7 +384,66 @@ export function cancelar(c: Contexto, id: number, motivo: string) {
       lancar(c, destino, 'cancelamento', p.forma, -p.valor, { tipo: 'venda', id });
     }
     c.bd.atualizar('vendas', id, { status: 'cancelada', cancelada_em: agora(), cancelada_por: c.usuario.id, cancelamento: motivo, entrega_status: null });
-    c.auditar('venda.cancelamento', 'venda', id, { total: v.total, motivo });
+    c.auditar('venda.cancelamento', 'venda', id, { total: v.total, motivo, ...(comNota ? { nota: 'continua autorizada' } : {}) });
+  });
+}
+
+export type TrocaPagamento = { venda_id: number; cliente_id?: number | null; pagamentos: Pagamento[]; motivo: string };
+/**
+ * Corrige a forma de recebimento de uma venda já aceita. O valor da venda não muda.
+ * Caixa aberto: a gaveta acompanha. Caixa já fechado: a contagem daquele dia fica como foi conferida, e só quem confere caixas pode trocar.
+ */
+export function trocarPagamento(c: Contexto, d: TrocaPagamento) {
+  c.exigir('vendas.cancelar', 'Trocar a forma de recebimento de uma venda aceita precisa de autorização.');
+  if (d.motivo.trim().length < 5) throw new Erro('Explique o motivo da troca.');
+  c.bd.transacao(() => {
+    const v = c.bd.um('SELECT * FROM vendas WHERE id = ?', d.venda_id);
+    if (!v) throw naoAchou('Venda');
+    exigirVer(c, v);
+    if (v.status !== 'concluida') throw new Erro('Só dá para trocar o pagamento de uma venda concluída.');
+    if (v.devolvido > 0) throw new Erro('Esta venda já teve devolução. A forma de recebimento não pode mais mudar.');
+    if (c.bd.valor('SELECT COUNT(*) FROM titulos WHERE venda_id = ? AND pago > 0', v.id)) throw new Erro('O cliente já pagou parte desta venda. Estorne o recebimento antes de trocar.');
+    const cx = c.bd.um('SELECT * FROM caixas WHERE id = ?', v.caixa_id)!;
+    if (cx.fechado_em) c.exigir('caixa.ver_todos', 'O caixa desta venda já foi fechado. Trocar o pagamento agora precisa de autorização de quem confere os caixas.');
+
+    const pags = semAntigas({ itens: [], pagamentos: d.pagamentos } as DadosVenda).pagamentos!.filter((p) => p.valor > 0);
+    if (pags.some((p) => !(p.forma in FORMAS))) throw new Erro('Forma de pagamento inválida.');
+    if (pags.reduce((s, p) => s + p.valor, 0) !== v.total) throw new Erro(`A soma precisa dar ${reais(v.total)}, o valor da venda.`);
+    const antes = c.bd.todos('SELECT * FROM venda_pagamentos WHERE venda_id = ? ORDER BY id', v.id);
+    const por = (l: { forma: string; valor: number }[], f: string) => l.filter((p) => p.forma === f).reduce((s, p) => s + p.valor, 0);
+    const formas = [...new Set([...antes, ...pags].map((p) => p.forma as string))];
+    const cliente_id = v.cliente_id ?? d.cliente_id ?? null;
+    if (cliente_id !== v.cliente_id) c.bd.atualizar('vendas', v.id, { cliente_id });
+    exigirPagador(c, { itens: [], cliente_id, pagamentos: pags } as DadosVenda);
+    // O que o banco confirmou como Pix entrou como Pix: isso não se troca.
+    const confirmado = c.bd.valor(`SELECT COALESCE(SUM(valor_pago), 0) FROM pix_cobrancas WHERE venda_id = ? AND status = 'usado'`, v.id) as number;
+    if (por(pags, 'pix') < confirmado) throw new Erro(`O banco confirmou ${reais(confirmado)} em Pix nesta venda. Esse valor precisa continuar como Pix.`);
+    const pixNovo = por(pags, 'pix') - Math.max(confirmado, por(antes as any, 'pix'));
+    if (pixNovo > 0) conferirPix(c, [{ forma: 'pix', valor: pixNovo }]);
+
+    // Desfaz o que era a prazo e o crédito usado, para o limite ser conferido sem contar a mesma compra duas vezes.
+    c.bd.exec(`UPDATE titulos SET status = 'cancelado' WHERE venda_id = ? AND status = 'aberto'`, v.id);
+    const vale = por(pags, 'vale') - por(antes as any, 'vale');
+    if (vale > 0 && situacao(c.bd, cliente_id!).credito < vale) throw new Erro('O cliente não tem crédito suficiente.');
+    if (vale) c.bd.exec('UPDATE clientes SET credito = credito - ? WHERE id = ?', vale, cliente_id);
+    const prazo = pags.filter((p) => ehPrazo(p.forma)).reduce((s, p) => s + p.valor, 0);
+    if (prazo) { c.exigir('vendas.prazo'); verificarCredito(c, cliente_id!, prazo); }
+
+    if (!cx.fechado_em) for (const f of formas) {
+      const dif = por(pags, f) - por(antes as any, f);
+      if (f === 'dinheiro' && dif < 0) exigirDinheiro(c, cx.id, -dif);
+      lancar(c, cx.id, 'troca', f, dif, { tipo: 'venda', id: v.id, obs: d.motivo.trim() });
+    }
+    c.bd.destravar(() => c.bd.exec('DELETE FROM venda_pagamentos WHERE venda_id = ?', v.id));
+    for (const p of pags) {
+      c.bd.inserir('venda_pagamentos', { venda_id: v.id, forma: p.forma, valor: p.valor, troco: 0, parcelas: Math.max(1, p.parcelas ?? 1), detalhe: p.detalhe });
+      if (ehPrazo(p.forma)) criarParcelas(c, cliente_id!, v.id, p);
+    }
+    if (prazo) boletosDaVenda(c, v.id);
+    const texto = (l: { forma: string; valor: number }[]) => l.map((p) => `${nomeForma(p.forma)} ${reais(p.valor)}`).join(' e ');
+    const de = texto(antes as any), para = texto(pags);
+    c.bd.inserir('trilha', { quando: agora(), area: 'caixa', acao: 'venda.pagamento', caixa_id: cx.id, ref_tipo: 'venda', ref_id: v.id, texto: `De ${de} para ${para}. ${d.motivo.trim()}`, usuario_id: c.usuario.id, autorizador_id: c.autorizador?.id });
+    c.auditar('venda.pagamento', 'venda', v.id, { de, para, motivo: d.motivo.trim() });
   });
 }
 
@@ -412,7 +495,7 @@ export function devolverVenda(c: Contexto, d: Devolucao) {
       }
     }
     if (d.destino === 'dinheiro') {
-      if (c.bd.valor(`SELECT COUNT(*) FROM titulos WHERE venda_id = ? AND status = 'aberto'`, v.id)) throw new Erro('Esta venda tem fiado em aberto. Abata da conta em vez de devolver dinheiro.');
+      if (c.bd.valor(`SELECT COUNT(*) FROM titulos WHERE venda_id = ? AND status = 'aberto'`, v.id)) throw new Erro('Esta venda tem conta em aberto. Abata da conta em vez de devolver dinheiro.');
       const cx = exigirCaixa(c);
       exigirDinheiro(c, cx.id, total);
       lancar(c, cx.id, 'devolucao', 'dinheiro', -total, { tipo: 'venda', id: v.id, obs: d.motivo });
@@ -455,6 +538,6 @@ export function detalhe(c: Contexto, id: number) {
   return {
     ...v, itens, pagamentos: c.bd.todos('SELECT * FROM venda_pagamentos WHERE venda_id = ?', id), titulos: c.bd.todos('SELECT * FROM titulos WHERE venda_id = ? ORDER BY vencimento', id),
     receitas: c.bd.todos('SELECT * FROM receitas WHERE venda_id = ?', id), devolucoes: c.bd.todos('SELECT * FROM devolucoes WHERE venda_id = ?', id),
-    notas: c.bd.todos(`SELECT id, modelo, finalidade, status, numero, serie, chave, protocolo, mensagem, url_danfe, url_qrcode, url_consulta, provedor, ambiente, autorizada_em FROM notas WHERE venda_id = ? ORDER BY id DESC`, id),
+    notas: c.bd.todos(`SELECT pendencia, tributos, id, modelo, finalidade, status, numero, serie, chave, protocolo, mensagem, url_danfe, url_qrcode, url_consulta, provedor, ambiente, autorizada_em FROM notas WHERE venda_id = ? ORDER BY id DESC`, id),
   };
 }

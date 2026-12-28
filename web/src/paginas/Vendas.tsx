@@ -1,14 +1,15 @@
-import { FileText, MessageCircle, Printer, RotateCcw, ScanBarcode, ShoppingCart, Undo2, UserRound, XCircle } from 'lucide-react';
+import { FileText, MessageCircle, Printer, RotateCcw, ScanBarcode, ShoppingCart, Undo2, UserRound, Wallet, XCircle } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { formataDoc, linkWhats } from '../../../shared/documentos.ts';
 import { dataBr, dataHoraBr, qtd, reais } from '../../../shared/numeros.ts';
-import { comoVendido, nomeForma, RECEITAS } from '../../../shared/regras.ts';
-import { avisar, avisarErro, Campo, CampoBusca, Cartao, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { comoVendido, ehPrazo, nomeForma, RECEITAS } from '../../../shared/regras.ts';
+import { avisar, avisarErro, Campo, CampoBusca, Cartao, Estado, Faixa, hojeIso, JanelaForm, Lista, Marcar, Numero, Pagina, PedirMotivo, Periodo, periodoPadrao, Segmento, Selo, Tabela, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { abrirChat } from '../componentes/chat.tsx';
 import { consulta, imprimir } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
-import { GerarBoletos } from './Boletos.tsx';
+import { BoletosDaVenda, GerarBoletos } from './Boletos.tsx';
+import { CancelarVenda, TrocarPagamento } from './Corrigir.tsx';
 
 export function Vendas() {
   const [p, setP] = useState(periodoPadrao('hoje'));
@@ -35,9 +36,11 @@ export function Venda() {
   const { eu } = useSessao();
   const nav = useNavigate();
   const q = useDados<any>(`/vendas/${id}`, { manter: false });
-  const [tela, setTela] = useState<null | 'cancelar' | 'devolver' | 'boleto' | 'recusar' | 'vendedor'>(null);
+  const [tela, setTela] = useState<null | 'cancelar' | 'devolver' | 'boleto' | 'recusar' | 'vendedor' | 'pagamento'>(null);
   const cancelar = useGravar('Venda cancelada.', () => setTela(null));
   const emitir = useGravar<any>(null, (r) => (r.status === 'autorizada' ? avisar('Nota autorizada.') : avisarErro(`Nota ${r.status}: ${r.mensagem ?? ''}`)));
+  const [cancelarNota, setCancelarNota] = useState<any>(null);
+  const cn = useGravar('Nota cancelada.', () => setCancelarNota(null));
   const v = q.data;
   if (!v) return <Estado q={q}>{null}</Estado>;
   const nota = v.notas.find((n: any) => n.finalidade === 'venda' && !['cancelada', 'descartada'].includes(n.status));
@@ -54,8 +57,9 @@ export function Venda() {
       {v.status === 'orcamento' && <Link className="bt pri" to={`/vender?orcamento=${v.id}`}>Transformar em venda</Link>}
       {!orc && !espera && !v.so_entrega && <button className="bt" onClick={() => nav(`/vender?repetir=${v.id}`)}><RotateCcw size={16} />Repetir compra</button>}
       {v.status === 'concluida' && !v.so_entrega && <>
-        {pode('clientes.receber') && v.titulos.some((t: any) => t.status === 'aberto') && <button className="bt" onClick={() => setTela('boleto')}><ScanBarcode size={16} />Gerar boleto</button>}
+        {pode('clientes.receber') && v.titulos.some((t: any) => t.status === 'aberto' && !t.forma) && <button className="bt" onClick={() => setTela('boleto')}><ScanBarcode size={16} />Gerar boleto</button>}
         {pode('vendas.devolver') && v.itens.some((i: any) => i.devolvido < i.quantidade) && <button className="bt" onClick={() => setTela('devolver')}><Undo2 size={16} />Troca ou devolução</button>}
+        {caixa && v.devolvido === 0 && <button className="bt" onClick={() => setTela('pagamento')}><Wallet size={16} />Trocar pagamento</button>}
         {caixa && <button className="bt" onClick={() => setTela('vendedor')}><UserRound size={16} />Trocar vendedor</button>}
         <button className="bt perigo" onClick={() => setTela('cancelar')}><XCircle size={16} />Cancelar</button></>}
     </>}>
@@ -76,17 +80,21 @@ export function Venda() {
           <div className="lista-def"><div><span>Cliente</span><span>{v.cliente ? <Link to={`/clientes/${v.cliente_id}`}>{v.cliente}</Link> : 'Não identificado'}</span></div>{v.cliente_doc && <div><span>CPF/CNPJ</span><span>{formataDoc(v.cliente_doc)}</span></div>}{v.retirado_por && <div><span>Retirado por</span><span>{v.retirado_por}</span></div>}{v.entrega_status && <div><span>Entrega em {dataBr(v.entrega_data)}</span><span>{v.entrega_endereco} <Selo s={v.entrega_status} /></span></div>}{v.obs && <div><span>Observação</span><span>{v.obs}</span></div>}{v.valido_ate && <div><span>Válido até</span><span>{dataBr(v.valido_ate)}</span></div>}
             {v.titulos.map((t: any) => <div key={t.id}><span>Parcela {t.parcela}, vence {dataBr(t.vencimento)}</span><span className="num">{reais(t.valor)} <Selo s={t.status} /></span></div>)}
             {v.receitas.map((r: any) => <div key={r.id}><span>{RECEITAS[r.tipo as 'agronomica']}</span><span>N. {r.numero}, {r.profissional} ({r.registro})</span></div>)}</div>
+          {v.titulos.some((t: any) => t.forma) && <div style={{ marginTop: 12 }}><BoletosDaVenda venda={v.id} /></div>}
           {v.status === 'orcamento' && v.cliente_fone && <a className="bt" style={{ marginTop: 12 }} target="_blank" rel="noreferrer" href={linkWhats(v.cliente_fone, `Olá, ${v.cliente.split(' ')[0]}! Segue o orçamento ${v.id} da ${eu.config.empresa.nome}:\n\n${v.itens.map((i: any) => { const u = comoVendido(i); return `${qtd(u.quantidade)} ${u.unidade} ${u.nome}: ${reais(i.bruto)}`; }).join('\n')}\n${v.desconto ? `Desconto: ${reais(v.desconto)}\n` : ''}\nTotal: ${reais(v.total)}\nVálido até ${dataBr(v.valido_ate)}`)}><MessageCircle size={17} />Enviar no WhatsApp</a>}
         </Cartao>
         {!orc && !espera && !v.so_entrega && <Cartao titulo="Nota fiscal">
           <div className="pilha">
-            {v.notas.filter((n: any) => n.status !== 'descartada').map((n: any) => <div key={n.id} className="pilha p"><div className="linha"><b>{n.modelo === '65' ? 'NFC-e' : 'NF-e'} {n.numero}</b>{n.finalidade === 'devolucao' && <span className="selo">Devolução</span>}<Selo s={n.status} />{n.ambiente !== 'producao' && <span className="selo alerta">Sem valor fiscal</span>}</div>{n.mensagem && <span className="mini fraco">{n.mensagem}</span>}<div className="linha">{n.url_danfe && <a className="bt p" href={n.url_danfe} target="_blank" rel="noreferrer">Abrir DANFE</a>}{['pendente', 'rejeitada', 'processando'].includes(n.status) && pode('fiscal.emitir') && <button className="bt p" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', `/notas/${n.id}/reenviar`])}>Tentar de novo</button>}</div></div>)}
+            {v.notas.filter((n: any) => n.status !== 'descartada').map((n: any) => <div key={n.id} className="pilha p"><div className="linha"><b>{n.modelo === '65' ? 'NFC-e' : 'NF-e'} {n.numero}</b>{n.finalidade === 'devolucao' && <span className="selo">Devolução</span>}<Selo s={n.status} />{n.ambiente !== 'producao' && <span className="selo alerta">Sem valor fiscal</span>}</div>{n.mensagem && <span className="mini fraco">{n.mensagem}</span>}{n.pendencia && <Faixa tipo="ruim">{n.pendencia === 'cancelada' ? 'A venda foi cancelada, mas esta nota continua valendo na SEFAZ. Acerte com o contador.' : 'A forma de recebimento mudou depois desta nota. Avise o contador.'}</Faixa>}<Tributos n={n} /><div className="linha">{n.url_danfe && <a className="bt p" href={n.url_danfe} target="_blank" rel="noreferrer">Abrir DANFE</a>}{n.status === 'autorizada' && n.finalidade === 'venda' && (pode('fiscal.gerir') || pode('vendas.cancelar')) && <button className="bt p" onClick={() => setCancelarNota(n)}><XCircle size={14} />Cancelar nota</button>}{['pendente', 'rejeitada', 'processando'].includes(n.status) && pode('fiscal.emitir') && <button className="bt p" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', `/notas/${n.id}/reenviar`])}>Tentar de novo</button>}</div></div>)}
             {!nota && v.status === 'concluida' && (pode('fiscal.emitir') ? <div className="linha"><button className="bt" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', '/notas', { venda_id: v.id, modelo: '65' }])}><FileText size={16} />Emitir NFC-e</button><button className="bt" disabled={emitir.isPending} onClick={() => emitir.mutate(['POST', '/notas', { venda_id: v.id, modelo: '55' }])}><FileText size={16} />Emitir NF-e</button></div> : <span className="fraco">Sem nota emitida.</span>)}
           </div>
         </Cartao>}
         {v.devolucoes.length > 0 && <Cartao titulo="Devoluções"><div className="lista-def">{v.devolucoes.map((d: any) => <div key={d.id}><span>{dataHoraBr(d.quando)}: {JSON.parse(d.itens).map((i: any) => { const u = comoVendido(i); return `${qtd(u.quantidade)} ${u.unidade} ${u.nome}`; }).join(', ')}<div className="mini fraco">{d.motivo}</div></span><span className="num">{reais(d.total)}</span></div>)}</div></Cartao>}
       </div>
-      {tela === 'cancelar' && <PedirMotivo titulo={`Cancelar ${orc ? 'orçamento' : 'venda'} ${v.id}?`} minimo={nota?.status === 'autorizada' ? 15 : 5} gravando={cancelar.isPending} botao="Cancelar venda" aoFechar={() => setTela(null)} texto={espera || orc ? 'Nada saiu do estoque nem entrou no caixa, então não há o que desfazer.' : <>A mercadoria volta ao estoque, o fiado é apagado e o dinheiro sai do caixa. O cancelamento aparece no relatório do dia.{nota?.status === 'autorizada' && ' A nota fiscal também será cancelada na SEFAZ, por isso o motivo precisa ter ao menos 15 letras.'}</>} aoConfirmar={(motivo) => cancelar.mutate(['POST', `/vendas/${v.id}/cancelar`, { motivo }])} />}
+      {tela === 'cancelar' && !orc && <CancelarVenda v={v} nota={nota} espera={espera} aoFechar={() => setTela(null)} />}
+      {tela === 'pagamento' && <TrocarPagamento venda={v.id} aoFechar={() => setTela(null)} />}
+      {cancelarNota && <PedirMotivo titulo={`Cancelar a nota ${cancelarNota.numero}?`} minimo={15} gravando={cn.isPending} botao="Cancelar nota" aoFechar={() => setCancelarNota(null)} texto="Cancela só a nota; a venda continua valendo, e você pode emitir outra. Em geral, o prazo é de 30 minutos para NFC-e e 24 horas para NF-e." aoConfirmar={(justificativa) => cn.mutate(['POST', `/notas/${cancelarNota.id}/cancelar`, { justificativa }])} />}
+      {tela === 'cancelar' && orc && <PedirMotivo titulo={`Cancelar ${orc ? 'orçamento' : 'venda'} ${v.id}?`} minimo={nota?.status === 'autorizada' ? 15 : 5} gravando={cancelar.isPending} botao="Cancelar venda" aoFechar={() => setTela(null)} texto={espera || orc ? 'Nada saiu do estoque nem entrou no caixa, então não há o que desfazer.' : <>A mercadoria volta ao estoque, as contas são canceladas e o dinheiro sai do caixa. O cancelamento aparece no relatório do dia.{nota?.status === 'autorizada' && ' A nota fiscal também será cancelada na SEFAZ, por isso o motivo precisa ter ao menos 15 letras.'}</>} aoConfirmar={(motivo) => cancelar.mutate(['POST', `/vendas/${v.id}/cancelar`, { motivo }])} />}
       {tela === 'recusar' && <Recusar v={v} aoFechar={() => setTela(null)} />}
       {tela === 'vendedor' && <TrocarVendedor v={v} aoFechar={() => setTela(null)} />}
       {tela === 'boleto' && <GerarBoletos filtro={`venda=${v.id}`} aoFechar={() => setTela(null)} />}
@@ -95,6 +103,11 @@ export function Venda() {
   );
 }
 
+/** IBS e CBS da reforma, como saíram na nota. */
+function Tributos({ n }: { n: any }) {
+  const t = n.tributos && JSON.parse(n.tributos);
+  return t && (t.cbs > 0 || t.ibs > 0) ? <span className="mini fraco num">{t.simples ? 'Dentro do Simples: ' : 'Dentro do valor pago: '}CBS {reais(Math.round(t.cbs * 100))}, IBS {reais(Math.round(t.ibs * 100))}</span> : null;
+}
 function Recusar({ v, aoFechar }: { v: any; aoFechar: () => void }) {
   const g = useGravar('Venda devolvida para quem vendeu, com o motivo.', aoFechar);
   return <PedirMotivo titulo={`Recusar a venda ${v.id}?`} botao="Recusar" gravando={g.isPending} aoFechar={aoFechar} texto={`${v.vendedor} recebe o motivo na tela e pode corrigir e enviar de novo.`} aoConfirmar={(motivo) => g.mutate(['POST', `/vendas/${v.id}/recusar`, { motivo }])} />;
@@ -112,21 +125,24 @@ export function Aceites() {
   const q = useDados<any[]>('/aceites', { cada: 5000 });
   const cx = useDados<any>('/caixa');
   const [rec, setRec] = useState<any>(null);
-  const deOutroDia = (v: any) => v.criado_em.slice(0, 10) < hojeIso();
+  const deOutroDia = (v: any) => v.enviada_em.slice(0, 10) < hojeIso();
+  const espera = (q: string) => { const m = Math.max(0, Math.floor((Date.now() - new Date(q.replace(' ', 'T')).getTime()) / 60_000)); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${m % 60} min`; };
   const esquecidas = q.data?.filter(deOutroDia).length ?? 0;
   return (
-    <Pagina titulo={caixa ? 'Vendas para aceitar' : 'Suas vendas no caixa'} sub={caixa ? 'A venda só entra no sistema depois que você receber e aceitar.' : 'Aqui ficam as vendas que o caixa ainda não aceitou e as que voltaram para corrigir.'} acoes={<Link className="bt pri" to="/vender"><ShoppingCart size={17} />Nova venda</Link>}>
+    <Pagina titulo={caixa ? 'Vendas para aceitar' : 'Suas vendas no caixa'} sub={caixa ? 'Na ordem em que foram enviadas: a mais antiga primeiro. A venda só entra no sistema depois que você aceitar.' : 'Aqui ficam as vendas que o caixa ainda não aceitou e as que voltaram para corrigir.'} acoes={<Link className="bt pri" to="/vender"><ShoppingCart size={17} />Nova venda</Link>}>
       {caixa && cx.data && !cx.data.aberto && <Faixa tipo="alerta">Seu caixa está fechado. <Link to="/caixas">Abra o caixa</Link> para aceitar as vendas.</Faixa>}
       {!!esquecidas && <Faixa tipo="ruim">{esquecidas === 1 ? '1 venda ficou' : `${esquecidas} vendas ficaram`} sem aceite de outro dia. A mercadoria não está mais separada. {caixa ? 'Receba, recuse ou cancele cada uma.' : 'Reenvie ao caixa ou desista da venda.'}</Faixa>}
-      <Estado q={q}>{q.data?.length ? <div className="grade dois">{q.data.map((v) => <section key={v.id} className="cartao dentro pilha p">{deOutroDia(v) && <div><span className="selo ruim">Esquecida desde {dataHoraBr(v.criado_em).slice(0, 10)}</span></div>}
-        <div className="linha entre"><b>Venda {v.id}{v.cliente && `, ${v.cliente}`}</b>{caixa ? <span className="fraco num">{dataHoraBr(v.criado_em)}</span> : <Selo s={v.status} />}</div>
-        <div className="linha entre"><span>{caixa ? <>Vendedor: <b>{v.vendedor}</b></> : dataHoraBr(v.criado_em)}</span><b className="num" style={{ fontSize: 24 }}>{reais(v.total)}</b></div>
-        <div className="fraco mini">{v.itens}</div>
-        <div className="linha" style={{ gap: 6 }}>{v.formas.length ? v.formas.map((f: string, i: number) => <span key={i} className={`selo ${f === 'prazo' ? 'alerta' : 'info'}`}>{f === 'prazo' ? 'A prazo' : nomeForma(f)}</span>) : <span className="selo">Pagamento a combinar</span>}{v.desconto > 0 && <span className="selo">Desconto de {reais(v.desconto)}</span>}</div>
-        {v.status === 'recusada' && <Faixa tipo="ruim">{v.recusou}: {v.cancelamento}</Faixa>}
-        <div className="linha">{caixa ? <><Link className="bt pri" to={`/vender?pedido=${v.id}`}>Abrir e receber</Link><button className="bt" onClick={() => setRec(v)}>Recusar</button>{v.fala && <button className="bt" onClick={() => abrirChat({ vendedor_id: v.vendedor_id, venda_id: v.id })}><MessageCircle size={16} />Perguntar</button>}</>
-          : <><Link className={`bt ${v.status === 'recusada' ? 'pri' : ''}`} to={`/vender?pedido=${v.id}`}>Corrigir</Link><button className="bt" onClick={() => abrirChat({ vendedor_id: null, venda_id: v.id })}><MessageCircle size={16} />Falar com o caixa</button><Link className="bt leve" to={`/vendas/${v.id}`}>Ver</Link></>}</div>
-      </section>)}</div> : <section className="cartao"><Vazio>{caixa ? 'Nenhuma venda esperando.' : 'Nenhuma venda sua está esperando o caixa.'}</Vazio></section>}</Estado>
+      <Estado q={q}>{q.data?.length ? <section className="cartao"><Tabela><table><thead><tr><th>Ordem</th><th>{caixa ? 'Enviada às' : 'Situação'}</th><th>Venda</th><th>Produtos</th><th>Pagamento</th><th className="dir">Total</th><th /></tr></thead><tbody>
+        {q.data.map((v, i) => <tr key={v.id}>
+          <td className="num forte">{i + 1}º</td>
+          <td className="num">{!caixa && <><Selo s={v.status} /> </>}<b>{v.enviada_em.slice(11, 16)}</b><div className="mini fraco">{deOutroDia(v) ? <span className="selo ruim">Esquecida desde {dataBr(v.enviada_em)}</span> : `há ${espera(v.enviada_em)}`}</div>{v.status === 'recusada' && <div className="mini ruim">{v.recusou}: {v.cancelamento}</div>}</td>
+          <td><b>{v.id}{v.cliente && `, ${v.cliente}`}</b>{caixa && <div className="mini fraco">Vendedor: {v.vendedor}</div>}</td>
+          <td className="mini" style={{ maxWidth: 300 }}>{v.itens}</td>
+          <td>{v.formas.length ? v.formas.map((f: string, k: number) => <span key={k} className={`selo ${ehPrazo(f) ? 'alerta' : 'info'}`} style={{ marginRight: 4 }}>{nomeForma(f)}</span>) : <span className="selo">A combinar</span>}{v.desconto > 0 && <div className="mini fraco num">Desconto {reais(v.desconto)}</div>}</td>
+          <td className="dir num forte" style={{ fontSize: 18 }}>{reais(v.total)}</td>
+          <td><div className="linha" style={{ justifyContent: 'flex-end' }}>{caixa ? <><Link className="bt p pri" to={`/vender?pedido=${v.id}`}>Abrir e receber</Link><button className="bt p" onClick={() => setRec(v)}>Recusar</button>{v.fala && <button className="bt p" aria-label={`Perguntar a ${v.vendedor}`} title={`Perguntar a ${v.vendedor}`} onClick={() => abrirChat({ vendedor_id: v.vendedor_id, venda_id: v.id })}><MessageCircle size={15} /></button>}</>
+            : <><Link className={`bt p ${v.status === 'recusada' ? 'pri' : ''}`} to={`/vender?pedido=${v.id}`}>Corrigir</Link><button className="bt p" onClick={() => abrirChat({ vendedor_id: null, venda_id: v.id })}><MessageCircle size={15} />Falar com o caixa</button><Link className="bt p leve" to={`/vendas/${v.id}`}>Ver ou desistir</Link></>}</div></td>
+        </tr>)}</tbody></table></Tabela></section> : <section className="cartao"><Vazio>{caixa ? 'Nenhuma venda esperando.' : 'Nenhuma venda sua está esperando o caixa.'}</Vazio></section>}</Estado>
       {rec && <Recusar v={rec} aoFechar={() => setRec(null)} />}
     </Pagina>
   );
@@ -146,7 +162,7 @@ function Devolver({ v, temNota, aoFechar }: { v: any; temNota: boolean; aoFechar
     <JanelaForm titulo="Troca ou devolução" tam="g" aoFechar={aoFechar} gravando={g.isPending} botao={`Devolver ${reais(total)}`} aoGravar={() => g.mutate(['POST', `/vendas/${v.id}/devolver`, { itens: v.itens.filter((i: any) => q[i.id]).map((i: any) => ({ item_id: i.id, quantidade: q[i.id], volta_estoque: volta })), destino, motivo, emitir_nota: nota }])}>
       <div className="pilha">
         <table><thead><tr><th>Produto</th><th className="dir">Pode devolver</th><th style={{ width: 130 }}>Devolver</th></tr></thead><tbody>{v.itens.filter((i: any) => i.devolvido < i.quantidade).map((i: any) => { const f = i.emb_fator ?? 1000; const un = i.emb_unidade ?? i.unidade; return <tr key={i.id}><td>{comoVendido(i).nome}</td><td className="dir num">{qtd(Math.round(((i.quantidade - i.devolvido) * 1000) / f))} {un}</td><td><Numero casas={3} valor={q[i.id] === undefined ? null : Math.round((q[i.id]! * 1000) / f)} placeholder="0" aria-label={`Devolver ${i.nome}`} aoMudar={(x) => setQ({ ...q, [i.id]: Math.min(Math.round(((x ?? 0) * f) / 1000), i.quantidade - i.devolvido) })} />{i.emb_fator && !!q[i.id] && <span className="mini fraco num">{qtd(q[i.id])} {i.unidade}</span>}</td></tr>; })}</tbody></table>
-        <Campo rotulo="O que fazer com o valor"><Lista valor={destino} aoMudar={(x) => setDestino(x as 'credito')} opcoes={[...(fiado ? [['abater', 'Abater do fiado desta venda'] as const] : [['dinheiro', 'Devolver em dinheiro do caixa'] as const]), ...(v.cliente_id ? [['credito', 'Deixar de crédito para a troca'] as const] : [])]} /></Campo>
+        <Campo rotulo="O que fazer com o valor"><Lista valor={destino} aoMudar={(x) => setDestino(x as 'credito')} opcoes={[...(fiado ? [['abater', 'Abater da conta desta venda'] as const] : [['dinheiro', 'Devolver em dinheiro do caixa'] as const]), ...(v.cliente_id ? [['credito', 'Deixar de crédito para a troca'] as const] : [])]} /></Campo>
         <Campo rotulo="Motivo"><Texto valor={motivo} aoMudar={setMotivo} required minLength={3} /></Campo>
         <Marcar valor={volta} aoMudar={setVolta} dica="Desmarque se o produto estiver estragado ou aberto: ele entra como perda.">A mercadoria volta para a prateleira</Marcar>
         {temNota && pode('fiscal.gerir') && <Marcar valor={nota} disabled={!v.cliente_doc} aoMudar={setNota} dica={v.cliente_doc ? 'NF-e de entrada, referenciando a nota original.' : 'Precisa de cliente com CPF/CNPJ e endereço completo.'}>Emitir nota de devolução</Marcar>}

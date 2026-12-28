@@ -1,3 +1,4 @@
+import { ehPrazo } from '../../shared/regras.ts';
 import type { Banco, Linha } from '../banco.ts';
 import { agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
 import { exigirCaixa, resumo } from './caixa.ts';
@@ -31,7 +32,7 @@ export function movimentacao(bd: Banco, e: Escopo): Linha {
     const t = tipos.get(k) ?? { tipo: m.tipo, forma: m.forma, n: 0, valor: 0 };
     tipos.set(k, { ...t, n: t.n + 1, valor: t.valor + m.valor });
   }
-  const prazo = bd.todos(`SELECT v.id, v.concluida_em AS quando, c.nome AS cliente, c.telefone, u.nome AS vendedor, v.retirado_por, v.total, SUM(p.valor) AS valor FROM vendas v JOIN venda_pagamentos p ON p.venda_id = v.id AND p.forma = 'prazo' LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id WHERE ${ok} GROUP BY v.id ORDER BY v.id`, ...aV)
+  const prazo = bd.todos(`SELECT v.id, v.concluida_em AS quando, c.nome AS cliente, c.telefone, u.nome AS vendedor, v.retirado_por, v.total, SUM(p.valor) AS valor, GROUP_CONCAT(DISTINCT p.forma) AS formas FROM vendas v JOIN venda_pagamentos p ON p.venda_id = v.id AND p.forma IN ('boleto','carteira','prazo') LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id WHERE ${ok} GROUP BY v.id ORDER BY v.id`, ...aV)
     .map((v): Linha => ({ ...v, parcelas: bd.todos(`SELECT parcela, vencimento, valor FROM titulos WHERE venda_id = ? AND status <> 'cancelado' ORDER BY vencimento`, v.id) }));
   return {
     de, ate, emitido: agora(), vendas,
@@ -43,11 +44,12 @@ export function movimentacao(bd: Banco, e: Escopo): Linha {
       : bd.todos(`${SQL_CANCELADAS} AND v.cancelada_em BETWEEN ? AND ? ORDER BY v.cancelada_em`, de, ate),
     devolucoes: bd.todos(`SELECT d.venda_id, d.quando, d.total, d.destino, d.motivo, c.nome AS cliente, u.nome AS usuario FROM devolucoes d JOIN vendas v ON v.id = d.venda_id LEFT JOIN clientes c ON c.id = v.cliente_id LEFT JOIN usuarios u ON u.id = d.usuario_id WHERE d.quando BETWEEN ? AND ? ${quem('d.usuario_id')} ORDER BY d.id`, de, ate),
     trocas: bd.todos(`SELECT a.quando, a.entidade_id AS venda_id, a.detalhes, u.nome AS usuario FROM auditoria a LEFT JOIN usuarios u ON u.id = a.usuario_id WHERE a.acao = 'venda.vendedor' AND a.quando BETWEEN ? AND ? ${quem('a.usuario_id')} ORDER BY a.id`, de, ate).map(({ detalhes, ...t }): Linha => ({ ...t, ...JSON.parse(detalhes) })),
+    pagamentos: bd.todos(`SELECT a.quando, a.entidade_id AS venda_id, a.detalhes, u.nome AS usuario FROM auditoria a LEFT JOIN usuarios u ON u.id = a.usuario_id WHERE a.acao = 'venda.pagamento' AND a.quando BETWEEN ? AND ? ${quem('a.usuario_id')} ORDER BY a.id`, de, ate).map(({ detalhes, ...t }): Linha => ({ ...t, ...JSON.parse(detalhes) })),
     recusadas: bd.valor(`SELECT COUNT(*) FROM auditoria a WHERE a.acao = 'venda.recusada' AND a.quando BETWEEN ? AND ? ${quem('a.usuario_id')}`, de, ate),
   };
 }
 
-const semContagem = (f: string) => f === 'prazo' || f === 'vale';
+const semContagem = (f: string) => ehPrazo(f) || f === 'vale';
 function comparar(esperado: Record<string, number>, contagem: Record<string, number>, formas: Iterable<string>) {
   let d = 0;
   for (const f of new Set(formas)) if (!semContagem(f)) d += (contagem[f] ?? 0) - (esperado[f] ?? 0);
@@ -72,6 +74,17 @@ export function conferir(c: Contexto, contagem: Record<string, number>, obs: str
     c.auditar('caixa.parcial', 'caixa', cx.id, { diferenca });
     return { id, caixa_id: cx.id, diferenca };
   });
+}
+
+/** Vendas do caixa aberto, para corrigir o que foi aceito errado. Só depois de contar a gaveta, como o relatório. */
+export function vendasDoCaixa(c: Contexto, id: number) {
+  const r = resumo(c, id);
+  if (!r.fechado_em && !c.pode('caixa.ver_todos') && !r.conferencias.length) throw new Erro('Conte a gaveta primeiro, no fechamento parcial.', 403);
+  return c.bd.todos(`SELECT v.id, v.status, v.concluida_em, v.total, v.devolvido, c.nome AS cliente, u.nome AS vendedor,
+      (SELECT GROUP_CONCAT(p.forma || ':' || p.valor) FROM venda_pagamentos p WHERE p.venda_id = v.id) AS pagamentos,
+      (SELECT n.status || ':' || n.modelo || ':' || COALESCE(n.numero, '') || ':' || COALESCE(n.pendencia, '') FROM notas n WHERE n.venda_id = v.id AND n.finalidade = 'venda' AND n.status <> 'descartada' ORDER BY n.id DESC LIMIT 1) AS nota
+    FROM vendas v LEFT JOIN clientes c ON c.id = v.cliente_id JOIN usuarios u ON u.id = v.vendedor_id WHERE v.caixa_id = ? AND v.status IN ('concluida','cancelada') ORDER BY v.concluida_em DESC, v.id DESC`, id)
+    .map(({ pagamentos, nota, ...v }): Linha => { const [s, m, n, p] = (nota ?? '').split(':'); return { ...v, pagamentos: (pagamentos ?? '').split(',').filter(Boolean).map((x: string) => { const [forma, valor] = x.split(':'); return { forma, valor: Number(valor) }; }), nota: s ? { status: s, modelo: m, numero: n, pendencia: p || null } : null }; });
 }
 
 /** Fechamento às cegas: quem não pode conferir caixas informa a contagem sem ver o esperado. Depois de fechado, vê o relatório. */
@@ -107,6 +120,6 @@ export function relatorioDia(c: Contexto, dia: string): Linha {
     caixas: c.bd.todos('SELECT cx.id, u.nome AS operador, cx.aberto_em, cx.fechado_em, cx.abertura, cx.diferenca, cx.obs FROM caixas cx JOIN usuarios u ON u.id = cx.usuario_id WHERE cx.aberto_em BETWEEN ? AND ? OR cx.fechado_em BETWEEN ? AND ? ORDER BY cx.id', dia, `${dia} 23:59:59`, dia, `${dia} 23:59:59`),
     banco: c.bd.todos(`SELECT t.tipo, t.descricao, t.parcela, b.forma, b.principal + b.juros AS valor, COALESCE(c.nome, f.nome) AS pessoa FROM baixas b JOIN titulos t ON t.id = b.titulo_id LEFT JOIN clientes c ON c.id = t.cliente_id LEFT JOIN fornecedores f ON f.id = t.fornecedor_id WHERE b.caixa_id IS NULL AND b.estornada = 0 AND b.forma NOT IN ('devolucao','vale') AND b.principal + b.juros > 0 AND b.data = ? ORDER BY t.tipo, b.id`, dia),
     aguardando: c.bd.valor(`SELECT COUNT(*) FROM vendas WHERE status = 'aguardando'`),
-    alteracoes: { estoque: lerTrilha(c.bd, { area: 'estoque', de: dia, ate: dia, atencao: true, custo: false }).reverse(), caixa: lerTrilha(c.bd, { area: 'caixa', de: dia, ate: dia, atencao: true, custo: false }).filter((x) => !['cx.cancelamento', 'venda.cancelada', 'venda.vendedor', 'caixa.parcial'].includes(x.acao)).reverse() },
+    alteracoes: { estoque: lerTrilha(c.bd, { area: 'estoque', de: dia, ate: dia, atencao: true, custo: false }).reverse(), caixa: lerTrilha(c.bd, { area: 'caixa', de: dia, ate: dia, atencao: true, custo: false }).filter((x) => !['cx.cancelamento', 'venda.cancelada', 'venda.vendedor', 'caixa.parcial', 'venda.pagamento'].includes(x.acao)).reverse() },
   };
 }

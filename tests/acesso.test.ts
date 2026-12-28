@@ -85,7 +85,7 @@ test('quem não tem nenhuma permissão não recebe dado de nenhuma consulta', as
   const l = loja();
   const p = l.prod({ nome: 'Enxada' }, 5000, 5000);
   const cli = l.cliente({ nome: 'Cliente Secreto', busca: 'cliente secreto' });
-  finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'prazo', valor: 1000 }] });
+  finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'carteira', valor: 1000 }] });
   const vazio = usuario(l.bd, 'Vazio', 'Caixa', { perfil_id: semNada(l.bd) });
   assert.equal(vazio.permissoes.size, 0);
   const { chamar, entrar } = await api(l.bd);
@@ -93,7 +93,7 @@ test('quem não tem nenhuma permissão não recebe dado de nenhuma consulta', as
   const pasta = new URL('../server/rotas/', import.meta.url);
   const rotas = readdirSync(pasta).flatMap((f) => [...readFileSync(new URL(f, pasta), 'utf8').matchAll(/rota\('GET', '([^']+)'/g)].map((m) => m[1]!));
   assert.ok(rotas.length > 50);
-  const livres = new Set(['/eu', '/painel', '/busca', '/relatorios', '/qrcode', '/caixa', '/avisos', '/chat', '/conectar', '/autorizadores/:permissao']);
+  const livres = new Set(['/eu', '/painel', '/busca', '/relatorios', '/qrcode', '/caixa', '/avisos', '/chat', '/chat/pessoa/:id', '/logo', '/mudancas', '/conectar', '/autorizadores/:permissao']);
   for (const r of rotas) {
     const res = await chamar('GET', `${r.replace(':permissao', 'vendas.criar').replace(':nome', 'vendas_dia').replace(':id', '1')}?q=e`, undefined, cookie);
     if (livres.has(r)) {
@@ -154,7 +154,7 @@ test('vendedor não vê dívida de cliente, venda de colega nem configuração d
   const l = loja();
   const p = l.prod({ preco: 10_000 }, 50_000, 50_000);
   const cli = l.cliente({ limite: 77_700 });
-  const doDono = finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'prazo', valor: 10_000 }], entrega: { endereco: 'Fazenda Boa' } });
+  const doDono = finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: p, quantidade: 1000 }], pagamentos: [{ forma: 'carteira', valor: 10_000 }], entrega: { endereco: 'Fazenda Boa' } });
   usuario(l.bd, 'Vera', 'Vendedor');
   const { chamar, entrar } = await api(l.bd);
   const c = await entrar('vera');

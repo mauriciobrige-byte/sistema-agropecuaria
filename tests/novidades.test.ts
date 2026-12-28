@@ -92,18 +92,20 @@ function comBoletos() {
   const cli = l.cliente({ doc: CPF, limite: 1_000_000 });
   const p = l.prod({ preco: 10_000 }, 100_000, 50_000);
   const vender = (venc = somaDiasIso(30), n = 1) => {
-    const v = vendas.finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: p, quantidade: 1000 * n }], pagamentos: [{ forma: 'prazo', valor: 10_000 * n, vencimentos: [{ data: venc, valor: 10_000 * n }] }] });
+    const v = vendas.finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: p, quantidade: 1000 * n }], pagamentos: [{ forma: 'carteira', valor: 10_000 * n, vencimentos: [{ data: venc, valor: 10_000 * n }] }] });
     return l.bd.valor('SELECT id FROM titulos WHERE venda_id = ?', v);
   };
+  /** Toda venda a prazo já nasce com boleto. */
+  const doTitulo = (tit: number) => [l.bd.valor(`SELECT MAX(id) FROM boletos WHERE titulo_id = ?`, tit)] as [number];
   const b = (id: number) => l.bd.um('SELECT * FROM boletos WHERE id = ?', id)!;
   const t = (id: number) => l.bd.um('SELECT * FROM titulos WHERE id = ?', id)!;
-  return { l, ...f, bol, cli, vender, b, t };
+  return { l, ...f, bol, cli, vender, doTitulo, b, t };
 }
 
 test('boleto no Asaas: registra, confere o pagamento e baixa a conta com juros', async () => {
-  const { l, s, bol, cli, vender, b, t } = comBoletos();
+  const { l, s, bol, cli, vender, doTitulo, b, t } = comBoletos();
   const tit = vender();
-  const [id] = bol.criar(l.dono, [tit]) as [number];
+  const [id] = doTitulo(tit);
   assert.throws(() => bol.criar(l.dono, [tit]), /já tem boleto/);
   await bol.processar(id);
   assert.deepEqual([b(id).status, b(id).externo, b(id).nosso_numero, b(id).url_pdf], ['registrado', 'pay_0', '77', 'https://asaas.test/b.pdf']);
@@ -122,13 +124,13 @@ test('boleto no Asaas: registra, confere o pagamento e baixa a conta com juros',
   assert.equal(situacao(l.bd, cli).devendo, 0);
   assert.equal(livroCaixa(l.dono, hoje(), hoje()).entrou, 10_350);
   const outro = vender();
-  const [id2] = bol.criar(l.dono, [outro]) as [number];
+  const [id2] = doTitulo(outro);
   await bol.processar(id2);
   assert.equal(s.clientes.length, 1); // o cadastro do cliente no Asaas é reaproveitado
 });
 test('boleto: internet cai antes ou depois do registro e não sai cobrança dobrada', async () => {
-  const { l, s, bol, vender, b } = comBoletos();
-  const [id] = bol.criar(l.dono, [vender()]) as [number];
+  const { s, bol, vender, doTitulo, b } = comBoletos();
+  const [id] = doTitulo(vender());
   s.cair = 'antes';
   await bol.processar(id);
   assert.deepEqual([b(id).status, s.cobrancas.length], ['pendente', 0]);
@@ -140,15 +142,15 @@ test('boleto: internet cai antes ou depois do registro e não sai cobrança dobr
   assert.deepEqual([b(id).status, s.cobrancas.length], ['registrado', 1]);
 });
 test('boleto: conta paga no balcão cancela o boleto; pago nos dois lados vira crédito', async () => {
-  const { l, s, bol, cli, vender, b } = comBoletos();
+  const { l, s, bol, cli, vender, doTitulo, b } = comBoletos();
   const a = vender();
-  const [ia] = bol.criar(l.dono, [a]) as [number];
+  const [ia] = doTitulo(a);
   await bol.processar(ia);
   receber(l.dono, { cliente_id: cli, valor: 10_000, forma: 'dinheiro' });
   await bol.rotina();
   assert.deepEqual([b(ia).status, s.cobrancas[0].deleted], ['cancelado', true]);
   const c = vender();
-  const [ic] = bol.criar(l.dono, [c]) as [number];
+  const [ic] = doTitulo(c);
   await bol.processar(ic);
   receber(l.dono, { cliente_id: cli, valor: 10_000, forma: 'pix' });
   Object.assign(s.cobrancas[1], { status: 'RECEIVED', paymentDate: hoje() });
@@ -157,19 +159,20 @@ test('boleto: conta paga no balcão cancela o boleto; pago nos dois lados vira c
   assert.equal(situacao(l.bd, cli).credito, 10_000);
   // Pagamento parcial no balcão: o boleto com o valor antigo também cai.
   const d = vender();
-  const [id] = bol.criar(l.dono, [d]) as [number];
+  const [id] = doTitulo(d);
   await bol.processar(id);
   receber(l.dono, { cliente_id: cli, valor: 4_000, forma: 'pix' });
   await bol.rotina();
   assert.equal(b(id).status, 'cancelado');
-  const [novo] = bol.criar(l.dono, [d]) as [number];
+  const [novo] = doTitulo(d); // e sai outro sozinho, só com o que falta
+  assert.notEqual(novo, id);
   assert.equal(b(novo).valor, 6_000);
 });
 test('boleto: recusa explica o motivo, conta vencida pede nova data e cliente sem CPF é barrado', async () => {
-  const { l, s, bol, vender, b, t } = comBoletos();
+  const { l, s, bol, vender, doTitulo, b, t } = comBoletos();
   const tit = vender();
   s.status = 401;
-  const [id] = bol.criar(l.dono, [tit]) as [number];
+  const [id] = doTitulo(tit);
   await bol.processar(id);
   assert.equal(b(id).status, 'recusado');
   assert.match(b(id).mensagem, /chave de API/);
@@ -186,15 +189,15 @@ test('boleto: recusa explica o motivo, conta vencida pede nova data e cliente se
   await bol.processar(n);
   assert.equal(t(tit).status, 'pago');
   l.bd.exec('UPDATE clientes SET doc = NULL');
-  assert.throws(() => bol.criar(l.dono, [vender()]), /CPF ou CNPJ/);
+  assert.throws(() => vender(), /CPF ou CNPJ/);
 });
 test('boleto de teste: forma válida, impossível de pagar, e pagamento simulado', async () => {
   const l = loja();
   const cli = l.cliente({ doc: CPF });
   const p = l.prod({}, 5000, 5000);
-  const v = vendas.finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: p, quantidade: 3000 }], pagamentos: [{ forma: 'prazo', valor: 3000 }] });
+  const v = vendas.finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: p, quantidade: 3000 }], pagamentos: [{ forma: 'carteira', valor: 3000 }] });
   const bol = new Boletos(l.bd);
-  const [id] = bol.criar(l.dono, [l.bd.valor('SELECT id FROM titulos WHERE venda_id=?', v)]) as [number];
+  const id = l.bd.valor('SELECT b.id FROM boletos b JOIN titulos t ON t.id = b.titulo_id WHERE t.venda_id = ?', v) as number;
   const b = await bol.processar(id);
   const lido = lerBoleto(b.linha, hoje()) as any;
   assert.deepEqual([lido.barras.slice(0, 3), lido.valor, lido.vencimento], ['000', 3000, b.vencimento]);

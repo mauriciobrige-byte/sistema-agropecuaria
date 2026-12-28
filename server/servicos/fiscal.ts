@@ -1,10 +1,11 @@
 import { randomInt } from 'node:crypto';
 import { chaveValida, limpaDoc, soDigitos } from '../../shared/documentos.ts';
 import { aplicaPct, ratear } from '../../shared/numeros.ts';
+import { ADIADO, aliquotas, classe, informar, modoIbsCbs, separar } from '../../shared/reforma.ts';
 import { comoVendido, FORMAS, type Forma, OPERACOES_NOTA, type OperacaoNota, RECEITAS } from '../../shared/regras.ts';
 import { Banco, type Linha } from '../banco.ts';
 import { type Config, lerConfig } from '../config.ts';
-import { TZ, agora, type Contexto, Erro, naoAchou } from '../nucleo.ts';
+import { TZ, agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import * as estoque from './estoque.ts';
 
 /*
@@ -16,6 +17,8 @@ import * as estoque from './estoque.ts';
 const v2 = (cent: number) => (cent / 100).toFixed(2);
 const q3 = (mil: number) => (mil / 1000).toFixed(3);
 const p2 = (pct: number) => (pct / 100).toFixed(2);
+/** O que o cliente paga: a partir de 2027 o total com IBS e CBS vem em campo próprio. */
+const totalPago = (corpo: Linha) => Math.round(Number(corpo.ibs_cbs_is_valor_total ?? corpo.valor_total) * 100);
 
 type Retorno = { status: 'autorizada' | 'rejeitada' | 'processando' | 'cancelada'; numero?: string; serie?: string; chave?: string; protocolo?: string; mensagem?: string; url_danfe?: string; url_xml?: string; url_qrcode?: string; url_consulta?: string; url_cce?: string };
 export class SemConexao extends Error {}
@@ -34,7 +37,7 @@ export type NotaAvulsa = {
   itens: { produto_id: number; quantidade: number; total: number; cfop?: string | null; partes?: { lote_id: number; quantidade: number }[] }[];
 };
 const SQL_ITEM = `p.codigo, p.ean, p.ncm, p.cest, p.origem, p.exige_receita, p.registro_mapa, f.cfop, f.cfop_fora, f.icms_cst, f.icms_aliquota, f.icms_reducao, f.codigo_beneficio,
-      f.pis_cst, f.pis_aliquota, f.cofins_cst, f.cofins_aliquota, f.ibscbs_cst, f.ibscbs_classificacao, f.ibs_uf_aliquota, f.ibs_mun_aliquota, f.cbs_aliquota, f.id AS pf`;
+      f.pis_cst, f.pis_aliquota, f.cofins_cst, f.cofins_aliquota, COALESCE(p.ibscbs_classificacao, NULLIF(f.ibscbs_classificacao, '')) AS cclasstrib, f.id AS pf`;
 const comFracao = (total: number, quantidade: number) => ((total * 10) / quantidade).toFixed(10);
 const listarLotes = (ls: Linha[]) => ls.length ? `Lote ${ls.map((l) => l.lote + (l.validade ? ` val. ${l.validade.slice(5, 7)}/${l.validade.slice(0, 4)}` : '')).join(', ')}` : '';
 
@@ -62,6 +65,15 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
   }
   const problemas = itens.flatMap((i) => [!i.ncm && `"${i.nome}" sem NCM`, !i.pf && `"${i.nome}" sem grupo de tributação`]).filter(Boolean);
   if (!e.cnpj || !e.ie || !e.uf) problemas.unshift('Preencha CNPJ, inscrição estadual e endereço da loja em Configurações');
+  /* Regras do dia da nota. A devolução segue as da nota original, para os impostos se anularem. */
+  const dia = devolucao ? String(bd.valor(`SELECT autorizada_em FROM notas WHERE venda_id = ? AND finalidade = 'venda' AND status = 'autorizada'`, v.id) ?? hoje()).slice(0, 10) : nota.dia ?? hoje();
+  const ano = Number(dia.slice(0, 4));
+  // Remessa, conserto e devolução de compra seguem regras próprias: ficam para o contador, sem os campos novos.
+  const modo = av ? null : modoIbsCbs(e.regime, cfg.fiscal, dia);
+  const al = modo === 'regular' ? aliquotas(ano, cfg.fiscal.cbs_aliquota) : null;
+  if (modo === 'regular' && !al) problemas.push(`Informe a alíquota da CBS de ${ano} em Configurações, Nota fiscal`);
+  if (modo === 'simples' && !cfg.fiscal.simples_efetiva) problemas.push('Informe a alíquota efetiva do Simples em Configurações, Nota fiscal (o contador passa todo mês)');
+  if (modo) problemas.push(...itens.filter((i) => i.cclasstrib && !classe(i.cclasstrib)).map((i) => `"${i.nome}" com classificação de IBS e CBS que o sistema não conhece (${i.cclasstrib})`));
   if (nota.modelo === '55') {
     const quem = forn ? 'fornecedor' : 'cliente';
     if (!cli?.doc) problemas.push(`NF-e exige ${quem} com CPF ou CNPJ`);
@@ -72,13 +84,29 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
   const frete = devolucao ? 0 : v.frete;
   const fretes = ratear(frete, itens.map((i) => i.total));
   let bcTotal = 0, icmsTotal = 0, pisTotal = 0, cofinsTotal = 0;
+  const soma = { bruto: 0, desconto: 0, frete: 0, base: 0, cbs: 0, uf: 0, mun: 0, cbsSN: 0, ibsSN: 0 };
   const items = itens.map((i, k) => {
-    const liquido = i.total + fretes[k]!;
+    const pago = i.total + fretes[k]!; // o que o cliente paga por este item
     // Só CST/CSOSN com destaque leva base e alíquota de ICMS.
     const destaca = ['00', '20', '900'].includes(i.icms_cst) && i.icms_aliquota > 0;
+    let cod = i.cclasstrib || '000001';
+    // Insumo para produtor rural não contribuinte: o imposto fica adiado.
+    if (modo === 'regular' && cod === '200038' && cli?.produtor_adiado) cod = ADIADO;
+    const cl = classe(cod)!;
+    const novo = al && ano >= 2027 ? separar(pago, destaca ? i.icms_aliquota : 0, i.icms_reducao, al, cl) : null;
+    const liquido = novo ? novo.valor : pago;
+    // Desconto e frete encolhem na mesma proporção, para o valor do produto fechar.
+    const frete = novo && pago ? Math.round((fretes[k]! * liquido) / pago) : fretes[k]!;
+    const desconto = novo && pago ? Math.round((i.desconto * liquido) / pago) : i.desconto;
+    const bruto = liquido + desconto - frete;
     const bc = destaca ? liquido - aplicaPct(liquido, i.icms_reducao) : 0;
     const icms = aplicaPct(bc, i.icms_aliquota);
-    const pis = aplicaPct(liquido, i.pis_aliquota), cofins = aplicaPct(liquido, i.cofins_aliquota);
+    // PIS e Cofins acabam em 2027. O leiaute ainda pede o grupo, que vai zerado.
+    const semPis = ano >= 2027;
+    const pisAliq = semPis ? 0 : i.pis_aliquota, cofinsAliq = semPis ? 0 : i.cofins_aliquota;
+    const cst = (x: string) => (semPis && ['01', '02', '03', '05'].includes(x) ? '08' : x);
+    const pis = aplicaPct(liquido, pisAliq), cofins = aplicaPct(liquido, cofinsAliq);
+    soma.bruto += bruto; soma.desconto += desconto; soma.frete += frete;
     bcTotal += bc; icmsTotal += icms; pisTotal += pis; cofinsTotal += cofins;
     const cfopVenda = fora ? i.cfop_fora : i.cfop;
     const cfop = av ? i.cfop_avulso : devolucao ? (cfopVenda.slice(1) === '405' || cfopVenda.slice(1) === '404' ? `${fora ? 2 : 1}411` : `${fora ? 2 : 1}202`) : cfopVenda;
@@ -87,28 +115,40 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
     // Vendido em embalagem: a nota mostra sacos (comercial) e quilos (tributável). A SEFAZ recusa um código de barras sem o outro.
     const u = comoVendido(i as any);
     const barras = u.inteira ? (i.emb_ean && i.ean ? [i.emb_ean, i.ean] : []) : [i.ean, i.ean];
-    const unCom = u.inteira ? comFracao(i.bruto, u.quantidade) : i.unitario ?? (i.emb_fator ? comFracao(i.bruto, i.quantidade) : v2(i.preco));
+    const unCom = u.inteira ? comFracao(bruto, u.quantidade) : novo ? comFracao(bruto, i.quantidade) : i.unitario ?? (i.emb_fator ? comFracao(bruto, i.quantidade) : v2(i.preco));
     const it: Linha = {
       numero_item: k + 1, codigo_produto: i.codigo, codigo_barras_comercial: barras[0] || undefined, codigo_barras_tributavel: barras[1] || undefined, descricao: u.nome.slice(0, 120), cfop, codigo_ncm: i.ncm, cest: i.cest || undefined, codigo_beneficio_fiscal: i.codigo_beneficio || undefined,
-      unidade_comercial: u.unidade, quantidade_comercial: q3(u.quantidade), valor_unitario_comercial: unCom, unidade_tributavel: i.unidade, quantidade_tributavel: q3(i.quantidade), valor_unitario_tributavel: u.inteira ? comFracao(i.bruto, i.quantidade) : unCom,
-      valor_bruto: v2(i.bruto), valor_desconto: i.desconto ? v2(i.desconto) : undefined, valor_frete: fretes[k] ? v2(fretes[k]!) : undefined, inclui_no_total: 1,
-      icms_origem: i.origem, icms_situacao_tributaria: i.icms_cst, pis_situacao_tributaria: i.pis_cst, cofins_situacao_tributaria: i.cofins_cst, informacoes_adicionais_item: info || undefined,
+      unidade_comercial: u.unidade, quantidade_comercial: q3(u.quantidade), valor_unitario_comercial: unCom, unidade_tributavel: i.unidade, quantidade_tributavel: q3(i.quantidade), valor_unitario_tributavel: u.inteira ? comFracao(bruto, i.quantidade) : unCom,
+      valor_bruto: v2(bruto), valor_desconto: desconto ? v2(desconto) : undefined, valor_frete: frete ? v2(frete) : undefined, inclui_no_total: 1,
+      icms_origem: i.origem, icms_situacao_tributaria: i.icms_cst, pis_situacao_tributaria: cst(i.pis_cst), cofins_situacao_tributaria: cst(i.cofins_cst), informacoes_adicionais_item: info || undefined,
     };
     if (destaca) Object.assign(it, { icms_modalidade_base_calculo: 3, icms_base_calculo: v2(bc), icms_aliquota: p2(i.icms_aliquota), icms_valor: v2(icms), icms_reducao_base_calculo: i.icms_reducao ? p2(i.icms_reducao) : undefined });
-    if (i.pis_aliquota) Object.assign(it, { pis_base_calculo: v2(liquido), pis_aliquota_porcentual: p2(i.pis_aliquota), pis_valor: v2(pis) });
-    if (i.cofins_aliquota) Object.assign(it, { cofins_base_calculo: v2(liquido), cofins_aliquota_porcentual: p2(i.cofins_aliquota), cofins_valor: v2(cofins) });
-    if (cfg.fiscal.enviar_ibscbs && i.ibscbs_cst && i.ibscbs_classificacao) {
-      Object.assign(it, {
-        ibs_cbs_situacao_tributaria: i.ibscbs_cst, ibs_cbs_classificacao_tributaria: i.ibscbs_classificacao, ibs_cbs_base_calculo: v2(liquido),
-        ibs_uf_aliquota: p2(i.ibs_uf_aliquota), ibs_uf_valor: v2(aplicaPct(liquido, i.ibs_uf_aliquota)), ibs_mun_aliquota: p2(i.ibs_mun_aliquota), ibs_mun_valor: v2(aplicaPct(liquido, i.ibs_mun_aliquota)),
-        cbs_aliquota: p2(i.cbs_aliquota), cbs_valor: v2(aplicaPct(liquido, i.cbs_aliquota)),
-      });
+    if (pisAliq) Object.assign(it, { pis_base_calculo: v2(liquido), pis_aliquota_porcentual: p2(pisAliq), pis_valor: v2(pis) });
+    if (cofinsAliq) Object.assign(it, { cofins_base_calculo: v2(liquido), cofins_aliquota_porcentual: p2(cofinsAliq), cofins_valor: v2(cofins) });
+    if (modo) Object.assign(it, { ibs_cbs_situacao_tributaria: cl.cst, ibs_cbs_classificacao_tributaria: cod });
+    if (al) {
+      const base = novo ? novo.base : liquido - icms - pis - cofins;
+      const x = novo ?? informar(base, al, cl);
+      soma.base += base; soma.cbs += x.cbs; soma.uf += x.uf; soma.mun += x.mun;
+      Object.assign(it, { ibs_cbs_base_calculo: v2(base), valor_total_item: v2(novo ? pago : liquido) });
+      for (const [k, a, valor] of [['ibs_uf', al.uf, x.uf], ['ibs_mun', al.mun, x.mun], ['cbs', al.cbs, x.cbs]] as const) {
+        Object.assign(it, { [`${k}_aliquota`]: p2(a), [`${k}_valor`]: v2(valor) });
+        if (cl.reducao) Object.assign(it, { [`${k}_percentual_reducao_aliquota`]: cl.reducao.toFixed(2), [`${k}_aliquota_efetiva`]: ((a * (100 - cl.reducao)) / 10_000).toFixed(4) });
+        if (cl.adiado) Object.assign(it, { [`${k}_percentual_diferimento`]: '100.00', [`${k}_valor_diferido`]: v2(Math.round((base * a * (100 - cl.reducao)) / 1_000_000)) });
+      }
+      it.ibs_valor_total = v2(x.uf + x.mun);
+    }
+    if (modo === 'simples') {
+      const f = cfg.fiscal;
+      const cbs = (f.simples_efetiva * f.simples_parte_cbs) / 10_000, ibs = (f.simples_efetiva * f.simples_parte_ibs) / 10_000;
+      const vc = Math.round((liquido * cbs) / 10_000), vi = Math.round((liquido * ibs) / 10_000);
+      soma.cbsSN += vc; soma.ibsSN += vi;
+      Object.assign(it, { codigo_atividade_simples_nacional: '01', cbs_aliquota_simples_nacional: (cbs / 100).toFixed(4), cbs_valor_simples_nacional: v2(vc), ibs_aliquota_simples_nacional: (ibs / 100).toFixed(4), ibs_valor_simples_nacional: v2(vi) });
     }
     return it;
   });
-  const bruto = itens.reduce((s, i) => s + i.bruto, 0);
-  const desconto = itens.reduce((s, i) => s + i.desconto, 0);
-  const total = bruto - desconto + frete;
+  const { bruto, desconto, frete: freteNota } = soma;
+  const total = bruto - desconto + freteNota;
   const receitas = av ? [] : bd.todos('SELECT * FROM receitas WHERE venda_id = ?', v.id);
   const infos = [
     cfg.fiscal.informacoes, av ? av.obs : `Venda ${v.id}`, v.retirado_por && `Retirado por ${v.retirado_por}`,
@@ -120,9 +160,14 @@ export function montarNota(bd: Banco, cfg: Config, nota: Linha): Linha {
     local_destino: fora ? 2 : 1, presenca_comprador: av ? 0 : v.entrega_status && nota.modelo === '65' && cli?.logradouro ? 4 : 1, modalidade_frete: v.entrega_status || frete ? 0 : 9,
     cnpj_emitente: limpaDoc(e.cnpj), nome_emitente: e.razao || e.nome, nome_fantasia_emitente: e.nome, logradouro_emitente: e.logradouro, numero_emitente: e.numero || 'SN', bairro_emitente: e.bairro, municipio_emitente: e.municipio, uf_emitente: e.uf, cep_emitente: soDigitos(e.cep), inscricao_estadual_emitente: limpaDoc(e.ie), regime_tributario_emitente: e.regime,
     consumidor_final: nota.modelo === '65' || cli?.indicador_ie !== '1' ? 1 : 0,
-    valor_produtos: v2(bruto), valor_desconto: v2(desconto), valor_frete: v2(frete), valor_total: v2(total), icms_base_calculo: v2(bcTotal), icms_valor_total: v2(icmsTotal), valor_pis: v2(pisTotal), valor_cofins: v2(cofinsTotal),
+    valor_produtos: v2(bruto), valor_desconto: v2(desconto), valor_frete: v2(freteNota), valor_total: v2(total), icms_base_calculo: v2(bcTotal), icms_valor_total: v2(icmsTotal), valor_pis: v2(pisTotal), valor_cofins: v2(cofinsTotal),
     informacoes_adicionais_contribuinte: infos.slice(0, 5000), items,
   };
+  if (modo === 'regular') Object.assign(corpo, {
+    regime_apuracao_ibs_cbs_emitente: e.regime === '3' ? undefined : 1, ibs_cbs_base_calculo: v2(soma.base), ibs_uf_valor_total: v2(soma.uf), ibs_mun_valor_total: v2(soma.mun), ibs_valor_total: v2(soma.uf + soma.mun), cbs_valor_total: v2(soma.cbs),
+    ibs_cbs_is_valor_total: v2(ano >= 2027 ? total + soma.uf + soma.mun + soma.cbs : total),
+  });
+  if (modo === 'simples') Object.assign(corpo, { ibs_valor_total_simples_nacional: v2(soma.ibsSN), cbs_valor_total_simples_nacional: v2(soma.cbsSN) });
   if (doc) {
     corpo[doc.length === 11 ? 'cpf_destinatario' : 'cnpj_destinatario'] = doc;
     if (cli && limpaDoc(cli.doc) === doc) corpo.nome_destinatario = cli.nome;
@@ -255,6 +300,11 @@ export class Fiscal {
     return this.criarProvedor(n.provedor, n.ambiente, lerConfig(this.bd).fiscal.token);
   }
 
+  /** Empresa com endereço completo recebe NF-e; o resto, NFC-e. */
+  modeloDa(venda_id: number): '65' | '55' {
+    const x = this.bd.um('SELECT c.* FROM vendas v JOIN clientes c ON c.id = v.cliente_id WHERE v.id = ?', venda_id);
+    return x && limpaDoc(x.doc).length === 14 && x.logradouro && x.numero && x.bairro && x.municipio && x.uf && x.cep ? '55' : '65';
+  }
   criar(c: Contexto, venda_id: number, modelo: '65' | '55', devolucao_id?: number): number {
     c.exigir(devolucao_id ? 'fiscal.gerir' : 'fiscal.emitir');
     const cfg = lerConfig(this.bd);
@@ -272,7 +322,7 @@ export class Fiscal {
     const corpo = montarNota(this.bd, cfg, rascunho); // valida cadastro antes de criar
     return this.bd.inserir('notas', {
       ...rascunho, ref: `${modelo === '65' ? 'nfce' : 'nfe'}-${venda_id}-${Date.now().toString(36)}`, provedor: cfg.fiscal.provedor, ambiente: cfg.fiscal.provedor === 'simulado' ? 'simulacao' : cfg.fiscal.ambiente,
-      valor: Math.round(Number(corpo.valor_total) * 100), criada_em: agora(),
+      valor: totalPago(corpo), criada_em: agora(),
     });
   }
 
@@ -295,7 +345,7 @@ export class Fiscal {
       });
       if (d.baixar_estoque) for (const i of dados.itens) i.partes = estoque.sair(c, i.produto_id, 'nota_saida', i.quantidade, { tipo: 'nota', id, obs: op.nome }, { aceitaVencido: d.operacao !== 'bonificacao' });
       const corpo = montarNota(this.bd, cfg, { modelo: '55', finalidade: 'avulsa', dados: JSON.stringify(dados) }); // se faltar algo no cadastro, desfaz tudo
-      this.bd.atualizar('notas', id, { dados: JSON.stringify(dados), valor: Math.round(Number(corpo.valor_total) * 100) });
+      this.bd.atualizar('notas', id, { dados: JSON.stringify(dados), valor: totalPago(corpo) });
       c.auditar('nota.avulsa', 'nota', id, { operacao: op.nome, para: pessoa.nome });
       return id;
     });
@@ -342,6 +392,7 @@ export class Fiscal {
         else this.bd.atualizar('notas', id, { status: 'pendente' });
       } else {
         const corpo = montarNota(this.bd, lerConfig(this.bd), n);
+        this.bd.atualizar('notas', id, { valor: totalPago(corpo), tributos: JSON.stringify({ cbs: Number(corpo.cbs_valor_total ?? corpo.cbs_valor_total_simples_nacional ?? 0), ibs: Number(corpo.ibs_valor_total ?? corpo.ibs_valor_total_simples_nacional ?? 0), icms: Number(corpo.icms_valor_total), simples: corpo.cbs_valor_total_simples_nacional !== undefined }) });
         this.bd.exec('UPDATE notas SET tentativas = tentativas + 1 WHERE id = ?', id);
         this.aplicar(id, await prov.emitir(n, corpo));
       }
@@ -370,7 +421,7 @@ export class Fiscal {
 
   /** `daVenda`: quem pode cancelar a venda leva a nota junto. */
   async cancelar(c: Contexto, id: number, justificativa: string, daVenda = false) {
-    c.exigir(daVenda ? 'vendas.cancelar' : 'fiscal.gerir');
+    if (!daVenda || !c.pode('fiscal.gerir')) c.exigir(daVenda ? 'vendas.cancelar' : 'fiscal.gerir');
     const j = justificativa.trim();
     if (j.length < 15 || j.length > 255) throw new Erro('A SEFAZ exige uma justificativa de 15 a 255 caracteres.');
     const n = this.bd.um('SELECT * FROM notas WHERE id = ?', id);
@@ -381,9 +432,9 @@ export class Fiscal {
     } catch (e) {
       throw e instanceof SemConexao ? new Erro(`${e.message} Tente de novo em instantes.`, 503, 'SEM_CONEXAO') : e;
     }
-    if (r.status !== 'cancelada') throw new Erro(`A SEFAZ não aceitou o cancelamento: ${r.mensagem ?? 'sem detalhes'}. Se o prazo passou, faça uma devolução.`, 422, 'FISCAL');
+    if (r.status !== 'cancelada') throw new Erro(`A SEFAZ não aceitou o cancelamento: ${r.mensagem ?? 'sem detalhes'}. Se o prazo passou, faça uma devolução.`, 422, 'NOTA_RECUSADA');
     this.bd.transacao(() => {
-      this.bd.atualizar('notas', id, { status: 'cancelada', cancelada_em: agora(), mensagem: r.mensagem ?? 'Cancelada' });
+      this.bd.atualizar('notas', id, { status: 'cancelada', cancelada_em: agora(), pendencia: null, mensagem: r.mensagem ?? 'Cancelada' });
       this.desfazerEstoque(c, n);
     });
     c.auditar('nota.cancelamento', 'nota', id, { chave: n.chave, justificativa: j });

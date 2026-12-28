@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { pct, somaMeses } from '../../shared/numeros.ts';
+import { pct, reais, somaDias, somaMeses } from '../../shared/numeros.ts';
 import { FORMAS } from '../../shared/regras.ts';
 import type { Rotas } from '../app.ts';
-import { filtroBusca } from '../banco.ts';
-import { agora, Erro, hoje, naoAchou } from '../nucleo.ts';
+import { filtroBusca, normaliza } from '../banco.ts';
+import { lerConfig } from '../config.ts';
+import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
 import { caixaAberto, exigirDinheiro, lancar } from '../servicos/caixa.ts';
 import { baixar } from '../servicos/fiado.ts';
 import { conferirCodigo } from '../servicos/compras.ts';
@@ -59,10 +60,11 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
     c.auditar('conta.alterar', 'titulo', id, { antes: { vencimento: t.vencimento, valor: t.valor }, depois: corpo });
   }, z.object({ descricao: curto.min(2).optional(), vencimento: data.optional(), valor: int.min(1).optional(), categoria_id: int.optional(), obs: texto.optional(), codigo_barras: curto.nullish() }));
 
-  rota('POST', '/titulos/:id/baixar', 'financeiro.editar', ({ c, id, corpo }) => bd.transacao(() => {
+  type Baixa = { principal: number; juros: number; desconto: number; forma: string; data: string; do_caixa: boolean };
+  const pagarConta = (c: Contexto, id: number, corpo: Baixa) => bd.transacao(() => {
     const t = bd.um('SELECT * FROM titulos WHERE id = ?', id);
     if (!t) throw naoAchou('Conta');
-    if (t.tipo === 'receber' && t.cliente_id) throw new Erro('Receba o fiado pela ficha do cliente, para sair o recibo.');
+    if (t.tipo === 'receber' && t.cliente_id) throw new Erro('Receba a conta pela ficha do cliente, para sair o recibo.');
     if (corpo.data > hoje()) throw new Erro('A data do pagamento está no futuro.');
     if (t.tipo === 'receber' && corpo.desconto * 10_000 > (t.valor - t.pago) * c.usuario.desconto_max) c.exigirMaster(`O desconto passa do limite de ${pct(c.usuario.desconto_max)}. Só o acesso master pode liberar.`);
     let caixa_id: number | null = null;
@@ -81,7 +83,39 @@ export function rotasFinanceiro({ bd, rota }: Rotas) {
       bd.inserir('titulos', { ...n, vencimento: somaMeses(t.vencimento, 1), emissao: hoje(), criado_em: agora() });
     }
     c.auditar('conta.baixa', 'titulo', id, { valor, forma: corpo.forma });
-  }), z.object({ principal: pos, juros: pos.default(0), desconto: pos.default(0), forma: z.enum(Object.keys(FORMAS) as [string, ...string[]]), data, do_caixa: z.boolean().default(false) }).refine((b) => b.principal + b.desconto > 0, 'informe o valor'));
+  });
+  rota('POST', '/titulos/:id/baixar', 'financeiro.editar', ({ c, id, corpo }) => pagarConta(c, id, corpo), z.object({ principal: pos, juros: pos.default(0), desconto: pos.default(0), forma: z.enum(Object.keys(FORMAS) as [string, ...string[]]), data, do_caixa: z.boolean().default(false) }).refine((b) => b.principal + b.desconto > 0, 'informe o valor'));
+
+  /* Boletos das empresas, para quem está no caixa. Só aparecem contas de empresa ou com código de barras: salário e retirada do dono não. */
+  const DE_EMPRESA = `t.tipo = 'pagar' AND (t.codigo_barras IS NOT NULL OR t.fornecedor_id IS NOT NULL)`;
+  rota('GET', '/pagar/boletos', 'contas.boletos', ({ q }) => {
+    const h = hoje();
+    const [onde, ordem, ...args] = q.ver === 'pagos' ? [`t.status = 'pago' AND (SELECT MAX(data) FROM baixas b WHERE b.titulo_id = t.id AND b.estornada = 0) >= ?`, 'pago_em DESC', somaDias(h, -30)] : q.ver === 'proximos' ? [`t.status = 'aberto' AND t.vencimento > ?`, 't.vencimento', h] : [`t.status = 'aberto' AND t.vencimento <= ?`, 't.vencimento', h];
+    return bd.todos(`SELECT t.id, t.descricao, t.parcela, t.vencimento, t.valor, t.valor - t.pago AS saldo, t.codigo_barras, f.nome AS empresa, (SELECT MAX(data) FROM baixas b WHERE b.titulo_id = t.id AND b.estornada = 0) AS pago_em
+      FROM titulos t LEFT JOIN fornecedores f ON f.id = t.fornecedor_id WHERE ${DE_EMPRESA} AND ${onde} ORDER BY ${ordem}, t.id LIMIT 300`, ...args as string[]);
+  });
+  rota('GET', '/pagar/opcoes', 'contas.boletos', () => ({ empresas: bd.todos('SELECT id, nome FROM fornecedores WHERE ativo = 1 ORDER BY nome'), categorias: bd.todos(`SELECT id, nome FROM categorias_fin WHERE tipo = 'pagar' AND grupo <> 'retirada' ORDER BY nome`) }));
+  rota('POST', '/pagar/boletos', 'contas.boletos', ({ c, corpo }) => bd.transacao(() => {
+    if (!bd.um(`SELECT 1 FROM categorias_fin WHERE id = ? AND tipo = 'pagar' AND grupo <> 'retirada'`, corpo.categoria_id)) throw new Erro('Escolha do que é o boleto.');
+    const nome = corpo.empresa.trim();
+    const busca = normaliza(nome);
+    const f = bd.todos('SELECT id, nome FROM fornecedores WHERE ativo = 1').find((x) => normaliza(x.nome) === busca);
+    const fornecedor_id = f?.id ?? bd.inserir('fornecedores', { nome, busca, criado_em: agora() });
+    const id = bd.inserir('titulos', { tipo: 'pagar', fornecedor_id, categoria_id: corpo.categoria_id, descricao: corpo.descricao.trim() || `Boleto ${nome}`, vencimento: corpo.vencimento, valor: corpo.valor, codigo_barras: conferirCodigo(c, corpo.codigo_barras), emissao: hoje(), criado_em: agora() });
+    c.auditar('conta.criar', 'titulo', id, { descricao: corpo.descricao || nome, valor: corpo.valor, boleto: true });
+    return { id };
+  }), z.object({ empresa: curto.min(2, 'informe a empresa'), categoria_id: int, descricao: curto.default(''), valor: int.min(1, 'informe o valor'), vencimento: data, codigo_barras: curto.nullish() }));
+  rota('POST', '/pagar/boletos/:id/pagar', 'contas.boletos', ({ c, id, corpo }) => {
+    const t = bd.um(`SELECT t.* FROM titulos t WHERE t.id = ? AND ${DE_EMPRESA}`, id);
+    if (!t) throw naoAchou('Boleto');
+    if (t.status !== 'aberto') throw new Erro('Este boleto já foi pago ou cancelado.');
+    const saldo = t.valor - t.pago;
+    if (corpo.desconto >= saldo) throw new Erro('O desconto não pode ser maior que o boleto.');
+    // Dinheiro saindo da gaveta segue a mesma regra da sangria.
+    const limite = lerConfig(bd).seguranca.sangria_limite, sai = saldo - corpo.desconto + corpo.juros;
+    if (corpo.do_caixa && limite && sai > limite) c.exigirOutraPessoa('caixa.sangria', `Pagar ${reais(sai)} com o dinheiro da gaveta precisa que outra pessoa confira e libere.`);
+    return pagarConta(c, id, { ...corpo, principal: saldo - corpo.desconto, data: hoje() });
+  }, z.object({ juros: pos.default(0), desconto: pos.default(0), forma: z.enum(['pix', 'transferencia', 'dinheiro', 'debito']), do_caixa: z.boolean().default(false) }));
   rota('POST', '/titulos/:id/estornar', 'financeiro.editar', ({ c, id }) => bd.transacao(() => {
     const bs = bd.todos('SELECT * FROM baixas WHERE titulo_id = ? AND estornada = 0 ORDER BY id DESC', id);
     const b = bs[0];

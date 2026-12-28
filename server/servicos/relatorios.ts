@@ -53,11 +53,11 @@ export function compararVendas(c: Contexto, f: { vendedor_id: number | null; cat
   };
 }
 
-/** Livro-caixa: tudo que entrou e saiu de verdade, no caixa ou no banco. Fiado só aparece quando é pago. */
+/** Livro-caixa: tudo que entrou e saiu de verdade, no caixa ou no banco. Venda a prazo só aparece quando é paga. */
 export function livroCaixa(c: Contexto, de: string, ate: string) {
   const l = c.bd.todos(`
     SELECT substr(m.quando,1,10) AS dia, m.tipo, m.forma, COUNT(*) AS n, SUM(m.valor) AS valor, NULL AS descricao, NULL AS pessoa FROM caixa_movimentos m
-      WHERE m.quando BETWEEN ? AND ? AND m.forma NOT IN ('prazo','vale') AND m.tipo IN ('venda','cancelamento','devolucao','recebimento') GROUP BY 1, 2, 3
+      WHERE m.quando BETWEEN ? AND ? AND m.forma NOT IN ('prazo','boleto','carteira','vale') AND m.tipo IN ('venda','cancelamento','devolucao','recebimento') GROUP BY 1, 2, 3
     UNION ALL SELECT substr(m.quando,1,10), 'pagamento', m.forma, 1, m.valor, m.obs, f.nome FROM caixa_movimentos m LEFT JOIN titulos t ON m.ref_tipo = 'titulo' AND t.id = m.ref_id LEFT JOIN fornecedores f ON f.id = t.fornecedor_id WHERE m.quando BETWEEN ? AND ? AND m.tipo = 'pagamento'
     UNION ALL SELECT b.data, CASE t.tipo WHEN 'pagar' THEN 'pagamento' ELSE 'recebimento' END, b.forma, 1, (b.principal + b.juros) * CASE t.tipo WHEN 'pagar' THEN -1 ELSE 1 END, t.descricao || COALESCE(' ' || t.parcela, ''), COALESCE(c.nome, f.nome)
       FROM baixas b JOIN titulos t ON t.id = b.titulo_id LEFT JOIN clientes c ON c.id = t.cliente_id LEFT JOIN fornecedores f ON f.id = t.fornecedor_id WHERE b.caixa_id IS NULL AND b.estornada = 0 AND b.forma NOT IN ('devolucao','vale') AND b.principal + b.juros > 0 AND b.data BETWEEN ? AND ?
@@ -96,7 +96,7 @@ export const RELATORIOS: Record<string, Relatorio> = {
   comissoes: { nome: 'Vendas por vendedor', descricao: 'Total, descontos dados e comissão de cada pessoa', grupo: 'Vendas', periodo: true,
     colunas: [col('nome', 'Vendedor'), col('n', 'Vendas', 'numero', { soma: true }), col('desconto', 'Descontos dados', 'dinheiro'), col('total', 'Total vendido', 'dinheiro'), col('pct', 'Comissão', 'pct'), col('comissao', 'Comissão a pagar', 'dinheiro')],
     dados: (bd, de, ate) => porVendedor(bd, de, ate) },
-  formas: { nome: 'Formas de pagamento', descricao: 'Quanto entrou em dinheiro, Pix, cartão e fiado', grupo: 'Vendas', periodo: true,
+  formas: { nome: 'Formas de pagamento', descricao: 'Quanto foi vendido em dinheiro, Pix, cartão, boleto e carteira', grupo: 'Vendas', periodo: true,
     colunas: [col('forma', 'Forma'), col('n', 'Pagamentos', 'numero', { soma: true }), col('total', 'Total', 'dinheiro')],
     dados: (bd, de, ate) => bd.todos(`SELECT p.forma, COUNT(*) AS n, SUM(p.valor) AS total FROM venda_pagamentos p JOIN vendas v ON v.id=p.venda_id WHERE ${V} GROUP BY p.forma ORDER BY total DESC`, de, fim(ate)) },
   cancelamentos: { nome: 'Cancelamentos', descricao: 'Vendas canceladas no período, pelo dia do cancelamento: valor, motivo, quem cancelou e quem autorizou', grupo: 'Vendas', periodo: true, permissao: ['relatorios.ver', 'vendas.cancelar'],
@@ -105,7 +105,7 @@ export const RELATORIOS: Record<string, Relatorio> = {
   clientes: { nome: 'Melhores clientes', descricao: 'Quem mais compra e quando comprou pela última vez', grupo: 'Clientes', periodo: true,
     colunas: [col('nome', 'Cliente'), col('telefone', 'Telefone'), col('n', 'Compras', 'numero', { soma: true }), col('total', 'Total', 'dinheiro'), col('ultima', 'Última compra', 'data')],
     dados: (bd, de, ate) => bd.todos(`SELECT c.nome, c.telefone, COUNT(*) AS n, SUM(v.total-v.devolvido) AS total, MAX(v.concluida_em) AS ultima FROM vendas v JOIN clientes c ON c.id=v.cliente_id WHERE ${V} GROUP BY c.id ORDER BY total DESC LIMIT 200`, de, fim(ate)) },
-  fiado: { nome: 'Fiado em aberto', descricao: 'Quanto cada cliente deve e o que já venceu', grupo: 'Clientes', periodo: false, tambem: 'clientes.ver_fiado',
+  fiado: { nome: 'Contas de clientes em aberto', descricao: 'Quanto cada cliente deve e o que já venceu', grupo: 'Clientes', periodo: false, tambem: 'clientes.ver_fiado',
     colunas: [col('nome', 'Cliente'), col('telefone', 'Telefone'), col('limite', 'Limite', 'dinheiro', { soma: false }), col('devendo', 'Deve', 'dinheiro'), col('vencido', 'Vencido', 'dinheiro'), col('mais_antigo', 'Venc. mais antigo', 'data')],
     dados: (bd) => bd.todos(`SELECT c.nome, c.telefone, c.limite, SUM(t.valor-t.pago) AS devendo, SUM(CASE WHEN t.vencimento < ? THEN t.valor-t.pago ELSE 0 END) AS vencido, MIN(t.vencimento) AS mais_antigo FROM titulos t JOIN clientes c ON c.id=t.cliente_id WHERE t.tipo='receber' AND t.status='aberto' GROUP BY c.id ORDER BY vencido DESC, devendo DESC`, hoje()) },
   estoque: { nome: 'Posição de estoque', descricao: 'Saldo e valor parado em cada produto', grupo: 'Estoque', periodo: false,
@@ -219,6 +219,7 @@ export function painel(c: Contexto) {
     r.pagar_hoje = soma('pagar', 'vencimento <= ?', h);
     r.pagar_semana = soma('pagar', 'vencimento > ? AND vencimento <= ?', h, somaDias(h, 7));
   }
+  if (c.pode('contas.boletos')) r.boletos_hoje = bd.valor(`SELECT COUNT(*) FROM titulos WHERE tipo = 'pagar' AND status = 'aberto' AND vencimento <= ? AND (codigo_barras IS NOT NULL OR fornecedor_id IS NOT NULL)`, h);
   if (c.pode('estoque.inventario')) r.a_conferir = bd.valor(`SELECT COUNT(*) FROM conferencias WHERE status IN ('pendente','recontar')`);
   if (c.pode('estoque.divergencias')) r.diferencas = bd.valor(`SELECT COUNT(*) FROM conferencias WHERE status = 'analise'`);
   if (c.pode('compras.gerir')) r.a_pedir = bd.valor(`SELECT COUNT(*) FROM pedidos_estoque WHERE status = 'sinalizado'`);

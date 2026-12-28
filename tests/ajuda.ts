@@ -6,6 +6,16 @@ import * as caixa from '../server/servicos/caixa.ts';
 import { salvarProduto } from '../server/servicos/compras.ts';
 import { entrar } from '../server/servicos/estoque.ts';
 
+/** CPF válido inventado. */
+export function cpf(n: number) {
+  let c = String(n).padStart(9, '0');
+  for (const k of [9, 10]) {
+    let s = 0;
+    for (let i = 0; i < k; i++) s += Number(c[i]) * (k + 1 - i);
+    c += ((s * 10) % 11) % 10;
+  }
+  return c;
+}
 const cache = new Map<string, string>();
 const cifra = (s: string) => cache.get(s) ?? (cache.set(s, cifrar(s)), cache.get(s)!);
 
@@ -23,7 +33,8 @@ export function loja() {
     if (estoque) entrar(dono, id, 'implantacao', { quantidade: estoque, custo4: custo, lote, validade });
     return id;
   };
-  const cliente = (x: Linha = {}) => bd.inserir('clientes', { nome: 'Cliente', busca: 'cliente', limite: 100_000, criado_em: agora(), ...x });
+  let seq = 0;
+  const cliente = (x: Linha = {}) => bd.inserir('clientes', { nome: 'Cliente', doc: cpf(200300400 + ++seq * 7919), busca: 'cliente', limite: 100_000, criado_em: agora(), ...x });
   const p = (id: number) => bd.um('SELECT * FROM produtos WHERE id=?', id)!;
   /** O saldo do produto tem que bater com os lotes e com a soma dos movimentos. */
   const conferir = () => {

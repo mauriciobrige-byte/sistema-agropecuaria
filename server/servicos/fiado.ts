@@ -1,5 +1,5 @@
 import { diasEntre, reais } from '../../shared/numeros.ts';
-import { encargos, type Forma } from '../../shared/regras.ts';
+import { ehPrazo, encargos, type Forma } from '../../shared/regras.ts';
 import type { Banco } from '../banco.ts';
 import { lerConfig } from '../config.ts';
 import { agora, type Contexto, Erro, hoje, naoAchou } from '../nucleo.ts';
@@ -49,7 +49,7 @@ export function verificarCredito(c: Contexto, cliente_id: number, valor: number)
  */
 export function receber(c: Contexto, d: { cliente_id: number; valor: number; forma: Forma; dispensar_juros?: boolean; titulos?: number[]; pix_id?: number | null }) {
   c.exigir('clientes.receber');
-  if (d.forma === 'prazo' || d.forma === 'vale') throw new Erro('Escolha uma forma de pagamento à vista.');
+  if (ehPrazo(d.forma) || d.forma === 'vale') throw new Erro('Escolha uma forma de pagamento à vista.');
   if (d.valor <= 0) throw new Erro('Informe o valor recebido.');
   if (d.dispensar_juros) c.exigir('clientes.perdoar_juros');
   conferirPix(c, [d]);

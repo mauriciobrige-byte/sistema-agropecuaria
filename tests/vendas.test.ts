@@ -104,7 +104,7 @@ test('fiado: limite, parcelas, juros, recebimento parcial e cancelamento', () =>
   const l = loja();
   const cli = l.cliente({ limite: 5000 });
   const a = l.prod({}, 20_000);
-  const comprar = (n: number, c = l.dono) => vendas.finalizar(c, { cliente_id: cli, itens: [{ produto_id: a, quantidade: n * 1000 }], pagamentos: [{ forma: 'prazo', valor: n * 1000 }] });
+  const comprar = (n: number, c = l.dono) => vendas.finalizar(c, { cliente_id: cli, itens: [{ produto_id: a, quantidade: n * 1000 }], pagamentos: [{ forma: 'carteira', valor: n * 1000 }] });
   const v1 = comprar(3);
   const cx = new Contexto(l.bd, usuario(l.bd, 'Caixa', 'Caixa'));
   caixa.abrir(cx, 0);
@@ -144,9 +144,9 @@ test('devolução de fiado abate a conta', () => {
   const l = loja();
   const cli = l.cliente();
   const a = l.prod({}, 9000);
-  const v = vendas.finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: a, quantidade: 4000 }], pagamentos: [{ forma: 'prazo', valor: 4000 }] });
+  const v = vendas.finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: a, quantidade: 4000 }], pagamentos: [{ forma: 'carteira', valor: 4000 }] });
   const item = l.bd.um('SELECT id FROM venda_itens WHERE venda_id=?', v)!.id;
-  assert.throws(() => vendas.devolverVenda(l.dono, { venda_id: v, itens: [{ item_id: item, quantidade: 1000, volta_estoque: true }], destino: 'dinheiro', motivo: 'troca' }), /fiado em aberto/);
+  assert.throws(() => vendas.devolverVenda(l.dono, { venda_id: v, itens: [{ item_id: item, quantidade: 1000, volta_estoque: true }], destino: 'dinheiro', motivo: 'troca' }), /conta em aberto/);
   vendas.devolverVenda(l.dono, { venda_id: v, itens: [{ item_id: item, quantidade: 1000, volta_estoque: true }], destino: 'abater', motivo: 'troca' });
   assert.equal(fiado.situacao(l.bd, cli).devendo, 3000);
 });

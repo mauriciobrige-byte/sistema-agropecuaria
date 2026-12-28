@@ -1,3 +1,4 @@
+import { CLASSES } from '../../shared/reforma.ts';
 import { z } from 'zod';
 import { docValido, limpaDoc, UFS } from '../../shared/documentos.ts';
 import { lerEtiquetaBalanca, RECEITAS, UNIDADES } from '../../shared/regras.ts';
@@ -102,7 +103,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     codigo: opc, ean: opc, nome: curto.min(2, 'informe o nome'), categoria_id: int.nullish(), marca: opc, unidade: z.enum(UNIDADES), preco: pos, preco_atacado: pos.nullish(), qtd_atacado: pos.nullish(), margem: pos.max(9900).nullish(),
     estoque_min: pos.default(0), estoque_max: pos.nullish(), local: opc, controla_estoque: bool.default(true), controla_lote: bool.default(false), fracionado: bool.default(false), codigo_balanca: opc,
     granel_origem_id: int.nullish(), granel_fator: pos.nullish(), exige_receita: z.enum(Object.keys(RECEITAS) as [string, ...string[]]).default('nao'), registro_mapa: opc, principio_ativo: opc, classe: opc, carencia: opc, indicacao: texto.nullish(),
-    ciclo_dias: pos.nullish(), ciclo_texto: opc, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), perfil_fiscal_id: int.nullish(), favorito: bool.default(false), ativo: bool.default(true), obs: texto.nullish(),
+    ciclo_dias: pos.nullish(), ciclo_texto: opc, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), perfil_fiscal_id: int.nullish(), ibscbs_classificacao: opc.refine((v) => !v || v in CLASSES, 'classificação desconhecida'), favorito: bool.default(false), ativo: bool.default(true), obs: texto.nullish(),
     custo4: pos.optional(), estoque_inicial: pos.optional(), lote: opc, validade: data.nullish(),
     embalagens: z.array(z.object({ id: int.nullish(), nome: curto, unidade: z.enum(UNIDADES), fator: pos, preco: pos.nullish(), ean: opc })).max(20).optional(),
   });
@@ -202,7 +203,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
   });
   const cliente = z.object({
     nome: curto.min(2, 'informe o nome'), apelido: opc, doc: opc, ie: opc, indicador_ie: z.enum(['1', '2', '9']).default('9'), telefone: opc, email: opc, cep: opc, logradouro: opc, numero: opc, complemento: opc, bairro: opc, municipio: opc, uf: z.enum(UFS).nullish(),
-    propriedade: opc, atividade: opc, autorizados: texto.nullish(), obs: texto.nullish(), nascimento: data.nullish(), limite: pos.optional(), prazo_dias: pos.max(720).optional(), bloqueado: bool.optional(), ativo: bool.optional(),
+    propriedade: opc, atividade: opc, autorizados: texto.nullish(), obs: texto.nullish(), nascimento: data.nullish(), limite: pos.optional(), prazo_dias: pos.max(720).optional(), bloqueado: bool.optional(), ativo: bool.optional(), produtor_adiado: bool.optional(),
   });
   const salvarCliente = (c: Contexto, d: z.infer<typeof cliente>, id?: number) => {
     const doc = limpaDoc(d.doc) || null;
@@ -212,8 +213,8 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     if (o) throw new Erro(`Já existe um cliente com este documento: ${o.nome}.`);
     const antes = id ? bd.um('SELECT * FROM clientes WHERE id = ?', id) : { limite: 0, prazo_dias: 30, bloqueado: 0 };
     if (!antes) throw naoAchou('Cliente');
-    const { bloqueado, ativo, ...r } = d;
-    const dados: Linha = { ...r, doc, busca: normaliza(d.nome, d.apelido, doc, d.telefone?.replace(/\D/g, ''), d.propriedade, d.municipio), ...(bloqueado === undefined ? {} : { bloqueado: Number(bloqueado) }), ...(ativo === undefined ? {} : { ativo: Number(ativo) }) };
+    const { bloqueado, ativo, produtor_adiado, ...r } = d;
+    const dados: Linha = { ...r, doc, busca: normaliza(d.nome, d.apelido, doc, d.telefone?.replace(/\D/g, ''), d.propriedade, d.municipio), ...(bloqueado === undefined ? {} : { bloqueado: Number(bloqueado) }), ...(produtor_adiado === undefined ? {} : { produtor_adiado: Number(produtor_adiado) }), ...(ativo === undefined ? {} : { ativo: Number(ativo) }) };
     const credito = ['limite', 'prazo_dias', 'bloqueado'].filter((k) => dados[k] !== undefined && dados[k] !== antes[k]);
     if (credito.length) {
       c.exigir('clientes.limite');

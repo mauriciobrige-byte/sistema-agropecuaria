@@ -165,7 +165,7 @@ test('venda enviada ao caixa separa a mercadoria, só no dia, e não atrapalha e
   const o = l.prod({ nome: 'Foice', preco: 3_000 }, 1_000, 10_000);
   const velha = vendas.enviarAoCaixa(bruno, { itens: [{ produto_id: o, quantidade: 1_000 }] });
   assert.equal(avisos(ana).esquecidas, 0);
-  l.bd.exec('UPDATE vendas SET criado_em = ? WHERE id = ?', '2020-01-01 10:00:00', velha);
+  l.bd.exec('UPDATE vendas SET enviada_em = ? WHERE id = ?', '2020-01-01 10:00:00', velha);
   assert.deepEqual([avisos(ana).esquecidas, avisos(bruno).esquecidas, avisos(vera).esquecidas], [1, 1, 0]);
   vendas.enviarAoCaixa(vera, { itens: [{ produto_id: o, quantidade: 1_000 }] });
   l.conferir();
@@ -233,7 +233,7 @@ test('Pix automático: só vale o dinheiro que caiu, no valor certo e uma vez s�
   assert.equal(pixSoltos(l.bd).length, 0);
 
   // Fiado recebido por Pix segue a mesma regra.
-  vendas.finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: id, quantidade: 1_000 }], pagamentos: [{ forma: 'prazo', valor: 10_000 }] });
+  vendas.finalizar(l.dono, { cliente_id: cli, itens: [{ produto_id: id, quantidade: 1_000 }], pagamentos: [{ forma: 'carteira', valor: 10_000 }] });
   assert.throws(() => receber(ana, { cliente_id: cli, valor: 10_000, forma: 'pix' }), /ainda não confirmou/);
   // Sem internet, quem tem permissão libera, e o registro mostra.
   s.fora = true;

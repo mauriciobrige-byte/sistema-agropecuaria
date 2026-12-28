@@ -14,7 +14,13 @@ export const CONFIG_PADRAO = {
   estoque: { alerta_validade_dias: 60, atualizar_preco_na_compra: false, conferencia_por_dia: 10, conferencia_a: 30, conferencia_b: 60, conferencia_c: 120, conferencia_valor: 5000, conferencia_pct: 500 },
   fiscal: {
     provedor: 'simulado' as 'simulado' | 'focus', ambiente: 'homologacao' as 'homologacao' | 'producao', token: '',
-    emitir_nfce_auto: false, serie_nfce: '1', serie_nfe: '1', enviar_ibscbs: false, informacoes: '',
+    emitir_nfce_auto: true, serie_nfce: '1', serie_nfe: '1', informacoes: '',
+    /** Reforma tributária. Simples: 'das' (padrão) ou 'regular', para quem optou por pagar IBS e CBS por fora. */
+    simples_ibscbs: 'das' as 'das' | 'regular', enviar_ibscbs: false,
+    /** Alíquota efetiva do DAS e a parte dela que é CBS e IBS (Resolução CGSN 196/2026, primeiras faixas do Anexo I). */
+    simples_efetiva: 0, simples_parte_cbs: 1533, simples_parte_ibs: 17,
+    /** Zero: a alíquota da CBS que o sistema já conhece para o ano. */
+    cbs_aliquota: 0,
   },
   boletos: { provedor: 'simulado' as 'simulado' | 'asaas', ambiente: 'homologacao' as 'homologacao' | 'producao', token: '', avisar_cliente: false },
   /** manual: o caixa confere no aplicativo do banco. asaas: o sistema espera o dinheiro cair. teste: só na loja fictícia. */
