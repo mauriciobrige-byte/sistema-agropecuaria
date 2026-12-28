@@ -219,3 +219,50 @@ export function resultados(c: Contexto, de: string, ate: string) {
     produtos: bd.todos(`SELECT p.id, p.nome, p.unidade, COUNT(*) AS n, SUM(x.status = 'acertado') AS erros, SUM(CASE WHEN x.status = 'acertado' THEN x.diferenca ELSE 0 END) AS diferenca, SUM(CASE WHEN x.status = 'acertado' THEN x.valor ELSE 0 END) AS valor FROM conferencias x JOIN produtos p ON p.id = x.produto_id WHERE ${F} GROUP BY p.id HAVING erros > 0 ORDER BY valor, erros DESC LIMIT 30`, ...per).map(semValor),
   };
 }
+
+/* ---------- Contagem do dia ---------- */
+/** Lança a contagem de qualquer produto, esteja ou não na lista do dia. Segue as mesmas regras: às cegas e com segunda contagem. */
+export function lancar(c: Contexto, produto_id: number, contado: number) {
+  c.exigir('estoque.inventario');
+  return c.bd.transacao(() => {
+    const x = c.bd.um(`SELECT id, status FROM conferencias WHERE produto_id = ? AND ${VIVA}`, produto_id);
+    if (x?.status === 'analise') throw new Erro('Este produto já foi contado e espera a análise de quem confere as diferenças.', 409);
+    return contar(c, x?.id ?? incluir(c, produto_id).id, contado);
+  });
+}
+
+/** Tudo o que foi contado em um dia, uma linha por produto. Quem só conta vê o que anotou, sem saber se bateu. */
+export function contagensDoDia(c: Contexto, dia: string) {
+  const ve = c.pode('estoque.divergencias');
+  if (!ve) c.exigir('estoque.inventario');
+  const custo = ve && c.pode('produtos.ver_custo');
+  const linhas = c.bd.todos(`SELECT t.*, p.nome, p.codigo, p.unidade, p.custo4 AS custo_hoje, p.preco, u.nome AS contou FROM (
+      SELECT k.produto_id, k.contado, k.sistema, k.quando, k.usuario_id, k.custo4, x.status, x.causa, 'conferencia' AS origem FROM conferencia_contagens k JOIN conferencias x ON x.id = k.conferencia_id WHERE k.quando BETWEEN ? AND ?
+      UNION ALL SELECT i.produto_id, i.contado, i.sistema, i.contado_em, i.usuario_id, NULL, CASE v.status WHEN 'aberto' THEN 'inventario' ELSE 'acertado' END, NULL, 'inventario' FROM inventario_itens i JOIN inventarios v ON v.id = i.inventario_id WHERE i.contado_em BETWEEN ? AND ?
+    ) t JOIN produtos p ON p.id = t.produto_id LEFT JOIN usuarios u ON u.id = t.usuario_id ${ve ? '' : `WHERE t.usuario_id = ${c.usuario.id}`} ORDER BY t.quando`, dia, `${dia} 23:59:59`, dia, `${dia} 23:59:59`);
+  // Fica a última contagem de cada produto. A quantidade de vezes mostra que houve segunda contagem.
+  const porProduto = new Map<number, Linha>();
+  for (const l of linhas) porProduto.set(l.produto_id, { ...l, vezes: (porProduto.get(l.produto_id)?.vezes ?? 0) + 1 });
+  const itens = [...porProduto.values()].map((l): Linha => {
+    const base = { produto_id: l.produto_id, nome: l.nome, codigo: l.codigo, unidade: l.unidade, contado: l.contado, quando: l.quando, contou: l.contou, vezes: l.vezes };
+    if (!ve) return base;
+    // Revelar a diferença antes da segunda contagem tiraria o valor dela.
+    if (l.status === 'recontar') return { ...base, contado: null, situacao: 'recontar' };
+    const dif = l.contado - l.sistema;
+    const situacao = dif === 0 ? 'certo' : l.status === 'conferido' ? 'pesagem' : l.status === 'acertado' ? 'acertado' : l.status === 'mantido' ? 'mantido' : l.status === 'inventario' ? 'inventario' : 'analise';
+    return { ...base, sistema: l.sistema, diferenca: dif, valor: custo ? custoTotal((l.custo4 ?? l.custo_hoje) || l.preco * 100, dif) : null, situacao, causa: l.causa ? CAUSAS[l.causa as Causa] : null };
+  });
+  if (!ve) return { dia, ve, custo, itens: itens.reverse(), resumo: null };
+  const com = itens.filter((i) => i.diferenca && i.situacao !== 'pesagem');
+  // Primeiro o que falta, do maior valor para o menor; depois o que sobra, o que espera e o que bateu.
+  const ordem = (i: Linha) => (i.situacao === 'recontar' ? 2 : !com.includes(i) ? 3 : i.diferenca < 0 ? 0 : 1);
+  itens.sort((a, b) => ordem(a) - ordem(b) || Math.abs(b.valor ?? 0) - Math.abs(a.valor ?? 0) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const soma = (f: (i: Linha) => boolean) => (custo ? com.filter(f).reduce((s, i) => s + i.valor, 0) : null);
+  return {
+    dia, ve, custo, itens,
+    resumo: {
+      contados: itens.length, certos: itens.filter((i) => i.situacao === 'certo' || i.situacao === 'pesagem').length, recontar: itens.filter((i) => i.situacao === 'recontar').length,
+      faltas: com.filter((i) => i.diferenca < 0).length, sobras: com.filter((i) => i.diferenca > 0).length, valor_falta: soma((i) => i.diferenca < 0), valor_sobra: soma((i) => i.diferenca > 0),
+    },
+  };
+}

@@ -1,3 +1,4 @@
+import { pdfContagem } from '../servicos/pdf-contagem.ts';
 import { z } from 'zod';
 import { somaDias } from '../../shared/numeros.ts';
 import type { Rotas } from '../app.ts';
@@ -31,6 +32,16 @@ export function rotasEstoque({ bd, rota }: Rotas) {
   rota('PUT', '/pedidos-estoque', null, ({ c, corpo }) => estoque.mudarPedido(c, corpo.ids, corpo.status), z.object({ ids: z.array(int).min(1).max(500), status: z.enum(['sinalizado', 'pedido', 'cancelado']) }));
 
   /* Conferência rotativa */
+  /* Contagem do dia: lançamento, diferenças e PDF para o grupo da loja */
+  rota('GET', '/contagens', null, ({ c, q }) => conferencia.contagensDoDia(c, data.parse(q.dia || hoje())));
+  rota('POST', '/contagens', 'estoque.inventario', ({ c, corpo }) => conferencia.lancar(c, corpo.produto_id, corpo.contado), z.object({ produto_id: int, contado: pos }));
+  rota('GET', '/contagens/pdf', 'estoque.divergencias', async ({ c, q, res }) => {
+    const dia = data.parse(q.dia || hoje());
+    const pdf = await pdfContagem(conferencia.contagensDoDia(c, dia), lerConfig(bd).empresa.nome || 'Minha loja', q.valores === '1');
+    c.auditar('estoque.pdf', undefined, null, { dia });
+    res.header('content-type', 'application/pdf').header('content-disposition', `attachment; filename="contagem-estoque-${dia.split('-').reverse().join('-')}.pdf"`);
+    return res.send(pdf);
+  });
   rota('GET', '/conferencias', 'estoque.inventario', ({ c }) => conferencia.paraContar(c));
   rota('POST', '/conferencias/gerar', 'estoque.inventario', ({ c }) => conferencia.gerar(c, lerConfig(bd).estoque.conferencia_por_dia || 10));
   rota('POST', '/conferencias', 'estoque.inventario', ({ c, corpo }) => conferencia.incluir(c, corpo.produto_id), z.object({ produto_id: int }));

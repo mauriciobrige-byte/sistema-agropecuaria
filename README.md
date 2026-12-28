@@ -135,6 +135,7 @@ Em **Estoque > Conferência**, o sistema monta todo dia uma lista curta (10 prod
 
 - **Entram primeiro:** diferença grande ou repetida nas últimas contagens, saldo negativo, muitos ajustes manuais, nunca contados e tempo vencido (30, 60 ou 120 dias, conforme o valor que o produto movimenta). Um em cada cinco é sorteado, para ninguém prever a lista.
 - **Contagem às cegas:** a tela não mostra o saldo nem diz se bateu. Diferença grande pede uma segunda contagem, por outra pessoa.
+- **Contagem do dia:** no menu **Contagem do dia** dá para lançar qualquer produto, mesmo fora da lista, e ver sistema, contado e diferença de cada um. **Baixar PDF** gera a folha do dia para anexar no grupo da loja. Só quem tem a permissão de ver diferenças vê a diferença e gera o PDF. Produto que espera a segunda contagem aparece sem os números, para não influenciar quem vai contar. Os valores em R$ só entram se você marcar.
 - **Decisão separada:** nada muda no estoque até alguém com a permissão "Ver diferenças das contagens e acertar o estoque" analisar e escolher a causa. Quem contou não decide, a não ser que só exista essa pessoa com a permissão.
 - **Resultados:** quanto do estoque está certo, quanto faltou e sobrou, causas e produtos que mais erram.
 
