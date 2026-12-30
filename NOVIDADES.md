@@ -3,6 +3,10 @@
 Cada versão tem um título com o número e uma linha por mudança, em português simples: é o que aparece na tela de atualização da loja.
 
 ## 1.1.0
+- Boletos de clientes: botão Dar baixa, para quem pagou na loja ou trouxe o comprovante do banco. A baixa vale só para o boleto escolhido.
+- A baixa feita à mão não conta em dobro quando o Asaas confirma, e pode ser desfeita antes disso.
+- A tela de Boletos mostra a última conferência com o Asaas e avisa se a baixa automática parar.
+- Boleto apagado no site do Asaas não gera outra cobrança sozinho.
 - Ao abrir o caixa, o sistema pergunta se quer fazer um suprimento com troco. O valor fica registrado como suprimento, separado do dinheiro que já estava na gaveta.
 - Produtos: ao clicar em Alterar, dá para desativar o produto ou ativar de novo.
 - Produto com venda esperando o caixa não pode ser desativado antes de o caixa resolver.

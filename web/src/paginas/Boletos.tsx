@@ -1,15 +1,16 @@
-import { Copy, FileText, MessageCircle, Printer, RefreshCw, ScanBarcode } from 'lucide-react';
+import { Copy, FileText, HandCoins, MessageCircle, Printer, RefreshCw, ScanBarcode } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { formataLinha } from '../../../shared/boleto.ts';
 import { linkWhats } from '../../../shared/documentos.ts';
-import { dataBr, reais, somaDias } from '../../../shared/numeros.ts';
-import { avisar, avisarErro, Campo, CampoBusca, Estado, Faixa, hojeIso, Janela, JanelaForm, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
+import { dataBr, dataHoraBr, reais, somaDias } from '../../../shared/numeros.ts';
+import { avisar, avisarErro, Campo, CampoBusca, Estado, Faixa, hojeIso, Janela, JanelaForm, Numero, Pagina, Periodo, periodoPadrao, Segmento, Selo, Texto, useAtraso, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { consulta, imprimir } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
+import { Receber } from './Clientes.tsx';
 
 type Sit = 'abertos' | 'vencidos' | 'pagos' | 'cancelados' | 'emitir';
-const estado = (b: any) => (b.status === 'registrado' && b.vencimento < hojeIso() ? <Selo s="recusado" texto="Vencido" /> : b.status === 'pendente' ? <Selo s="pendente" texto="Aguardando registro" /> : <Selo s={b.status} />);
+const estado = (b: any) => (b.status === 'registrado' && b.vencimento < hojeIso() ? <Selo s="recusado" texto="Vencido" /> : b.status === 'pendente' ? <Selo s="pendente" texto="Aguardando registro" /> : b.status === 'pago' && b.manual_em && !b.confirmado_em ? <Selo s="pendente" texto="Baixado à mão" /> : <Selo s={b.status} />);
 
 export function Boletos() {
   const { eu } = useSessao();
@@ -25,17 +26,32 @@ export function Boletos() {
   return (
     <Pagina titulo="Boletos de clientes" sub="O pagamento é conferido sozinho: quando o banco confirma, a conta do cliente é baixada.">
       {b.provedor === 'simulado' ? <Faixa tipo="alerta">Os boletos estão em <b>modo de teste</b>: servem para treinar e nenhum banco aceita. Para emitir de verdade, {pode('config.gerir') ? <Link to="/configuracoes?aba=boletos">ligue a conta do Asaas</Link> : 'peça ao administrador para ligar a conta do Asaas'}.</Faixa> : b.ambiente === 'homologacao' && <Faixa tipo="alerta">Asaas em <b>ambiente de teste</b> (sandbox): os boletos ainda não podem ser pagos.</Faixa>}
+      {b.provedor === 'asaas' && <SituacaoAsaas />}
       <div className="linha"><Segmento valor={sit} aoMudar={(s) => setPs({ ver: s })} opcoes={[['abertos', 'Em aberto'], ['vencidos', 'Vencidos'], ['pagos', 'Pagos'], ['cancelados', 'Cancelados'], ['emitir', 'Contas sem boleto']]} /><CampoBusca valor={t} aoMudar={setT} placeholder="Cliente" /></div>
       {sit === 'pagos' && <Periodo valor={p} aoMudar={setP} />}
       {sit === 'emitir' ? <Emitir filtro={termo ? `q=${encodeURIComponent(termo)}` : ''} /> : (
         <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Cliente</th><th>Conta</th><th>Vencimento</th><th>Situação</th><th className="dir">Valor</th></tr></thead>
-          <tbody>{q.data.map((x) => <tr key={x.id} className="toca" onClick={() => setVer(x.id)}><td><button className="bt leve p" style={{ margin: '-4px -10px', color: 'var(--verde)' }} onClick={(e) => { e.stopPropagation(); setVer(x.id); }}>{x.cliente}</button></td><td>{x.descricao} {x.parcela && <span className="fraco">{x.parcela}</span>}</td><td className="num">{dataBr(x.vencimento)}{x.pago_em && <div className="mini fraco">pago em {dataBr(x.pago_em)}</div>}</td><td style={{ maxWidth: 360 }}>{estado(x)}{x.mensagem && ['pendente', 'recusado', 'cancelando', 'pago'].includes(x.status) && <div className="mini fraco">{x.mensagem}</div>}</td><td className="dir num forte">{reais(x.valor_pago ?? x.valor)}</td></tr>)}</tbody>
+          <tbody>{q.data.map((x) => <tr key={x.id} className="toca" onClick={() => setVer(x.id)}><td><button className="bt leve p" style={{ margin: '-4px -10px', color: 'var(--verde)' }} onClick={(e) => { e.stopPropagation(); setVer(x.id); }}>{x.cliente}</button></td><td>{x.descricao} {x.parcela && <span className="fraco">{x.parcela}</span>}</td><td className="num">{dataBr(x.vencimento)}{x.pago_em && <div className="mini fraco">pago em {dataBr(x.pago_em)}</div>}</td><td style={{ maxWidth: 360 }}>{estado(x)}{x.mensagem && ['pendente', 'recusado', 'cancelando', 'pago', 'cancelado'].includes(x.status) && <div className="mini fraco">{x.mensagem}</div>}</td><td className="dir num forte">{reais(x.valor_pago ?? x.valor)}</td></tr>)}</tbody>
           <tfoot><tr><td colSpan={4}>{q.data.length} {q.data.length === 1 ? 'boleto' : 'boletos'}</td><td className="dir num">{reais(q.data.reduce((s, x) => s + (x.valor_pago ?? x.valor), 0))}</td></tr></tfoot></table>
           : <Vazio acao={sit === 'abertos' && <button className="bt" onClick={() => setPs({ ver: 'emitir' })}>Ver contas sem boleto</button>}>Nenhum boleto aqui.</Vazio>}</section></Estado>
       )}
       {ver && <VerBoleto id={ver} aoFechar={() => setVer(null)} />}
     </Pagina>
   );
+}
+
+/** Diz se a baixa automática está viva. Sem isto, uma chave vencida passaria dias sem ninguém notar. */
+function SituacaoAsaas() {
+  const q = useDados<any>('/boletos/estado', { cada: 60_000 });
+  const g = useGravar<any>(null, (r) => (r.erro ? avisarErro(r.erro) : avisar(r.baixados ? `${r.baixados} ${r.baixados === 1 ? 'pagamento encontrado e baixado' : 'pagamentos encontrados e baixados'}.` : 'Conferido. Nenhum pagamento novo.')));
+  const d = q.data;
+  if (!d) return null;
+  const botao = <button className="bt p" disabled={g.isPending} onClick={() => g.mutate(['POST', '/boletos/conferir'])}><RefreshCw size={15} />{g.isPending ? 'Conferindo…' : 'Conferir agora'}</button>;
+  return <>
+    {d.erro ? <Faixa tipo="ruim"><div className="linha entre"><span>A baixa automática está parada desde {dataHoraBr(d.desde)}. {d.erro}</span>{botao}</div></Faixa>
+      : <div className="linha"><span className="fraco">{d.ok ? `Última conferência com o Asaas: ${dataHoraBr(d.ok)}.` : 'Ainda não houve conferência com o Asaas.'} O sistema confere a cada 15 minutos.</span>{botao}</div>}
+    {d.sem_confirmar > 0 && <Faixa tipo="alerta">{d.sem_confirmar === 1 ? 'Há 1 boleto baixado à mão' : `Há ${d.sem_confirmar} boletos baixados à mão`} há mais de 5 dias sem o Asaas confirmar. Veja em Pagos e confira o comprovante.</Faixa>}
+  </>;
 }
 
 /** Lista de contas em aberto para marcar e gerar os boletos de uma vez. */
@@ -113,21 +129,52 @@ export function BoletosDaVenda({ venda }: { venda: number }) {
   </div>;
 }
 
+/** Dois jeitos diferentes de baixar: o dinheiro veio para a gaveta, ou o cliente já pagou no banco. Trocar um pelo outro bagunça o caixa. */
+function BaixarBoleto({ b, aoFechar, aoFeito }: { b: any; aoFechar: () => void; aoFeito: () => void }) {
+  const pode = usePode();
+  const banco = b.provedor !== 'simulado' && b.status === 'registrado' && pode('financeiro.editar');
+  const [como, setComo] = useState<'' | 'loja' | 'banco'>(banco ? '' : 'loja');
+  const [valor, setValor] = useState<number | null>(b.valor);
+  const [data, setData] = useState(hojeIso());
+  const sit = useDados<any>(como === 'loja' ? `/clientes/${b.cliente_id}/situacao` : null);
+  const g = useGravar<any>(null, (r) => { avisar(r.manual ? 'Conta baixada. O sistema espera o Asaas confirmar.' : 'O Asaas confirmou o pagamento. Conta baixada.'); aoFeito(); });
+  if (como === 'loja' && sit.data) {
+    const ts = sit.data.titulos.filter((t: any) => t.id === b.titulo_id);
+    if (ts.length) return <Receber c={{ id: b.cliente_id, nome: b.cliente, situacao: { ...sit.data, titulos: ts, devendo: ts[0].saldo, juros: ts[0].juros } }} titulos={[b.titulo_id]} aoFechar={aoFechar} />;
+  }
+  if (como !== 'banco') return <Janela titulo="Dar baixa no boleto" aoFechar={aoFechar}><div className="pilha">
+    {como === 'loja' ? <p>Abrindo…</p> : <><p><b>Como o cliente pagou?</b></p>
+      <button className="bt g" style={{ justifyContent: 'flex-start', textAlign: 'left', whiteSpace: 'normal' }} onClick={() => setComo('loja')}><span><b>Pagou aqui na loja</b><br /><span className="fraco mini">O dinheiro entra no caixa, e o boleto é cancelado no Asaas.</span></span></button>
+      <button className="bt g" style={{ justifyContent: 'flex-start', textAlign: 'left', whiteSpace: 'normal' }} onClick={() => setComo('banco')}><span><b>Pagou o boleto no banco e trouxe o comprovante</b><br /><span className="fraco mini">Não entra no caixa. O sistema espera o Asaas confirmar.</span></span></button></>}
+  </div></Janela>;
+  return <JanelaForm titulo="Pagou o boleto no banco" botao="Dar baixa" aoFechar={aoFechar} gravando={g.isPending} aoGravar={() => g.mutate(['POST', `/boletos/${b.id}/baixar`, { valor: valor ?? 0, data }])}><div className="pilha">
+    <p>Boleto de <b>{b.cliente}</b>, {b.descricao} {b.parcela}, de <b className="num">{reais(b.valor)}</b>.</p>
+    <div className="form"><Campo rotulo="Valor pago, com juros" classe="c6" dica="Está no comprovante."><Numero valor={valor} aoMudar={setValor} required /></Campo><Campo rotulo="Data do pagamento" classe="c6"><Texto type="date" max={hojeIso()} valor={data} aoMudar={setData} required /></Campo></div>
+    <Faixa>Antes de baixar, o sistema pergunta ao Asaas. Se ele ainda não souber, a conta é baixada mesmo assim e fica marcada até a confirmação, que costuma levar até 2 dias úteis.</Faixa>
+  </div></JanelaForm>;
+}
+
 export function VerBoleto({ id, aoFechar }: { id: number; aoFechar: () => void }) {
   const { eu } = useSessao();
   const pode = usePode();
   const q = useDados<any>(`/boletos/${id}`, { manter: false });
-  const g = useGravar<any>(null, (r) => avisar(r.status === 'pago' ? 'Pagamento confirmado. A conta foi baixada.' : r.status === 'cancelado' ? 'Boleto cancelado.' : r.status === 'registrado' ? 'O boleto está registrado e ainda não foi pago.' : r.mensagem ?? 'Pedido enviado.'));
+  const g = useGravar<any>(null, (r) => avisar(r.status === 'pago' && r.manual ? 'O Asaas ainda não confirmou este pagamento.' : r.status === 'pago' ? 'Pagamento confirmado. A conta foi baixada.' : r.status === 'cancelado' ? 'Boleto cancelado.' : r.status === 'registrado' ? 'O boleto está registrado e ainda não foi pago.' : r.mensagem ?? 'Pedido enviado.'));
   const sim = useGravar('Pagamento simulado. A conta foi baixada.');
+  const des = useGravar('Baixa desfeita. A conta voltou a ficar em aberto.');
+  const [baixar, setBaixar] = useState(false);
   const b = q.data;
+  if (b && baixar) return <BaixarBoleto b={b} aoFechar={() => setBaixar(false)} aoFeito={() => { setBaixar(false); void q.refetch(); }} />;
+  const manual = b?.status === 'pago' && b.manual_em && !b.confirmado_em;
   const teste = b && b.ambiente !== 'producao';
   const vivo = b && ['pendente', 'registrado', 'recusado', 'cancelando'].includes(b.status);
   const texto = b && `Olá, ${b.cliente.split(' ')[0]}! Segue o boleto da ${eu.config.empresa.nome}, de ${reais(b.valor)}, com vencimento em ${dataBr(b.vencimento)}.\n\nLinha digitável:\n${formataLinha(b.linha)}${b.url_pdf ? `\n\nBoleto em PDF:\n${b.url_pdf}` : ''}`;
   return (
     <Janela titulo="Boleto" aoFechar={aoFechar} rodape={b && <>
       {vivo && pode('financeiro.editar') && b.status !== 'cancelando' && <button className="bt perigo" disabled={g.isPending} onClick={() => confirm('Cancelar este boleto? A conta do cliente continua em aberto.') && g.mutate(['POST', `/boletos/${id}/cancelar`])}>Cancelar boleto</button>}
-      {vivo && b.provedor !== 'simulado' && <button className="bt" disabled={g.isPending} onClick={() => g.mutate(['POST', `/boletos/${id}/conferir`])}><RefreshCw size={16} />{b.status === 'registrado' ? 'Conferir pagamento' : 'Tentar de novo'}</button>}
+      {manual && pode('financeiro.editar') && <button className="bt perigo" disabled={des.isPending} onClick={() => confirm('Desfazer esta baixa? A conta do cliente volta a ficar em aberto.') && des.mutate(['POST', `/boletos/${id}/desfazer-baixa`])}>Desfazer baixa</button>}
+      {(vivo || manual) && b.provedor !== 'simulado' && <button className="bt" disabled={g.isPending} onClick={() => g.mutate(['POST', `/boletos/${id}/conferir`])}><RefreshCw size={16} />{b.status === 'registrado' || manual ? 'Conferir pagamento' : 'Tentar de novo'}</button>}
       {b.status === 'registrado' && b.provedor === 'simulado' && pode('financeiro.editar') && <button className="bt" disabled={sim.isPending} onClick={() => sim.mutate(['POST', `/boletos/${id}/simular-pagamento`])}>Simular pagamento</button>}
+      {vivo && b.status !== 'cancelando' && <button className="bt pri" onClick={() => setBaixar(true)}><HandCoins size={16} />Dar baixa</button>}
     </>}>
       <Estado q={q}>{b && <div className="pilha">
         {teste && <Faixa tipo="alerta">Boleto de teste. Não envie ao cliente: ele não pode ser pago.</Faixa>}

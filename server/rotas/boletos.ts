@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { Rotas } from '../app.ts';
 import { filtroBusca } from '../banco.ts';
+import { estadoAsaas, semConfirmar } from '../servicos/boletos.ts';
+import { lerConfig } from '../config.ts';
 import { hoje, naoAchou } from '../nucleo.ts';
 import { data, int, periodo } from './comum.ts';
 
@@ -20,6 +22,10 @@ export function rotasBoletos({ bd, rota, boletos }: Rotas) {
     if (q.q) { const f = filtroBusca(`c.busca || ' ' || LOWER(t.descricao)`, q.q); onde.push(f.sql); args.push(...f.args); }
     return bd.todos(`SELECT ${CAMPOS} ${DE} WHERE ${onde.join(' AND ')} ORDER BY ${q.situacao === 'pagos' ? 'b.pago_em DESC' : 'b.vencimento'}, b.id LIMIT 500`, ...args);
   });
+  /** Se a baixa automática está funcionando. */
+  const estado = () => ({ ligado: lerConfig(bd).boletos.provedor === 'asaas', ...estadoAsaas(bd), sem_confirmar: semConfirmar(bd) });
+  rota('GET', '/boletos/estado', 'clientes.receber', estado);
+  rota('POST', '/boletos/conferir', 'clientes.receber', async () => ({ baixados: await boletos.conferirPagos(), ...estado() }));
   /** Contas de clientes em aberto que ainda não têm boleto. */
   rota('GET', '/boletos/a-emitir', 'clientes.receber', ({ q }) => {
     const f = filtroBusca('c.busca', q.q ?? '');
@@ -39,11 +45,16 @@ export function rotasBoletos({ bd, rota, boletos }: Rotas) {
   }, z.object({ titulos: z.array(int).min(1, 'escolha pelo menos uma conta').max(60), vencimento: data.nullish() }));
   rota('POST', '/boletos/:id/conferir', 'clientes.receber', async ({ id }) => {
     const b = await boletos.processar(id);
-    return { id, status: b.status, mensagem: b.mensagem };
+    return { id, status: b.status, mensagem: b.mensagem, manual: !!b.manual_em && !b.confirmado_em };
   });
   rota('POST', '/boletos/:id/cancelar', 'financeiro.editar', async ({ c, id }) => {
     const b = await boletos.cancelar(c, id);
     return { id, status: b.status, mensagem: b.mensagem };
   });
+  rota('POST', '/boletos/:id/baixar', 'clientes.receber', async ({ c, id, corpo }) => {
+    const b = await boletos.baixarManual(c, id, corpo);
+    return { id, status: b.status, manual: !!b.manual_em && !b.confirmado_em };
+  }, z.object({ valor: int.min(1, 'informe o valor pago'), data }));
+  rota('POST', '/boletos/:id/desfazer-baixa', 'financeiro.editar', ({ c, id }) => { boletos.desfazerManual(c, id); });
   rota('POST', '/boletos/:id/simular-pagamento', 'financeiro.editar', ({ c, id }) => boletos.simularPagamento(c, id));
 }

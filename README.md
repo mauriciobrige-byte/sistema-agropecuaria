@@ -253,10 +253,14 @@ O sistema vem em **modo de teste**, com boletos que nenhum banco aceita. Para em
 
 1. Crie uma conta de teste em [sandbox.asaas.com](https://sandbox.asaas.com) e gere uma chave de API nela.
 2. Em **Configurações > Boletos**, escolha Asaas, ambiente de teste, e cole a chave.
-3. Gere um boleto, confirme o pagamento pelo site de teste do Asaas e veja se a conta do cliente foi baixada (o sistema confere a cada 15 minutos, ou na hora em **Conferir pagamento**).
+3. Gere um boleto, confirme o pagamento pelo site de teste do Asaas e veja se a conta do cliente foi baixada (o sistema confere a cada 15 minutos, ou na hora em **Conferir agora**).
 4. Só então crie a chave da conta de verdade em [asaas.com](https://www.asaas.com) e mude para **produção**. O Asaas cobra tarifa por boleto pago: confira a da sua conta.
 
 > A integração foi escrita e testada com respostas simuladas. **Ela ainda não emitiu um boleto real.** O teste acima não é opcional.
+
+**Baixa automática:** a cada 15 minutos o sistema pergunta ao Asaas o que foi pago nos últimos 7 dias e baixa as contas, com os juros. Depois de mais tempo desligado, cada boleto em aberto também é olhado duas vezes por dia. São poucas perguntas de propósito: o Asaas limita o uso a 25 mil por 12 horas. Se a chave for recusada ou faltar internet, a tela de Boletos avisa, e nada se perde.
+
+**Baixa à mão:** abra o boleto e use **Dar baixa**. *Pagou aqui na loja* põe o dinheiro no caixa e cancela o boleto no Asaas. *Pagou no banco e trouxe o comprovante* não mexe no caixa, exige a permissão do financeiro e fica marcada até o Asaas confirmar; antes disso, dá para desfazer.
 
 O cliente precisa ter CPF ou CNPJ. Conta vencida ganha novo vencimento, com multa e juros até o dia. A chave fica guardada no banco de dados do sistema, inclusive nas cópias de backup, e não aparece na tela.
 

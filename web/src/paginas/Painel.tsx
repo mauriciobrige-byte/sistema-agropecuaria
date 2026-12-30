@@ -50,7 +50,7 @@ export function Painel() {
             {d.copia === 'sem_pasta' && <Alerta para="/configuracoes?aba=backup" icone={<CloudOff size={19} className="alerta" />}>As cópias de segurança ficam só neste computador. Escolha a pasta do Google Drive</Alerta>}
             {d.notas_problema > 0 && <Alerta para="/notas?situacao=problema" icone={<FileWarning size={19} className="ruim" />}>{s(d.notas_problema, 'nota fiscal com problema', 'notas fiscais com problema')}</Alerta>}
             {d.vencidos > 0 && <Alerta para="/estoque?aba=validade" icone={<AlertTriangle size={19} className="ruim" />}>{s(d.vencidos, 'lote vencido na prateleira', 'lotes vencidos na prateleira')}</Alerta>}
-            {d.boletos_problema > 0 && <Alerta para="/boletos" icone={<ScanBarcode size={19} className="ruim" />}>{s(d.boletos_problema, 'boleto recusado', 'boletos recusados')}</Alerta>}
+            {d.boletos_problema > 0 && <Alerta para="/boletos" icone={<ScanBarcode size={19} className="ruim" />}>{s(d.boletos_problema, 'aviso nos boletos de clientes', 'avisos nos boletos de clientes')}</Alerta>}
             {d.pagar_hoje?.n > 0 && <Alerta para="/contas-a-pagar" icone={<Wallet size={19} className="ruim" />}>{s(d.pagar_hoje.n, 'conta para pagar hoje ou atrasada', 'contas para pagar hoje ou atrasadas')}</Alerta>}
             {d.receber_vencido?.n > 0 && <Alerta para="/clientes?filtro=vencido" icone={<Users size={19} className="alerta" />}>{s(d.receber_vencido.n, 'conta de cliente vencida', 'contas de clientes vencidas')}</Alerta>}
             {d.vencendo > 0 && <Alerta para="/estoque?aba=validade" icone={<CalendarClock size={19} className="alerta" />}>{s(d.vencendo, 'lote perto de vencer', 'lotes perto de vencer')}</Alerta>}

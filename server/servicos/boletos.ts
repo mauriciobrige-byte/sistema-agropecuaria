@@ -1,10 +1,10 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { docValido, limpaDoc, soDigitos } from '../../shared/documentos.ts';
-import { diasEntre, reais } from '../../shared/numeros.ts';
+import { dataBr, diasEntre, reais, somaDias } from '../../shared/numeros.ts';
 import { encargos } from '../../shared/regras.ts';
 import { linhaDoBoleto, montarBarras } from '../../shared/boleto.ts';
 import type { Banco, Linha } from '../banco.ts';
-import { lerConfig } from '../config.ts';
+import { gravarNota, lerConfig, lerNota } from '../config.ts';
 import { agora, Contexto, Erro, hoje, naoAchou, SISTEMA } from '../nucleo.ts';
 import { baixar } from './fiado.ts';
 import { SemConexao } from './fiscal.ts';
@@ -20,7 +20,18 @@ export interface ProvedorBoleto {
   registrar(b: Linha, cliente: Linha, descricao: string): Promise<RetornoBoleto>;
   consultar(b: Linha): Promise<RetornoBoleto | null>;
   cancelar(b: Linha): Promise<void>;
+  /** Tudo o que foi pago desde a data, em poucas perguntas. Assim a loja pode ter centenas de boletos sem estourar o limite de uso do Asaas. */
+  listarPagos?(desde: string): Promise<RetornoBoleto[]>;
 }
+/** Chave errada, apagada ou de outro ambiente: nenhuma baixa automática acontece até alguém corrigir. */
+export class AcessoNegado extends Erro {}
+export type EstadoAsaas = { ok: string | null; erro: string | null; desde: string | null };
+export const estadoAsaas = (bd: Banco): EstadoAsaas => ({ ok: null, erro: null, desde: null, ...lerNota<Partial<EstadoAsaas>>(bd, 'asaas_estado') });
+const DIAS_CONFIRMAR = 5;
+/** Baixas à mão que o Asaas ainda não confirmou, passado o prazo do banco. */
+export const semConfirmar = (bd: Banco) => bd.valor(`SELECT COUNT(*) FROM boletos WHERE manual_em < ? AND confirmado_em IS NULL AND status = 'pago'`, somaDias(hoje(), -DIAS_CONFIRMAR));
+/** A baixa automática está parada há mais de uma hora. */
+export const asaasParado = (bd: Banco) => { const e = estadoAsaas(bd); return lerConfig(bd).boletos.provedor === 'asaas' && !!e.erro && !!e.desde && e.desde < agora(-60); };
 
 class Simulado implements ProvedorBoleto {
   async registrar(b: Linha): Promise<RetornoBoleto> {
@@ -55,13 +66,14 @@ export class Asaas implements ProvedorBoleto {
       throw new SemConexao('Sem conexão com o Asaas.');
     }
     if (r.status >= 500 || r.status === 429) throw new SemConexao(`O Asaas está indisponível (${r.status}).`);
-    if (r.status === 401 || r.status === 403) throw new Erro('O Asaas recusou o acesso. Confira a chave de API e se ela é do ambiente escolhido (teste ou produção).', 422, 'BOLETO');
+    if (r.status === 401 || r.status === 403) throw new AcessoNegado('O Asaas recusou o acesso. Confira a chave de API e se ela é do ambiente escolhido (teste ou produção).', 422, 'BOLETO');
     return { http: r.status, j: await r.json().catch(() => ({})) };
   }
   private erro = (j: any, http: number) => (Array.isArray(j?.errors) && j.errors.length ? j.errors.map((e: any) => e.description ?? e.code).join(' ') : `O Asaas respondeu com erro ${http}.`);
 
   private traduzir(p: any): RetornoBoleto {
-    const pago = ['RECEIVED', 'CONFIRMED', 'RECEIVED_IN_CASH'].includes(p.status);
+    // O boleto traz um QR Code Pix. Pago por ele, CONFIRMED ainda pode estar em análise: espera o RECEIVED.
+    const pago = ['RECEIVED', 'RECEIVED_IN_CASH', 'DUNNING_RECEIVED'].includes(p.status) || (p.status === 'CONFIRMED' && p.billingType !== 'PIX');
     const morto = p.deleted === true || ['REFUNDED', 'DELETED'].includes(p.status);
     return {
       status: morto ? 'cancelado' : pago ? 'pago' : 'registrado', externo: String(p.id), nosso_numero: p.nossoNumero ? String(p.nossoNumero) : undefined, url_pdf: p.bankSlipUrl ?? p.invoiceUrl ?? undefined,
@@ -113,6 +125,19 @@ export class Asaas implements ProvedorBoleto {
     if (http >= 300) throw new SemConexao(this.erro(j, http));
     const r = this.traduzir(j);
     return b.linha ? r : this.comLinha(r);
+  }
+  async listarPagos(desde: string) {
+    const r: RetornoBoleto[] = [];
+    // Confirmado é o que o banco já avisou e ainda vai cair na conta: são poucos e não têm data de recebimento.
+    for (const filtro of ['status=CONFIRMED', `status=RECEIVED&paymentDate%5Bge%5D=${desde}`, `status=RECEIVED_IN_CASH&paymentDate%5Bge%5D=${desde}`])
+      for (let pagina = 0; pagina < 20; pagina++) {
+        const { http, j } = await this.chamar('GET', `/payments?${filtro}&limit=100&offset=${pagina * 100}`);
+        if (http >= 300) throw new SemConexao(this.erro(j, http));
+        const l: any[] = j?.data ?? [];
+        r.push(...l.map((p) => this.traduzir(p)).filter((x) => x.status === 'pago'));
+        if (l.length < 100) break;
+      }
+    return r;
   }
   /* Pix com valor fixo, para um pagamento só. A chave Pix é a que a loja cadastrou no Asaas. */
   private async chavePix(): Promise<string> {
@@ -172,6 +197,9 @@ export class Boletos {
   bd: Banco;
   criarProvedor: (nome: string, ambiente: string) => ProvedorBoleto;
   private ocupados = new Set<number>();
+  private listado = 0;
+  private descanso = 0;
+  private falha: 'rede' | 'acesso' | null = null;
   constructor(bd: Banco, criar?: Boletos['criarProvedor']) {
     this.bd = bd;
     this.criarProvedor = criar ?? ((nome, ambiente) => {
@@ -196,15 +224,17 @@ export class Boletos {
   private aplicar(id: number, r: RetornoBoleto) {
     const b = this.um(id);
     if (r.status === 'pago') return this.pagar(b, r.valor_pago ?? b.valor, r.pago_em ?? hoje(), r);
-    const { status, externo, nosso_numero, linha, url_pdf, mensagem } = r;
-    this.bd.atualizar('boletos', id, { status, externo, nosso_numero, linha, url_pdf, mensagem: mensagem ?? null, ...(status === 'registrado' && !b.registrado_em ? { registrado_em: agora() } : {}), ...(status === 'cancelado' ? { cancelado_em: agora() } : {}) });
+    const { status, externo, nosso_numero, linha, url_pdf } = r;
+    // Sumiu do Asaas sem ninguém cancelar por aqui: foi apagado no site deles. A conta segue aberta, e o boleto não nasce de novo sozinho.
+    const fora = status === 'cancelado' && b.status === 'registrado';
+    const mensagem = fora ? 'Apagado no site do Asaas, sem pagamento. A conta continua em aberto.' : r.mensagem;
+    this.bd.atualizar('boletos', id, { status, externo, nosso_numero, linha, url_pdf, mensagem: mensagem ?? null, ...(status === 'registrado' && !b.registrado_em ? { registrado_em: agora() } : {}), ...(status === 'cancelado' ? { cancelado_em: agora() } : {}), ...(fora ? { apagado_fora: 1 } : {}) });
   }
 
   /** O dinheiro caiu: baixa a conta. Se ela já tinha sido paga na loja, o valor vira crédito do cliente. */
-  private pagar(b: Linha, valor: number, data: string, r: Partial<RetornoBoleto> = {}) {
+  private pagar(b: Linha, valor: number, data: string, r: Partial<RetornoBoleto> = {}, c = new Contexto(this.bd, SISTEMA)) {
     this.bd.transacao(() => {
       if (this.um(b.id).status === 'pago') return;
-      const c = new Contexto(this.bd, SISTEMA);
       const t = this.bd.um('SELECT * FROM titulos WHERE id = ?', b.titulo_id)!;
       const encargo = Math.max(0, valor - b.principal);
       const principal = t.status === 'aberto' ? Math.min(t.valor - t.pago, valor - encargo) : 0;
@@ -217,9 +247,65 @@ export class Boletos {
     });
   }
 
+  /**
+   * O cliente pagou no banco e trouxe o comprovante, mas o Asaas ainda não avisou. Pergunta ao Asaas antes; se ele ainda não sabe,
+   * baixa a conta e fica esperando a confirmação. Quando ela chega, só confere: não conta o dinheiro de novo.
+   */
+  async baixarManual(c: Contexto, id: number, d: { valor: number; data: string }) {
+    c.exigir('financeiro.editar', 'Dar baixa em boleto à mão precisa de autorização.');
+    if (this.um(id).provedor === 'simulado') throw new Erro('Este é um boleto de teste: nenhum banco recebe. Use “Simular pagamento”.');
+    const b = await this.processar(id);
+    if (b.status === 'pago') return b;
+    this.bd.transacao(() => {
+      const x = this.um(id), t = this.bd.um('SELECT * FROM titulos WHERE id = ?', x.titulo_id)!;
+      if (x.status !== 'registrado') throw new Erro('Só dá para baixar um boleto registrado e em aberto.');
+      if (t.status !== 'aberto' || t.valor - t.pago !== x.principal) throw new Erro('A conta deste boleto mudou. Confira na ficha do cliente.');
+      if (d.valor < x.principal) throw new Erro(`O valor pago não pode ser menor que o da conta, ${reais(x.principal)}. Boleto não aceita pagamento parcial.`);
+      if (d.data > hoje() || d.data < x.criado_em.slice(0, 10)) throw new Erro(`A data do pagamento precisa ficar entre ${dataBr(x.criado_em.slice(0, 10))} e hoje.`);
+      this.pagar(x, d.valor, d.data, {}, c);
+      this.bd.atualizar('boletos', id, { manual_em: agora(), manual_por: c.usuario.id, mensagem: 'Baixa feita à mão. Esperando o Asaas confirmar.' });
+      c.auditar('boleto.manual', 'boleto', id, { valor: d.valor, data: d.data });
+    });
+    return this.um(id);
+  }
+  /** Baixou o boleto errado ou o comprovante não era de verdade. Depois da confirmação do Asaas não dá mais. */
+  desfazerManual(c: Contexto, id: number) {
+    c.exigir('financeiro.editar');
+    this.bd.transacao(() => {
+      const b = this.um(id);
+      if (b.status !== 'pago' || !b.manual_em || b.confirmado_em) throw new Erro('Só dá para desfazer uma baixa feita à mão que o Asaas ainda não confirmou.');
+      const x = this.baixaDe(b);
+      if (!x) throw new Erro('Não achei a baixa deste boleto.');
+      this.bd.atualizar('baixas', x.id, { estornada: 1 });
+      this.bd.exec(`UPDATE titulos SET pago = pago - ?, status = 'aberto' WHERE id = ?`, x.principal + x.desconto, b.titulo_id);
+      this.bd.atualizar('boletos', id, { status: 'registrado', pago_em: null, valor_pago: null, manual_em: null, manual_por: null, mensagem: null });
+      c.auditar('boleto.manual_desfeita', 'boleto', id, { valor: b.valor_pago });
+    });
+    return this.um(id);
+  }
+  private baixaDe = (b: Linha) => this.bd.um(`SELECT * FROM baixas WHERE titulo_id = ? AND forma = 'boleto' AND estornada = 0 ORDER BY id DESC LIMIT 1`, b.titulo_id);
+  /** O Asaas confirmou o que já tinha sido baixado à mão: acerta juros e data pelo que caiu de verdade. */
+  private confirmar(b: Linha, r: RetornoBoleto) {
+    this.bd.transacao(() => {
+      const c = new Contexto(this.bd, SISTEMA), x = this.baixaDe(b);
+      const valor = r.valor_pago ?? b.valor_pago, dif = valor - b.valor_pago, data = r.pago_em && r.pago_em <= hoje() ? r.pago_em : b.pago_em;
+      if (x) this.bd.atualizar('baixas', x.id, { data, juros: Math.max(0, x.juros + dif) });
+      const falta = x ? Math.max(0, x.principal - valor) : 0;
+      this.bd.atualizar('boletos', b.id, { confirmado_em: agora(), valor_pago: valor, pago_em: data, url_pdf: r.url_pdf, mensagem: falta ? `O Asaas recebeu ${reais(valor)}, e a baixa à mão foi de ${reais(b.valor_pago)}. Confira com o cliente.` : null });
+      c.auditar('boleto.confirmado', 'boleto', b.id, { valor, diferenca: dif || null });
+    });
+  }
+  private anotar(prov: string, erro: string | null) {
+    if (prov !== 'asaas') return;
+    const e = estadoAsaas(this.bd);
+    if (erro ? e.erro === erro : !e.erro && e.ok && e.ok > agora(-3)) return;
+    gravarNota(this.bd, 'asaas_estado', erro ? { ok: e.ok, erro, desde: e.erro ? e.desde : agora() } : { ok: agora(), erro: null, desde: null });
+  }
+
   /** Registra, cancela ou confere um boleto, conforme a situação dele. Falha de conexão não perde nada. */
   async processar(id: number): Promise<Linha> {
     const b = this.um(id);
+    if (b.status === 'pago' && b.manual_em && !b.confirmado_em && !this.ocupados.has(id)) return this.conferirManual(b);
     if (this.ocupados.has(id) || ['pago', 'cancelado'].includes(b.status)) return b;
     this.ocupados.add(id);
     try {
@@ -243,7 +329,9 @@ export class Boletos {
         this.bd.exec('UPDATE boletos SET tentativas = tentativas + 1 WHERE id = ?', id);
         this.aplicar(id, await prov.registrar(b, cli, `${t.descricao}${t.parcela ? ` - parcela ${t.parcela}` : ''} - ${lerConfig(this.bd).empresa.nome}`));
       }
+      this.anotar(b.provedor, null);
     } catch (e) {
+      this.falhou(b.provedor, e);
       if (e instanceof SemConexao) this.bd.atualizar('boletos', id, { mensagem: `${e.message} O sistema tenta de novo sozinho.` });
       else if (e instanceof Erro) this.bd.atualizar('boletos', id, { ...(b.status === 'pendente' ? { status: 'recusado' } : {}), mensagem: e.message });
       else throw e;
@@ -251,6 +339,47 @@ export class Boletos {
       this.ocupados.delete(id);
     }
     return this.um(id);
+  }
+
+  private falhou(prov: string, e: unknown) {
+    this.falha = e instanceof SemConexao ? 'rede' : e instanceof AcessoNegado ? 'acesso' : null;
+    if (this.falha) this.anotar(prov, (e as Error).message);
+  }
+  private async conferirManual(b: Linha): Promise<Linha> {
+    this.ocupados.add(b.id);
+    try {
+      const r = await this.criarProvedor(b.provedor, b.ambiente).consultar(b);
+      this.bd.atualizar('boletos', b.id, { consultado_em: agora() });
+      if (r?.status === 'pago') this.confirmar(b, r);
+      else if (r?.status === 'cancelado') this.bd.atualizar('boletos', b.id, { mensagem: 'Baixa feita à mão, mas este boleto foi apagado no Asaas sem pagamento. Confira o comprovante.' });
+      this.anotar(b.provedor, null);
+    } catch (e) {
+      this.falhou(b.provedor, e);
+      if (!this.falha && !(e instanceof Erro)) throw e;
+    } finally { this.ocupados.delete(b.id); }
+    return this.um(b.id);
+  }
+  /** Pergunta de uma vez o que foi pago nos últimos dias e dá as baixas. Devolve quantas. */
+  async conferirPagos(): Promise<number> {
+    const cfg = lerConfig(this.bd).boletos;
+    const vivos = this.bd.todos(`SELECT id, externo FROM boletos WHERE provedor = 'asaas' AND ambiente = ? AND externo IS NOT NULL AND (status = 'registrado' OR (status = 'pago' AND manual_em IS NOT NULL AND confirmado_em IS NULL))`, cfg.ambiente);
+    const prov = cfg.provedor === 'asaas' && vivos.length ? this.criarProvedor('asaas', cfg.ambiente) : null;
+    if (!prov?.listarPagos) return 0;
+    let n = 0;
+    try {
+      const pagos = new Map((await prov.listarPagos(somaDias(hoje(), -7))).map((r) => [r.externo, r]));
+      for (const v of vivos) {
+        const r = pagos.get(v.externo), b = this.um(v.id);
+        if (!r || this.ocupados.has(v.id)) continue;
+        // Um boleto com problema não pode segurar a baixa dos outros.
+        try { if (b.status === 'registrado') this.aplicar(v.id, r); else if (b.manual_em && !b.confirmado_em) this.confirmar(b, r); n++; } catch (e) { console.error('Baixa do boleto', v.id, e); }
+      }
+      this.anotar('asaas', null);
+    } catch (e) {
+      this.falhou('asaas', e);
+      if (!this.falha) throw e;
+    }
+    return n;
   }
 
   async cancelar(c: Contexto, id: number) {
@@ -281,7 +410,7 @@ export class Boletos {
    */
   garantir() {
     const faltam = this.bd.todos(`SELECT t.id, c.doc FROM titulos t JOIN clientes c ON c.id = t.cliente_id WHERE t.tipo = 'receber' AND t.status = 'aberto' AND t.forma IS NOT NULL AND t.vencimento >= ?
-      AND NOT EXISTS (SELECT 1 FROM boletos b WHERE b.titulo_id = t.id AND (b.status IN ${VIVOS} OR b.status = 'pago' OR b.cancelado_por IS NOT NULL)) ORDER BY t.id LIMIT 60`, hoje());
+      AND NOT EXISTS (SELECT 1 FROM boletos b WHERE b.titulo_id = t.id AND (b.status IN ${VIVOS} OR b.status = 'pago' OR b.cancelado_por IS NOT NULL OR b.apagado_fora = 1)) ORDER BY t.id LIMIT 60`, hoje());
     for (const t of faltam) if (t.doc && docValido(t.doc)) novoBoleto(this.bd, t.id, null);
   }
   /** Logo depois da venda, sem fazer o caixa esperar pela resposta do banco. */
@@ -290,9 +419,17 @@ export class Boletos {
   }
   async rotina() {
     this.conferirContas();
-    const antes = agora(-15);
-    const fila = this.bd.todos(`SELECT id FROM boletos WHERE status IN ('pendente','cancelando') OR (status = 'registrado' AND provedor <> 'simulado' AND (consultado_em IS NULL OR consultado_em < ?)) ORDER BY status = 'registrado', consultado_em, id LIMIT 40`, antes);
-    for (const b of fila) await this.processar(b.id);
+    // Sem internet ou com a chave recusada, espera um pouco: insistir a cada boleto travaria as notas e o Pix, e o Asaas bloqueia quem insiste.
+    if (Date.now() < this.descanso) return this.garantir();
+    this.falha = null;
+    if (Date.now() - this.listado > 15 * 60_000) { this.listado = Date.now(); await this.conferirPagos(); }
+    // A lista acima acha os pagos. Aqui, duas vezes por dia, cada boleto é olhado sozinho, para achar os apagados e o que tenha escapado.
+    const fila = this.bd.todos(`SELECT id FROM boletos WHERE status IN ('pendente','cancelando') OR (provedor <> 'simulado' AND (status = 'registrado' OR (status = 'pago' AND manual_em IS NOT NULL AND confirmado_em IS NULL)) AND (consultado_em IS NULL OR consultado_em < ?)) ORDER BY status NOT IN ('pendente','cancelando'), consultado_em, id LIMIT 40`, agora(-720));
+    for (const b of fila) {
+      if (this.falha) break;
+      try { await this.processar(b.id); } catch (e) { console.error('Boleto', b.id, e); }
+    }
+    if (this.falha) { this.descanso = Date.now() + (this.falha === 'rede' ? 2 : 10) * 60_000; this.listado = 0; }
     // Por último: o boleto com o valor antigo já caiu, e o novo pode sair.
     this.garantir();
   }

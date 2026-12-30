@@ -1,3 +1,4 @@
+import { asaasParado, semConfirmar } from './boletos.ts';
 import { podeAtualizar, temNova } from './atualizacao.ts';
 import { quantosAvisos } from './oportunidades.ts';
 import { esquecidas, ladoDe } from './chat.ts';
@@ -232,7 +233,7 @@ export function painel(c: Contexto) {
   if (c.pode('estoque.divergencias')) r.diferencas = bd.valor(`SELECT COUNT(*) FROM conferencias WHERE status = 'analise'`);
   if (c.pode('compras.gerir')) r.notas_autorizar = c.pode('compras.autorizar') ? bd.valor(`SELECT COUNT(*) FROM compras_pendentes WHERE status = 'esperando'`) : bd.valor(`SELECT COUNT(*) FROM compras_pendentes WHERE status = 'recusada' AND usuario_id = ?`, c.usuario.id);
   if (c.pode('compras.gerir')) r.a_pedir = bd.valor(`SELECT COUNT(*) FROM pedidos_estoque WHERE status = 'sinalizado'`);
-  if (c.pode('clientes.receber')) r.boletos_problema = bd.valor(`SELECT COUNT(*) FROM boletos WHERE status = 'recusado'`);
+  if (c.pode('clientes.receber')) r.boletos_problema = bd.valor(`SELECT COUNT(*) FROM boletos WHERE status = 'recusado'`) + semConfirmar(bd) + Number(asaasParado(bd));
   const lado = ladoDe(c.usuario);
   if (lado) r.esquecidas = esquecidas(c, lado);
   if (c.pode('config.gerir')) r.atualizacao = temNova(bd) && podeAtualizar(bd) ? 1 : 0;

@@ -137,7 +137,7 @@ export function rotasFinanceiro({ bd, rota, boletos }: Rotas) {
     const bs = bd.todos('SELECT * FROM baixas WHERE titulo_id = ? AND estornada = 0 ORDER BY id DESC', id);
     const b = bs[0];
     if (!b) throw new Erro('Esta conta não tem pagamento para estornar.');
-    if (bd.um(`SELECT 1 FROM boletos WHERE titulo_id = ? AND status = 'pago'`, id)) throw new Erro('O banco confirmou o pagamento deste boleto. Ele não pode ser desfeito aqui.');
+    if (bd.um(`SELECT 1 FROM boletos WHERE titulo_id = ? AND status = 'pago'`, id)) throw new Erro('Esta conta foi paga por boleto. Se a baixa foi feita à mão, desfaça em Boletos.');
     if (b.recebimento_id || b.caixa_id || b.forma === 'devolucao') throw new Erro('Este pagamento passou pelo caixa ou por uma devolução e não pode ser estornado aqui.');
     bd.atualizar('baixas', b.id, { estornada: 1 });
     bd.exec(`UPDATE titulos SET pago = pago - ?, status = 'aberto' WHERE id = ?`, b.principal + b.desconto, id);

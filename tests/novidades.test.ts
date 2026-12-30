@@ -10,12 +10,12 @@ import { criarApp } from '../server/app.ts';
 import { Banco } from '../server/banco.ts';
 import { gravarConfig, lerConfig } from '../server/config.ts';
 import { Contexto, hoje } from '../server/nucleo.ts';
-import { Asaas, Boletos } from '../server/servicos/boletos.ts';
+import { Asaas, asaasParado, Boletos, estadoAsaas, semConfirmar } from '../server/servicos/boletos.ts';
 import * as compras from '../server/servicos/compras.ts';
 import * as estoque from '../server/servicos/estoque.ts';
 import { receber, situacao } from '../server/servicos/fiado.ts';
 import { Fiscal, montarNota } from '../server/servicos/fiscal.ts';
-import { comissoes, comissoesDe, compararVendas, livroCaixa } from '../server/servicos/relatorios.ts';
+import { comissoes, comissoesDe, compararVendas, livroCaixa, painel } from '../server/servicos/relatorios.ts';
 import * as vendas from '../server/servicos/vendas.ts';
 import { somaDiasIso } from './datas.ts';
 import { loja, segundoCaixa, usuario } from './ajuda.ts';
@@ -67,6 +67,10 @@ function asaasFalso() {
     const p = u.pathname.replace('/v3', '');
     if (p === '/customers' && o.method === 'GET') return json({ data: s.clientes.filter((c) => c.cpfCnpj === u.searchParams.get('cpfCnpj')) });
     if (p === '/customers') { const c = { id: `cus_${s.clientes.length}`, ...corpo }; s.clientes.push(c); return json(c); }
+    if (p === '/payments' && u.searchParams.get('status')) {
+      const de = u.searchParams.get('paymentDate[ge]'), l = s.cobrancas.filter((c) => !c.deleted && c.status === u.searchParams.get('status') && (!de || c.paymentDate >= de)), i = Number(u.searchParams.get('offset'));
+      return json({ data: l.slice(i, i + Number(u.searchParams.get('limit'))) });
+    }
     if (p === '/payments' && o.method === 'GET') return json({ data: s.cobrancas.filter((c) => c.externalReference === u.searchParams.get('externalReference')) });
     if (p === '/payments') {
       if (corpo.value < 5) return json({ errors: [{ code: 'invalid_value', description: 'O valor mínimo é R$ 5,00.' }] }, 400);
@@ -392,4 +396,130 @@ test('ligar o Asaas tira os boletos de teste do caminho; PIN pode ser criado sem
   assert.equal((await chamar('POST', '/eu/senha', { atual: 'senha-forte', nova: '', pin: '' }, cookie)).status >= 400, true);
   assert.equal((await chamar('POST', '/eu/senha', { atual: 'senha-forte', nova: '', pin: '4321' }, cookie)).status, 200);
   assert.equal((await chamar('POST', '/entrar', { codigo: 'chefe', senha: 'senha-forte' })).status, 200);
+});
+
+test('baixa automática: a rotina acha sozinha o que foi pago, em qualquer situação de pago, sem perguntar boleto por boleto', async () => {
+  const { l, s, bol, vender, doTitulo, b, t } = comBoletos();
+  const ts = Array.from({ length: 6 }, () => vender()), ids = ts.map((x) => doTitulo(x)[0]);
+  await bol.rotina(); // registra os seis
+  await bol.rotina(); // olha cada um pela primeira vez
+  assert.ok(ids.every((i) => b(i).status === 'registrado'));
+  const pago = (i: number, x: object) => Object.assign(s.cobrancas[i], x);
+  pago(0, { status: 'CONFIRMED', confirmedDate: hoje(), clientPaymentDate: somaDiasIso(-1) }); // o banco avisou, ainda não caiu
+  pago(1, { status: 'RECEIVED', paymentDate: hoje(), value: 104.2, originalValue: 100 }); // pagou com atraso
+  pago(2, { status: 'RECEIVED_IN_CASH', paymentDate: hoje() }); // marcado como recebido no site do Asaas
+  pago(3, { status: 'CONFIRMED', billingType: 'PIX' }); // pago pelo QR Code do boleto, em análise
+  pago(4, { status: 'OVERDUE' });
+  s.chamadas.length = 0;
+  (bol as any).listado = 0; // passaram os 15 minutos
+  await bol.rotina();
+  assert.deepEqual(ids.map((i) => b(i).status), ['pago', 'pago', 'pago', 'registrado', 'registrado', 'registrado']);
+  assert.equal(s.chamadas.length, 3); // três perguntas para todos, e não uma por boleto
+  assert.deepEqual(ts.slice(0, 3).map((x) => t(x).status), ['pago', 'pago', 'pago']);
+  assert.equal(b(ids[0]).pago_em, somaDiasIso(-1)); // vale o dia em que o cliente pagou
+  assert.equal(l.bd.valor('SELECT juros FROM baixas WHERE titulo_id = ?', ts[1]), 420);
+  pago(3, { status: 'RECEIVED', paymentDate: hoje() });
+  pago(0, { status: 'RECEIVED', paymentDate: hoje() }); // o que já foi baixado muda de situação: não baixa de novo
+  assert.equal(await bol.conferirPagos(), 1);
+  assert.equal(l.bd.valor('SELECT COUNT(*) FROM baixas'), 4);
+  assert.equal(l.bd.valor('SELECT SUM(credito) FROM clientes'), 0);
+});
+test('baixa automática com mais de cem pagos no período não perde os das outras páginas', async () => {
+  const { s, bol, vender, doTitulo, b } = comBoletos();
+  const [id] = doTitulo(vender());
+  await bol.processar(id);
+  const meu = Object.assign(s.cobrancas[0], { status: 'RECEIVED', paymentDate: hoje() });
+  s.cobrancas = [...Array.from({ length: 230 }, (_, i) => ({ id: `outro_${i}`, status: 'RECEIVED', paymentDate: hoje(), value: 1 })), meu];
+  await bol.conferirPagos();
+  assert.equal(b(id).status, 'pago');
+});
+test('baixa à mão com comprovante: pergunta ao Asaas antes, não conta em dobro quando ele confirma, e dá para desfazer', async () => {
+  const { l, s, bol, cli, vender, doTitulo, b, t } = comBoletos();
+  const credito = () => situacao(l.bd, cli).credito, baixas = (x: number) => l.bd.todos('SELECT principal, juros, forma, estornada, usuario_id FROM baixas WHERE titulo_id = ? ORDER BY id', x).map((y) => ({ ...y }));
+  const novo = async () => { const tit = vender(), [id] = doTitulo(tit); await bol.processar(id); return { tit, id, cob: s.cobrancas.at(-1) }; };
+  // Escolhe o boleto certo, mesmo com outro mais antigo em aberto.
+  const velho = await novo(), a = await novo();
+  await bol.baixarManual(l.dono, a.id, { valor: 10_000, data: hoje() });
+  assert.deepEqual([t(a.tit).status, t(velho.tit).status, b(a.id).status], ['pago', 'aberto', 'pago']);
+  assert.deepEqual(baixas(a.tit), [{ principal: 10_000, juros: 0, forma: 'boleto', estornada: 0, usuario_id: l.dono.usuario.id }]);
+  await bol.rotina();
+  assert.equal(a.cob.deleted, undefined); // não apaga no Asaas o boleto que o cliente pagou
+  Object.assign(a.cob, { status: 'RECEIVED', paymentDate: hoje(), value: 101.5 });
+  await bol.conferirPagos();
+  await bol.conferirPagos();
+  assert.ok(b(a.id).confirmado_em);
+  assert.deepEqual([baixas(a.tit).length, baixas(a.tit)[0]!.juros, b(a.id).valor_pago, credito()], [1, 150, 10_150, 0]);
+  assert.throws(() => bol.desfazerManual(l.dono, a.id), /ainda não confirmou/);
+  // O Asaas já sabia: vale o que ele diz, e nem chega a ser à mão.
+  const c = await novo();
+  Object.assign(c.cob, { status: 'CONFIRMED', value: 100, clientPaymentDate: hoje() });
+  await bol.baixarManual(l.dono, c.id, { valor: 99_999, data: hoje() });
+  assert.deepEqual([b(c.id).valor_pago, b(c.id).manual_em], [10_000, null]);
+  // Desfazer: a conta e o boleto voltam a ficar abertos, e o pagamento de verdade ainda entra.
+  const d = await novo();
+  await bol.baixarManual(l.dono, d.id, { valor: 10_000, data: hoje() });
+  bol.desfazerManual(l.dono, d.id);
+  assert.deepEqual([b(d.id).status, t(d.tit).status, t(d.tit).pago], ['registrado', 'aberto', 0]);
+  await bol.rotina();
+  assert.equal(l.bd.valor('SELECT COUNT(*) FROM boletos WHERE titulo_id = ?', d.tit), 1);
+  Object.assign(d.cob, { status: 'RECEIVED', paymentDate: hoje() });
+  await bol.conferirPagos();
+  assert.deepEqual([t(d.tit).status, credito()], ['pago', 0]);
+  // Sem internet também dá; valor menor, data futura e quem não tem permissão, não.
+  const e = await novo();
+  await assert.rejects(bol.baixarManual(l.dono, e.id, { valor: 9_999, data: hoje() }), /menor/);
+  await assert.rejects(bol.baixarManual(l.dono, e.id, { valor: 10_000, data: somaDiasIso(1) }), /data/);
+  await assert.rejects(bol.baixarManual(new Contexto(l.bd, usuario(l.bd, 'Ana', 'Caixa')), e.id, { valor: 10_000, data: hoje() }), /autorização/);
+  assert.equal(t(e.tit).status, 'aberto');
+  s.cair = 'antes';
+  await bol.baixarManual(l.dono, e.id, { valor: 10_000, data: hoje() });
+  assert.equal(t(e.tit).status, 'pago');
+  // Dias depois, sem confirmação, aparece no aviso.
+  assert.equal(semConfirmar(l.bd), 0);
+  l.bd.exec('UPDATE boletos SET manual_em = ? WHERE id = ?', '2020-01-01 10:00:00', e.id);
+  assert.equal(semConfirmar(l.bd), 1);
+  assert.equal(painel(l.dono).boletos_problema, 1);
+});
+test('receber na loja só o boleto escolhido: entra na gaveta e o boleto é cancelado no Asaas', async () => {
+  const { l, s, bol, cli, vender, doTitulo, b, t } = comBoletos();
+  const x = vender(), y = vender(), [ix] = doTitulo(x), [iy] = doTitulo(y);
+  await bol.processar(ix); await bol.processar(iy);
+  receber(l.dono, { cliente_id: cli, valor: 10_000, forma: 'dinheiro', titulos: [y] });
+  await bol.rotina();
+  assert.deepEqual([t(x).status, t(y).status, b(ix).status, b(iy).status], ['aberto', 'pago', 'registrado', 'cancelado']);
+  assert.deepEqual([s.cobrancas[0].deleted, s.cobrancas[1].deleted], [undefined, true]);
+  assert.equal(l.bd.valor(`SELECT SUM(valor) FROM caixa_movimentos WHERE tipo = 'recebimento' AND forma = 'dinheiro'`), 10_000);
+});
+test('chave do Asaas recusada: para de insistir, avisa que a baixa automática está parada, e volta quando corrigir', async () => {
+  const { l, s, bol, vender, doTitulo, b } = comBoletos();
+  const ids = [vender(), vender(), vender()].map((x) => doTitulo(x)[0]);
+  await bol.rotina();
+  s.status = 401; s.chamadas.length = 0;
+  (bol as any).listado = 0;
+  await bol.rotina();
+  assert.equal(s.chamadas.length, 1);
+  await bol.rotina();
+  assert.equal(s.chamadas.length, 1); // está no descanso
+  assert.ok(ids.every((i) => b(i).status === 'registrado')); // nenhum boleto se perde
+  assert.match(estadoAsaas(l.bd).erro!, /chave de API/);
+  assert.equal(asaasParado(l.bd), false);
+  l.bd.exec(`UPDATE config SET valor = json_set(valor, '$.desde', '2020-01-01 10:00:00') WHERE chave = 'asaas_estado'`);
+  assert.equal(asaasParado(l.bd), true);
+  assert.equal(painel(l.dono).boletos_problema, 1);
+  s.status = 200;
+  Object.assign(s.cobrancas[2], { status: 'RECEIVED', paymentDate: hoje() });
+  assert.equal(await bol.conferirPagos(), 1);
+  assert.equal(estadoAsaas(l.bd).erro, null);
+});
+test('boleto apagado no site do Asaas: a conta segue aberta e não sai outra cobrança sozinha', async () => {
+  const { l, s, bol, vender, doTitulo, b, t } = comBoletos();
+  const tit = vender(), [id] = doTitulo(tit);
+  await bol.processar(id);
+  s.cobrancas[0].deleted = true;
+  await bol.processar(id);
+  assert.deepEqual([b(id).status, t(tit).status], ['cancelado', 'aberto']);
+  assert.match(b(id).mensagem, /site do Asaas/);
+  await bol.rotina();
+  assert.equal(s.cobrancas.length, 1);
+  assert.equal(bol.criar(l.dono, [tit]).length, 1); // quem quiser, gera outro
 });
