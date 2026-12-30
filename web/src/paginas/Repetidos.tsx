@@ -10,7 +10,7 @@ import { api, consulta } from '../lib/api.ts';
 export function Repetidos() {
   const q = useDados<any[]>('/produtos/repetidos');
   return (
-    <Pagina titulo="Produtos repetidos" sub="O mesmo produto cadastrado mais de uma vez, um para cada tamanho. Junte em um cadastro só, com um estoque só.">
+    <Pagina voltar titulo="Produtos repetidos" sub="O mesmo produto cadastrado mais de uma vez, um para cada tamanho. Junte em um cadastro só, com um estoque só.">
       <Estado q={q}>{q.data && (q.data.length ? <section className="cartao rolagem"><table><thead><tr><th>Produto</th><th>Cadastros encontrados</th><th /></tr></thead><tbody>
         {q.data.map((g) => <tr key={g.itens[0].id}><td className="forte">{g.nome}</td><td>{g.itens.map((i: any) => <div key={i.id}>{i.nome} <span className="fraco mini num">{qtd(i.estoque)} {i.unidade} em estoque, {reais(i.preco)}</span></div>)}</td>
           <td className="dir"><Link className="bt" to={`/produtos/juntar?ids=${g.itens.map((i: any) => i.id).join(',')}&lista=1`}>Conferir e juntar</Link></td></tr>)}
@@ -61,7 +61,7 @@ export function Juntar() {
   const mudar = (id: number, x: Partial<Item>) => setItens(itens.map((i) => (i.id === id ? { ...i, ...x } : i)));
   const r = previa?.r;
   return (
-    <Pagina titulo="Juntar cadastros" sub="Confira qual cadastro fica e quanto tem em cada um dos outros.">
+    <Pagina voltar titulo="Juntar cadastros" sub="Confira qual cadastro fica e quanto tem em cada um dos outros.">
       <Estado q={q}>{itens.length > 0 && <div className="pilha">
         <Cartao titulo="O cadastro que fica"><div className="form">
           <Campo rotulo="Usar" classe="c6" dica="O melhor é o vendido solto, por KG ou UN"><Lista valor={fica} aoMudar={(v) => escolher(Number(v))} opcoes={[...itens.map((i) => [i.id, `${i.nome} (${i.unidade})`] as [number, string]), [0, 'Criar um cadastro novo']]} /></Campo>

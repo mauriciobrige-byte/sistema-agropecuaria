@@ -31,7 +31,7 @@ export function Dados({ fixo }: { fixo?: TipoDado }) {
   const tipo = tipos.includes(pedido) ? pedido : tipos[0];
   if (!tipo) return <Pagina titulo="Importar e exportar"><Vazio>Seu usuário não tem acesso a nenhum destes dados.</Vazio></Pagina>;
   return (
-    <Pagina titulo="Importar e exportar" sub="Planilhas do Excel ou CSV. O arquivo exportado aqui pode ser importado de volta sem ajustes.">
+    <Pagina voltar={fixo ? true : undefined} titulo="Importar e exportar" sub="Planilhas do Excel ou CSV. O arquivo exportado aqui pode ser importado de volta sem ajustes.">
       {!fixo && <Abas valor={tipo} aoMudar={(t) => setPs({ tipo: t }, { replace: true })} opcoes={tipos.map((t) => [t, NOME_DADO[t]] as const)} />}
       {pode('dados.exportar') && pode(REGRAS[tipo].ver) && <Exportar key={`e${tipo}`} tipo={tipo} />}
       {pode(REGRAS[tipo].editar) && <Importar key={`i${tipo}`} tipo={tipo} />}

@@ -24,7 +24,7 @@ export function MovimentacaoProduto() {
   const n = (x: Exclude<Grupo, ''>) => d?.linhas.filter((m: any) => m.grupo === x).length ?? 0;
   const excel = () => baixarArquivo(`movimentacao-${d.produto.codigo}-${p.de}-${p.ate}.csv`, paraCsv([['Quando', 'O que houve', 'Detalhe', 'Motivo', 'Lote', 'Quem', 'Quantidade', 'Saldo'], ...linhas.map((m: any) => [dataHoraBr(m.quando), NOME_MOV[m.tipo] ?? m.tipo, m.ref_tipo === 'venda' ? [`Venda ${m.ref_id}`, m.cliente].filter(Boolean).join(', ') : de_quem(m), m.obs ?? '', m.lote ?? '', m.usuario ?? '', (m.quantidade / 1000).toFixed(3).replace('.', ','), (m.saldo / 1000).toFixed(3).replace('.', ',')])]));
   return (
-    <Pagina titulo={d ? `Movimentação: ${d.produto.nome}` : 'Movimentação'} sub={d && `De ${dataBr(p.de)} a ${dataBr(p.ate)}`} acoes={<span className="linha nao-imprime"><Link className="bt" to={`/produtos/${id}`}>Ver o produto</Link>{d && <><button className="bt" onClick={() => window.print()}><Printer size={16} />Imprimir</button><button className="bt" onClick={excel}><Download size={16} />Abrir no Excel</button></>}</span>}>
+    <Pagina voltar={`/produtos/${id}`} titulo={d ? `Movimentação: ${d.produto.nome}` : 'Movimentação'} sub={d && `De ${dataBr(p.de)} a ${dataBr(p.ate)}`} acoes={<span className="linha nao-imprime">{d && <><button className="bt" onClick={() => window.print()}><Printer size={16} />Imprimir</button><button className="bt" onClick={excel}><Download size={16} />Abrir no Excel</button></>}</span>}>
       <div className="nao-imprime"><Periodo valor={p} aoMudar={setP} /></div>
       <Estado q={q}>{d && <>
         <div className="grade" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))' }}>

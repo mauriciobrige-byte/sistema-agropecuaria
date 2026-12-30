@@ -1,6 +1,6 @@
 import { CLASSES } from '../../../shared/reforma.ts';
 import { CalendarRange, Combine, Pencil, Plus, Printer, Scissors, SlidersHorizontal, Star, Tag, Trash2, Upload, Power } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { dataBr, dataHoraBr, margemDe, pct, precoPorMargem, qtd, reais, reaisCusto, somaDias } from '../../../shared/numeros.ts';
 import { type Embalagem, precoVenda, RECEITAS, textoTrava, UNIDADES, UNIDADES_FRACIONADAS } from '../../../shared/regras.ts';
@@ -24,41 +24,57 @@ export function Produtos() {
   const nav = useNavigate();
   const [ps, setPs] = useSearchParams();
   const filtro = ps.get('filtro') ?? '';
-  const [t, setT] = useState('');
-  const [cat, setCat] = useState('');
-  const [pag, setPag] = useState(1);
+  const [t, setT] = useState(ps.get('q') ?? '');
+  const cat = ps.get('categoria') ?? '';
+  const pag = Number(ps.get('pagina')) || 1;
+  /** Busca, filtros e página ficam no endereço: ao voltar de um produto, a lista está como estava. */
+  const muda1 = (x: Record<string, string>) => setPs((a) => { const n = new URLSearchParams(a); n.delete('pagina'); for (const [k, v] of Object.entries(x)) if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
+  const busca = useAtraso(t), naUrl = ps.get('q') ?? '', posta = useRef(naUrl);
+  useEffect(() => { if (busca !== posta.current) { posta.current = busca; muda1({ q: busca }); } }, [busca]);
+  useEffect(() => { if (naUrl !== posta.current) { posta.current = naUrl; setT(naUrl); } }, [naUrl]);
   const [marcados, setMarcados] = useState<number[]>([]);
   const [rapido, setRapido] = useState<any>(null);
   const muda = pode('produtos.preco');
   const cats = useDados<any[]>('/categorias');
-  const q = useDados<{ total: number; itens: any[] }>(`/produtos${consulta({ q: useAtraso(t), categoria: cat, filtro, pagina: pag, inativos: filtro === 'inativos' ? 1 : '' })}`);
+  const q = useDados<{ total: number; itens: any[] }>(`/produtos${consulta({ q: busca, categoria: cat, filtro, pagina: pag, inativos: filtro === 'inativos' ? 1 : '' })}`);
   return (
     <Pagina titulo="Produtos" sub={q.data && `${q.data.total} ${q.data.total === 1 ? 'produto' : 'produtos'}`} acoes={<>
       {marcados.length > 0 && <button className="bt" onClick={() => imprimir(`etiquetas?ids=${marcados.join(',')}`)}><Printer size={16} />Etiquetas ({marcados.length})</button>}
       {pode('produtos.editar') && marcados.length > 1 && <Link className="bt" to={`/produtos/juntar?ids=${marcados.join(',')}`}><Combine size={16} />Juntar cadastros ({marcados.length})</Link>}
       {pode('produtos.editar') && !marcados.length && <Link className="bt" to="/produtos/repetidos"><Combine size={16} />Repetidos</Link>}
       {pode('produtos.editar') && <><Link className="bt" to="/produtos/importar"><Upload size={16} />{pode('dados.exportar') ? 'Importar ou exportar' : 'Importar planilha'}</Link><Link className="bt pri" to="/produtos/novo"><Plus size={17} />Novo produto</Link></>}</>}>
-      <div className="linha"><CampoBusca valor={t} aoMudar={(v) => { setT(v); setPag(1); }} placeholder="Nome, código, marca ou princípio ativo" />
-        <div style={{ width: 210 }}><Lista aria-label="Categoria" vazio="Todas as categorias" valor={cat} aoMudar={(v) => { setCat(v); setPag(1); }} opcoes={(cats.data ?? []).map((c) => [c.id, c.nome])} /></div>
-        <div style={{ width: 230 }}><Lista aria-label="Filtro" vazio="Todos" valor={filtro} aoMudar={(v) => { setPs(v ? { filtro: v } : {}); setPag(1); }} opcoes={[['baixo', 'Estoque baixo'], ['zerado', 'Sem estoque'], ['receita', 'Exigem receita'], ['sem_fiscal', 'Faltam dados da nota'], ['sem_preco', 'Sem preço'], ['fracionados', 'Venda fracionada autorizada'], ['inativos', 'Desativados']]} /></div></div>
+      <div className="linha"><CampoBusca valor={t} aoMudar={setT} placeholder="Nome, código, marca ou princípio ativo" />
+        <div style={{ width: 210 }}><Lista aria-label="Categoria" vazio="Todas as categorias" valor={cat} aoMudar={(categoria) => muda1({ categoria: String(categoria) })} opcoes={(cats.data ?? []).map((c) => [c.id, c.nome])} /></div>
+        <div style={{ width: 230 }}><Lista aria-label="Filtro" vazio="Todos" valor={filtro} aoMudar={(v) => muda1({ filtro: String(v) })} opcoes={[['baixo', 'Estoque baixo'], ['zerado', 'Sem estoque'], ['receita', 'Exigem receita'], ['sem_fiscal', 'Faltam dados da nota'], ['sem_preco', 'Sem preço'], ['fracionados', 'Venda fracionada autorizada'], ['inativos', 'Desativados']]} /></div></div>
       <Estado q={q}><section className="cartao">{q.data?.itens.length ? <Tabela><table><thead><tr><th style={{ width: 36 }}><span hidden>Marcar</span></th><th>Produto</th><th>Categoria</th><th className="dir">Estoque</th>{pode('produtos.ver_custo') && <th className="dir">Custo</th>}<th className="dir">Preço</th>{pode('produtos.ver_custo') && <th className="dir">Margem</th>}{muda && <th><span hidden>Alterar</span></th>}</tr></thead><tbody>{q.data.itens.map((p) => <tr key={p.id} className="toca" onClick={() => nav(`/produtos/${p.id}`)}>
         <td onClick={(e) => e.stopPropagation()}><input type="checkbox" aria-label={`Marcar ${p.nome}`} style={{ width: 17, height: 17, accentColor: 'var(--verde)' }} checked={marcados.includes(p.id)} onChange={() => setMarcados(marcados.includes(p.id) ? marcados.filter((x) => x !== p.id) : [...marcados, p.id])} /></td>
         <td><Link to={`/produtos/${p.id}`} onClick={(e) => e.stopPropagation()}>{p.nome}</Link>{!!p.favorito && <Star size={13} style={{ marginLeft: 5, verticalAlign: -1 }} fill="var(--sol)" color="var(--sol2)" />}{!p.ativo && <> <span className="selo">Desativado</span></>}{(p.desconto_max !== null || !!p.preco_min) && <> <span className="selo info" title={textoTrava(p, reais)}>{p.desconto_max === 0 ? 'Sem desconto' : 'Desconto travado'}</span></>}<div className="mini fraco">Cód. {p.codigo}{p.marca && ` · ${p.marca}`}{p.exige_receita !== 'nao' && ` · ${RECEITAS[p.exige_receita as 'agronomica']}`}{p.embalagens.length > 0 && ` · Também em ${p.embalagens.map((e: Embalagem) => e.nome).join(', ')}`}</div>{p.indicacao && <div className="mini fraco descricao">{p.indicacao}</div>}</td>
-        <td>{p.categoria}</td><td className="dir num"><Saldo p={p} /></td>{pode('produtos.ver_custo') && <td className="dir num">{reaisCusto(p.custo4)}</td>}<td className="dir num forte">{reais(p.preco)}</td>{pode('produtos.ver_custo') && <td className={`dir num ${p.preco && p.custo4 && margemDe(p.preco, p.custo4) < 0 ? 'ruim forte' : ''}`}>{p.preco && p.custo4 ? pct(Math.round(margemDe(p.preco, p.custo4) / 10) * 10) : ''}</td>}{muda && <td className="dir" onClick={(e) => e.stopPropagation()}><button className="bt p" aria-label={`Alterar preço e descrição de ${p.nome}`} onClick={() => setRapido(p)}><Pencil size={15} />Alterar</button></td>}</tr>)}</tbody></table></Tabela> : <Vazio>Nenhum produto encontrado.</Vazio>}<Paginas pagina={pag} total={q.data?.total ?? 0} tam={60} aoMudar={setPag} /></section></Estado>
+        <td>{p.categoria}</td><td className="dir num"><Saldo p={p} /></td>{pode('produtos.ver_custo') && <td className="dir num">{reaisCusto(p.custo4)}</td>}<td className="dir num forte">{reais(p.preco)}</td>{pode('produtos.ver_custo') && <td className={`dir num ${p.preco && p.custo4 && margemDe(p.preco, p.custo4) < 0 ? 'ruim forte' : ''}`}>{p.preco && p.custo4 ? pct(Math.round(margemDe(p.preco, p.custo4) / 10) * 10) : ''}</td>}{muda && <td className="dir" onClick={(e) => e.stopPropagation()}><button className="bt p" aria-label={`Alterar preço e descrição de ${p.nome}`} onClick={() => setRapido(p)}><Pencil size={15} />Alterar</button></td>}</tr>)}</tbody></table></Tabela> : <Vazio>Nenhum produto encontrado.</Vazio>}<Paginas pagina={pag} total={q.data?.total ?? 0} tam={60} aoMudar={(n) => muda1({ pagina: n > 1 ? String(n) : '' })} /></section></Estado>
       {rapido && <MudarRapido p={rapido} aoFechar={() => setRapido(null)} />}
     </Pagina>
   );
 }
 
+/** Ativo ou desativado, dentro das telas de alterar. Só vale ao salvar. */
+function Situacao({ p, ativo, aoMudar }: { p: any; ativo: boolean; aoMudar: (v: boolean) => void }) {
+  return <Campo rotulo="Situação do produto"><div className="pilha" style={{ gap: 8 }}>
+    <div><Segmento valor={ativo ? 'sim' : 'nao'} aoMudar={(v) => aoMudar(v === 'sim')} opcoes={[['sim', 'Ativo'], ['nao', 'Desativado']]} /></div>
+    {!ativo && <Faixa tipo="alerta">{p.ativo ? 'Ao salvar, ele sai' : 'Ele está fora'} da venda, da contagem e das listas. O histórico fica guardado, e dá para ativar de novo pelo filtro “Desativados”.{!!p.controla_estoque && p.estoque !== 0 && ` Ainda há ${qtd(p.estoque)} ${p.unidade} no estoque.`}</Faixa>}
+    {ativo && !p.ativo && <Faixa>Ao salvar, ele volta para a venda e para as listas.</Faixa>}
+  </div></Campo>;
+}
+
 /** O que mais muda no dia a dia, sem abrir o cadastro inteiro. */
 function MudarRapido({ p, aoFechar }: { p: any; aoFechar: () => void }) {
   const { eu } = useSessao();
+  const pode = usePode();
+  const [ativo, setAtivo] = useState(!!p.ativo);
   const [d, setD] = useState({ nome: p.nome as string, indicacao: (p.indicacao ?? '') as string, preco: p.preco as number | null, atacado: p.preco_atacado as number | null, desconto_max: (p.desconto_max ?? null) as number | null, preco_min: (p.preco_min ?? null) as number | null });
   const embs = p.embalagens.filter((e: Embalagem) => e.preco !== null);
   const [pe, setPe] = useState<Record<number, number | null>>({});
-  const g = useGravar('Produto alterado.', aoFechar);
+  const g = useGravar(ativo === !!p.ativo ? 'Produto alterado.' : ativo ? 'Produto ativo de novo.' : 'Produto desativado. Ele fica no filtro “Desativados”.', aoFechar);
   const custo = p.custo4 ?? 0;
-  return <JanelaForm titulo="Alterar preço e descrição" aoFechar={aoFechar} gravando={g.isPending} aoGravar={() => { if (!d.preco) return avisarErro('Informe o valor de venda.'); g.mutate(['POST', `/produtos/${p.id}/rapido`, { nome: d.nome, indicacao: d.indicacao, preco: d.preco, preco_atacado: d.atacado || null, desconto_max: d.desconto_max, preco_min: d.preco_min, embalagens: Object.entries(pe).filter(([, v]) => v).map(([id, preco]) => ({ id: Number(id), preco })) }]); }}>
+  return <JanelaForm titulo="Alterar preço e descrição" aoFechar={aoFechar} gravando={g.isPending} aoGravar={() => { if (!d.preco) return avisarErro('Informe o valor de venda.'); g.mutate(['POST', `/produtos/${p.id}/rapido`, { ...(ativo === !!p.ativo ? {} : { ativo }), nome: d.nome, indicacao: d.indicacao, preco: d.preco, preco_atacado: d.atacado || null, desconto_max: d.desconto_max, preco_min: d.preco_min, embalagens: Object.entries(pe).filter(([, v]) => v).map(([id, preco]) => ({ id: Number(id), preco })) }]); }}>
     <div className="form">
       <Campo rotulo="Nome do produto"><Texto valor={d.nome} aoMudar={(nome) => setD({ ...d, nome })} required minLength={2} /></Campo>
       <Campo rotulo="Descrição" dica="Aparece na lista e na hora de vender. Ex.: indicação e modo de uso."><textarea className="ent" value={d.indicacao} onChange={(e) => setD({ ...d, indicacao: e.target.value })} /></Campo>
@@ -67,6 +83,7 @@ function MudarRapido({ p, aoFechar }: { p: any; aoFechar: () => void }) {
       {embs.map((e: Embalagem) => <PrecoMargem key={e.id} rotulo={e.nome} classe="c6" preco={pe[e.id] ?? e.preco!} custo4={Math.round((custo * e.fator) / 1000)} aoMudar={(v) => setPe({ ...pe, [e.id]: v })} minima={eu.config.margem_minima} unidade={e.unidade} />)}
       <TravarDesconto max={d.desconto_max} minimo={d.preco_min} unidade={p.unidade} aoMudar={(x) => setD({ ...d, ...x })} />
       {embs.length > 0 && <p className="fraco mini">Cada embalagem tem o próprio preço: confira todas.</p>}
+      {pode('produtos.editar') && !p.unido_id && <Situacao p={p} ativo={ativo} aoMudar={setAtivo} />}
     </div>
   </JanelaForm>;
 }
@@ -86,7 +103,7 @@ export function FichaProduto() {
   if (!p) return <Estado q={q}>{null}</Estado>;
   const Def = ({ n, v }: { n: string; v: ReactNode }) => (v ? <div><span className="fraco">{n}</span><span className="dir">{v}</span></div> : null);
   return (
-    <Pagina titulo={<>{p.nome} {!p.ativo && <span className="selo">Desativado</span>}</>} sub={[`Código ${p.codigo}`, p.ean && `Barras ${p.ean}`, p.categoria, p.marca].filter(Boolean).join(' · ')} acoes={<>
+    <Pagina voltar titulo={<>{p.nome} {!p.ativo && <span className="selo">Desativado</span>}</>} sub={[`Código ${p.codigo}`, p.ean && `Barras ${p.ean}`, p.categoria, p.marca].filter(Boolean).join(' · ')} acoes={<>
       <button className="bt" onClick={() => imprimir(`etiquetas?ids=${p.id}`)}><Printer size={16} />Etiqueta</button>
       <Link className="bt" to={`/produtos/${p.id}/movimentacao`}><CalendarRange size={16} />Movimentação</Link>
       {pode('estoque.ajustar') && p.granel_origem_id && <button className="bt" onClick={() => setAbrir(true)}><Scissors size={16} />Abrir {p.fechado?.unidade}</button>}
@@ -129,7 +146,9 @@ export function FormProduto() {
   const fis = useDados<any[]>('/perfis-fiscais');
   const [d, setD] = useState<any>({ nome: '', unidade: 'UN', preco: 0, custo4: 0, controla_estoque: 1, exige_receita: 'nao', origem: '0', ativo: 1, estoque_min: 0 });
   const [novaCat, setNovaCat] = useState<string | null>(null);
-  useEffect(() => { if (q.data) setD(q.data); }, [q.data?.id]);
+  const inicial = useRef<any>(null);
+  useEffect(() => { if (q.data) { inicial.current = q.data; setD(q.data); } }, [q.data?.id]);
+  const sujo = id ? !!inicial.current && JSON.stringify(d) !== JSON.stringify(inicial.current) : !!String(d.nome ?? '').trim();
   useEffect(() => { if (!id && fis.data?.length && d.perfil_fiscal_id === undefined) setD((x: any) => ({ ...x, perfil_fiscal_id: fis.data![0].id })); }, [fis.data]);
   const m = (k: string) => (v: unknown) => setD((x: any) => ({ ...x, [k]: v }));
   const g = useGravar<{ id: number }>('Produto salvo.', (r) => nav(`/produtos/${r.id}`));
@@ -155,7 +174,7 @@ export function FormProduto() {
     g.mutate([id ? 'PUT' : 'POST', `/produtos${id ? `/${id}` : ''}`, x]);
   };
   return (
-    <Pagina titulo={id ? `Alterar ${q.data!.nome}` : 'Novo produto'} sub={!id && 'Só nome e preço são obrigatórios. O resto você completa quando puder.'}>
+    <Pagina voltar={id ? `/produtos/${id}` : true} sujo={sujo} titulo={id ? `Alterar ${q.data!.nome}` : 'Novo produto'} sub={!id && 'Só nome e preço são obrigatórios. O resto você completa quando puder.'}>
       <form className="pilha" onSubmit={(e) => { e.preventDefault(); salvar(); }}>
         <Cartao titulo="O básico"><div className="form">
           <Campo rotulo="Nome" classe="c8" dica="Vende em mais de um tamanho? Cadastre um só, por KG ou UN, e ponha os tamanhos em Embalagens."><Texto valor={d.nome} aoMudar={m('nome')} required autoFocus /></Campo>
@@ -169,6 +188,7 @@ export function FormProduto() {
           {custo && base > 0 ? <PrecoMargem preco={d.preco ?? 0} custo4={base} aoMudar={(v) => m('preco')(v ?? 0)} minima={eu.config.margem_minima} unidade={d.unidade} dica={sug && sug !== d.preco ? <button type="button" className="bt p" onClick={() => m('preco')(sug)}>Usar sugestão: {reais(sug)}</button> : undefined} /> : <Campo rotulo="Preço de venda" classe="c3" dica={sug && sug !== d.preco ? <button type="button" className="bt p" onClick={() => m('preco')(sug)}>Usar sugestão: {reais(sug)}</button> : undefined}><Numero key={sug === d.preco ? 's' : 'n'} valor={d.preco} aoMudar={(v) => m('preco')(v ?? 0)} required /></Campo>}
           <div className="c3" style={{ alignSelf: 'center' }}><Marcar valor={d.favorito} aoMudar={m('favorito')}>Mostrar na tela do caixa</Marcar></div>
           <TravarDesconto max={d.desconto_max ?? null} minimo={d.preco_min ?? null} unidade={d.unidade} aoMudar={(x) => setD({ ...d, ...x })} />
+          {id && !q.data!.unido_id && <Situacao p={q.data} ativo={!!d.ativo} aoMudar={(v) => m('ativo')(v ? 1 : 0)} />}
         </div></Cartao>
         {!!d.nome && !d.preco && <Faixa tipo="alerta">Sem preço de venda, este produto não pode ser vendido. Se for definir depois, pode salvar assim mesmo.</Faixa>}
         {!id && igual.data?.produto && <Faixa tipo="alerta">Já existe <Link to={`/produtos/${igual.data.produto.id}`}>{igual.data.produto.nome}</Link>. Se for só outro tamanho, <Link to={`/produtos/${igual.data.produto.id}/editar`}>acrescente em Embalagens</Link> desse cadastro, em vez de criar outro.</Faixa>}
@@ -201,10 +221,9 @@ export function FormProduto() {
           <Campo rotulo="IBS e CBS" classe="c6" dica="Ração, vacina e remédio de cão, gato e outros animais domésticos não têm a redução."><Lista vazio="Do grupo de tributação" valor={d.ibscbs_classificacao} aoMudar={(v) => m('ibscbs_classificacao')(v || null)} opcoes={Object.entries(CLASSES).map(([k, c]) => [k, c.nome])} /></Campo>
           <Campo rotulo="Grupo de tributação" classe="c6" dica="Os grupos são definidos com o contador em Configurações."><Lista vazio="Escolher" valor={d.perfil_fiscal_id} aoMudar={(v) => m('perfil_fiscal_id')(v ? Number(v) : null)} opcoes={(fis.data ?? []).map((f) => [f.id, f.nome])} /></Campo>
           <Campo rotulo="Origem" classe="c6"><Lista valor={d.origem} aoMudar={m('origem')} opcoes={[['0', 'Nacional'], ['1', 'Importado direto'], ['2', 'Importado, comprado no Brasil'], ['3', 'Nacional, importação entre 40% e 70%'], ['4', 'Nacional, processo produtivo básico'], ['5', 'Nacional, importação até 40%'], ['6', 'Importado direto, sem similar'], ['7', 'Importado sem similar, comprado no Brasil'], ['8', 'Nacional, importação acima de 70%']]} /></Campo>
-          <div className="c6" style={{ alignSelf: 'end', paddingBottom: 9 }}><Marcar valor={d.ativo} aoMudar={m('ativo')}>Produto ativo</Marcar></div>
           <Campo rotulo="Observação interna"><Texto valor={d.obs} aoMudar={m('obs')} /></Campo>
         </div></Cartao>
-        <div className="linha" style={{ justifyContent: 'flex-end' }}><button type="button" className="bt" onClick={() => nav(-1)}>Voltar</button><button className="bt pri" disabled={g.isPending}>{g.isPending ? 'Salvando…' : 'Salvar produto'}</button></div>
+        <div className="linha" style={{ justifyContent: 'flex-end' }}><button type="button" className="bt" onClick={() => { if (!sujo || confirm('Sair sem salvar o que você mudou?')) nav(id ? `/produtos/${id}` : '/produtos'); }}>Voltar</button><button className="bt pri" disabled={g.isPending}>{g.isPending ? 'Salvando…' : 'Salvar produto'}</button></div>
       </form>
     </Pagina>
   );
@@ -219,7 +238,7 @@ export function Promocoes() {
   const g = useGravar('Promoção salva.', () => setD(null));
   const h = hojeIso();
   return (
-    <Pagina titulo="Promoções" sub="O caixa aplica o menor preço sozinho enquanto a promoção estiver valendo." acoes={<>{pode('produtos.ver_custo') && <Link className="bt" to="/avisos-preco?ver=parados">Produtos parados</Link>}<button className="bt pri" onClick={() => setD(vazio)}><Plus size={17} />Nova promoção</button></>}>
+    <Pagina voltar="/produtos" titulo="Promoções" sub="O caixa aplica o menor preço sozinho enquanto a promoção estiver valendo." acoes={<>{pode('produtos.ver_custo') && <Link className="bt" to="/avisos-preco?ver=parados">Produtos parados</Link>}<button className="bt pri" onClick={() => setD(vazio)}><Plus size={17} />Nova promoção</button></>}>
       <Estado q={q}><section className="cartao rolagem">{q.data?.length ? <table><thead><tr><th>Promoção</th><th>Vale para</th><th>Desconto</th><th>Período</th><th /></tr></thead><tbody>{q.data.map((p) => <tr key={p.id}><td className="forte">{p.nome}</td><td>{p.produto ?? `Categoria ${p.categoria}`}</td><td className="num">{p.tipo === 'preco' ? <>{reais(p.valor)} <s className="fraco">{reais(p.preco)}</s></> : pct(p.valor)}</td><td className="num">{dataBr(p.inicio)} a {dataBr(p.fim)} {p.fim < h ? <span className="selo">Encerrada</span> : p.inicio > h ? <span className="selo info">Agendada</span> : <span className="selo bom">Valendo</span>}</td><td className="dir"><button className="bt p leve" aria-label={`Excluir ${p.nome}`} onClick={() => confirm(`Excluir a promoção “${p.nome}”?`) && g.mutate(['DELETE', `/promocoes/${p.id}`])}><Trash2 size={16} /></button></td></tr>)}</tbody></table> : <Vazio>Nenhuma promoção. Que tal uma para os produtos perto de vencer?</Vazio>}</section></Estado>
       {d && <JanelaForm titulo="Nova promoção" aoFechar={() => setD(null)} gravando={g.isPending} aoGravar={() => { if (d.alvo === 'produto' ? !d.produto : !d.categoria_id) return avisarErro('Escolha o produto ou a categoria.'); g.mutate(['POST', '/promocoes', { nome: d.nome, produto_id: d.alvo === 'produto' ? d.produto.id : null, categoria_id: d.alvo === 'categoria' ? Number(d.categoria_id) : null, tipo: d.tipo, valor: d.valor ?? 0, inicio: d.inicio, fim: d.fim }]); }}><div className="form">
         <Campo rotulo="Nome"><Texto valor={d.nome} aoMudar={(nome) => setD({ ...d, nome })} required placeholder="Semana do vermífugo" /></Campo>

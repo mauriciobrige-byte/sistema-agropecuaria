@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2, Info, Search, X } from 'lucide-react';
 import { type InputHTMLAttributes, type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { lerNumero, somaDias, somaMeses } from '../../../shared/numeros.ts';
 import { api, consulta, ErroApi, pegar } from '../lib/api.ts';
+import { Voltar } from './voltar.tsx';
 
 /* ---------- Avisos ---------- */
 type Aviso = { id: number; texto: string; erro?: boolean };
@@ -51,8 +52,11 @@ export function useAtraso<T>(v: T, ms = 220): T {
 }
 
 /* ---------- Estrutura ---------- */
-export function Pagina({ titulo, sub, acoes, children }: { titulo: ReactNode; sub?: ReactNode; acoes?: ReactNode; children: ReactNode }) {
-  return <div className="pagina"><div className="cabeca"><div><h1>{titulo}</h1>{sub && <p>{sub}</p>}</div>{acoes && <div className="linha">{acoes}</div>}</div>{children}</div>;
+/** `voltar`: verdadeiro volta para a tela de onde a pessoa veio; um caminho volta sempre para ele. */
+export function Pagina({ titulo, sub, acoes, voltar, sujo, children }: { titulo: ReactNode; sub?: ReactNode; acoes?: ReactNode; voltar?: true | string; sujo?: boolean; children: ReactNode }) {
+  const pagina = <div className="pagina"><div className="cabeca"><div><h1>{titulo}</h1>{sub && <p>{sub}</p>}</div>{acoes && <div className="linha">{acoes}</div>}</div>{children}</div>;
+  // O botão fica fora da grade: dentro dela, não acompanharia a rolagem.
+  return voltar ? <div className="com-voltar"><Voltar para={voltar === true ? undefined : voltar} sujo={sujo} />{pagina}</div> : pagina;
 }
 export function Cartao({ titulo, acoes, children, dentro = true }: { titulo?: ReactNode; acoes?: ReactNode; children: ReactNode; dentro?: boolean }) {
   return <section className="cartao">{(titulo || acoes) && <header><h2>{titulo}</h2>{acoes && <div className="linha">{acoes}</div>}</header>}{dentro ? <div style={{ padding: 18 }}>{children}</div> : children}</section>;

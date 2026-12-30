@@ -22,7 +22,7 @@ export function AvisosPreco() {
   const escolhidos = (d?.parados ?? []).filter((x) => x.desconto && !fora.has(x.id));
   const troca = (id: number) => setFora((s) => { const r = new Set(s); if (!r.delete(id)) r.add(id); return r; });
   return (
-    <Pagina titulo="Avisos de preço" sub="Produtos com margem muito baixa e produtos parados, para você corrigir o preço ou fazer promoção." acoes={<Link className="bt" to="/promocoes">Ver promoções</Link>}>
+    <Pagina voltar="/produtos" titulo="Avisos de preço" sub="Produtos com margem muito baixa e produtos parados, para você corrigir o preço ou fazer promoção." acoes={<Link className="bt" to="/promocoes">Ver promoções</Link>}>
       <Estado q={q}>{d && <>
         <Segmento valor={ver} aoMudar={(v) => setPs({ ver: v })} opcoes={[['margem', `Margem baixa (${d.margem.length})`], ['parados', `Parados (${d.parados.length})`]]} />
         {ver === 'margem' ? <>

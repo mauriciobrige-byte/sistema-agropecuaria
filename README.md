@@ -39,6 +39,8 @@ A janela preta precisa ficar aberta. Para abrir junto com o Windows, tecle `Win 
 
 **Atualizar para uma versão nova:** em **Configurações > Atualizações**, clique em **Atualizar agora**. Veja [Atualizações](#atualizações).
 
+**Telas de produto:** o botão **Voltar**, no alto, ou a tecla Esc voltam para a tela anterior, com a busca como estava. A situação (ativo ou desativado) fica em **Alterar**.
+
 **Impressão:** cupom de 80 mm, etiquetas e recibos saem pela impressora configurada no navegador. Para não aparecer a janela de impressão a cada venda, abra o Chrome com `--kiosk-printing`.
 
 ## O que ele faz

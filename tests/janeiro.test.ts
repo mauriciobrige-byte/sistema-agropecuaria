@@ -766,3 +766,32 @@ test('contas: cadastrar a pagar e a receber, com empresa nova, parcelas, boleto 
   await a.chamar('GET', '/boletos', undefined, d);
   assert.equal(l.bd.valor('SELECT status FROM boletos WHERE titulo_id = ?', r.id) as unknown, 'cancelando');
 });
+
+test('desativar pelas telas de alterar: grava junto, fica na auditoria, exige permissão e espera a venda do caixa', async () => {
+  const l = loja();
+  const p = l.prod({ nome: 'Cabresto', preco: 1000 }, 5000);
+  const a = await api(l.bd), d = await a.entrar(l.dono.usuario.codigo);
+  const rapido = (x: object, c = d) => a.chamar('POST', `/produtos/${p}/rapido`, { nome: 'Cabresto', preco: 1000, ...x }, c);
+  const conta = (acao: string) => l.bd.valor('SELECT COUNT(*) FROM auditoria WHERE acao = ?', acao);
+  // Só com permissão de preço, muda o preço e não a situação.
+  const u = usuario(l.bd, 'Preço', 'Vendedor');
+  l.bd.exec('UPDATE usuarios SET ajustes = ? WHERE id = ?', JSON.stringify({ mais: ['produtos.preco'], menos: [] }), u.id);
+  const s = await a.entrar(u.codigo);
+  assert.equal((await rapido({ preco: 1100 }, s)).status, 200);
+  assert.equal((await rapido({ preco: 1500, ativo: false }, s)).status, 403);
+  assert.deepEqual([l.p(p).ativo, l.p(p).preco], [1, 1100]); // recusado por inteiro
+  // Com venda esperando o caixa, não desativa.
+  const v = vendas.enviarAoCaixa(l.dono, { itens: [{ produto_id: p, quantidade: 1000 }] });
+  assert.match((await rapido({ ativo: false })).j.erro, /esperando o caixa/);
+  vendas.cancelar(l.dono, (v as any).id ?? v, 'Teste');
+  assert.equal((await rapido({ preco: 1200, ativo: false })).status, 200);
+  assert.deepEqual([l.p(p).ativo, l.p(p).preco, l.p(p).estoque, conta('produto.desativado')], [0, 1200, 5000, 1]);
+  assert.equal((await a.chamar('GET', '/produtos?q=cabresto', undefined, d)).j.itens.length, 0);
+  assert.equal((await a.chamar('GET', '/produtos?q=cabresto&inativos=1', undefined, d)).j.itens.length, 1);
+  // Cadastro completo: salvar sem falar da situação não reativa; pedindo, reativa.
+  const base = { nome: 'Cabresto', unidade: 'UN', preco: 1200 };
+  assert.equal((await a.chamar('PUT', `/produtos/${p}`, base, d)).status, 200);
+  assert.equal(l.p(p).ativo, 0);
+  assert.equal((await a.chamar('PUT', `/produtos/${p}`, { ...base, ativo: 1 }, d)).status, 200);
+  assert.deepEqual([l.p(p).ativo, conta('produto.reativado')], [1, 1]);
+});

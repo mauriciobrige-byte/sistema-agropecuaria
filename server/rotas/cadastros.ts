@@ -89,18 +89,22 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     simular: z.boolean(), principal: z.object({ id: int.nullish(), nome: curto.nullish(), unidade: z.enum(UNIDADES).optional(), preco: pos.optional() }),
     itens: z.array(z.object({ id: int, fator: int.min(1, 'informe quanto tem em cada um'), nome: curto.nullish() })).min(1).max(30),
   }));
-  /** Produto parado sai da venda e das listas, mas o histórico fica. */
-  rota('POST', '/produtos/:id/ativo', 'produtos.editar', ({ c, id, corpo }) => {
-    const p = bd.um('SELECT nome, ativo, unido_id FROM produtos WHERE id = ?', id);
+  /** Produto parado sai da venda e das listas, mas o histórico fica. Vale para a ficha e para as duas telas de alterar. */
+  const mudarAtivo = (c: Contexto, id: number, ativo: boolean) => {
+    const p = bd.um('SELECT nome, unidade, ativo, unido_id FROM produtos WHERE id = ?', id);
     if (!p) throw naoAchou('Produto');
+    if (!!p.ativo === ativo) return;
+    c.exigir('produtos.editar');
     if (p.unido_id) throw new Erro('Este cadastro foi juntado a outro. Mude por lá.');
-    if (!!p.ativo === corpo.ativo) return;
+    // O caixa não conseguiria receber uma venda com produto desativado.
+    if (!ativo && estoque.reservado(bd, id)) throw new Erro(`Há venda com "${p.nome}" esperando o caixa. Receba ou cancele a venda antes de desativar.`);
     bd.transacao(() => {
-      bd.atualizar('produtos', id, { ativo: Number(corpo.ativo), atualizado_em: agora() });
-      if (!corpo.ativo) bd.exec(`UPDATE conferencias SET status = 'retirado', fechada_em = ?, fechada_por = ?, obs = 'Produto desativado' WHERE produto_id = ? AND status = 'pendente'`, agora(), c.usuario.id, id);
-      c.auditar(corpo.ativo ? 'produto.reativado' : 'produto.desativado', 'produto', id, { produto: p.nome });
+      bd.atualizar('produtos', id, { ativo: Number(ativo), atualizado_em: agora() });
+      if (!ativo) bd.exec(`UPDATE conferencias SET status = 'retirado', fechada_em = ?, fechada_por = ?, obs = 'Produto desativado' WHERE produto_id = ? AND status = 'pendente'`, agora(), c.usuario.id, id);
+      c.auditar(ativo ? 'produto.reativado' : 'produto.desativado', 'produto', id, { produto: p.nome });
     });
-  }, z.object({ ativo: z.boolean() }));
+  };
+  rota('POST', '/produtos/:id/ativo', 'produtos.editar', ({ c, id, corpo }) => mudarAtivo(c, id, corpo.ativo), z.object({ ativo: z.boolean() }));
   rota('GET', '/produtos/:id', 'produtos.ver', ({ c, id }) => {
     const p = bd.um('SELECT p.*, c.nome AS categoria, o.nome AS granel_origem FROM produtos p LEFT JOIN categorias c ON c.id = p.categoria_id LEFT JOIN produtos o ON o.id = p.granel_origem_id WHERE p.id = ?', id);
     if (!p) throw naoAchou('Produto');
@@ -119,7 +123,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     codigo: opc, ean: opc, nome: curto.min(2, 'informe o nome'), categoria_id: int.nullish(), marca: opc, unidade: z.enum(UNIDADES), preco: pos, preco_atacado: pos.nullish(), qtd_atacado: pos.nullish(), desconto_max: pos.max(10_000).nullish(), preco_min: pos.nullish(), margem: pos.max(9900).nullish(),
     estoque_min: pos.default(0), estoque_max: pos.nullish(), local: opc, controla_estoque: bool.default(true), controla_lote: bool.default(false), fracionado: bool.default(false), codigo_balanca: opc,
     granel_origem_id: int.nullish(), granel_fator: pos.nullish(), exige_receita: z.enum(Object.keys(RECEITAS) as [string, ...string[]]).default('nao'), registro_mapa: opc, principio_ativo: opc, classe: opc, carencia: opc, indicacao: texto.nullish(),
-    ciclo_dias: pos.nullish(), ciclo_texto: opc, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), perfil_fiscal_id: int.nullish(), ibscbs_classificacao: opc.refine((v) => !v || v in CLASSES, 'classificação desconhecida'), favorito: bool.default(false), ativo: bool.default(true), obs: texto.nullish(),
+    ciclo_dias: pos.nullish(), ciclo_texto: opc, ncm: opc, cest: opc, origem: z.string().regex(/^[0-8]$/).default('0'), perfil_fiscal_id: int.nullish(), ibscbs_classificacao: opc.refine((v) => !v || v in CLASSES, 'classificação desconhecida'), favorito: bool.default(false), ativo: bool.optional(), obs: texto.nullish(),
     custo4: pos.optional(), estoque_inicial: pos.optional(), lote: opc, validade: data.nullish(),
     embalagens: z.array(z.object({ id: int.nullish(), nome: curto, unidade: z.enum(UNIDADES), fator: pos, preco: pos.nullish(), ean: opc })).max(20).optional(),
   });
@@ -134,9 +138,10 @@ export function rotasCadastros({ bd, rota }: Rotas) {
     return { id };
   }), produto);
   rota('PUT', '/produtos/:id', 'produtos.editar', ({ c, corpo, id }) => bd.transacao(() => {
-    const { custo4, estoque_inicial: _e, lote: _l, validade: _v, ...p } = corpo;
+    const { custo4, estoque_inicial: _e, lote: _l, validade: _v, ativo, ...p } = corpo;
     if (!c.pode('produtos.ver_custo')) delete p.margem;
     salvarProduto(c, p, id);
+    if (ativo !== undefined) mudarAtivo(c, id, !!ativo);
     if (custo4 !== undefined && c.pode('produtos.ver_custo')) {
       const antes = bd.valor('SELECT custo4 FROM produtos WHERE id = ?', id);
       if (antes !== custo4) {
@@ -187,7 +192,7 @@ export function rotasCadastros({ bd, rota }: Rotas) {
   rota('GET', '/avisos-preco', 'produtos.ver_custo', () => { const e = lerConfig(bd).estoque; return { margem: margensBaixas(bd), parados: parados(bd), minima: e.margem_minima, dias: e.dias_parado }; });
   rota('POST', '/avisos-preco/promocoes', 'produtos.editar', ({ c, corpo }) => criarPromocoes(c, corpo.ids, corpo.dias), z.object({ ids: z.array(int).min(1).max(1000), dias: int.min(1).max(180) }));
   rota('POST', '/avisos-preco/:id/dispensar', 'produtos.editar', ({ c, id, corpo }) => dispensar(c, id, corpo.tipo), z.object({ tipo: z.enum(['margem', 'parado']) }));
-  rota('POST', '/produtos/:id/rapido', 'produtos.ver', ({ c, id, corpo }) => { mudarPrecoEDescricao(c, id, corpo); refazerConta(bd); }, z.object({ nome: curto.min(2, 'informe o nome'), indicacao: texto.nullish(), preco: int.min(1, 'informe o valor de venda'), preco_atacado: int.min(1).nullish(), desconto_max: pos.max(10_000).nullish(), preco_min: pos.nullish(), embalagens: z.array(z.object({ id: int, preco: int.min(1, 'informe o valor da embalagem') })).max(20).optional() }));
+  rota('POST', '/produtos/:id/rapido', 'produtos.ver', ({ c, id, corpo: { ativo, ...corpo } }) => { bd.transacao(() => { mudarPrecoEDescricao(c, id, corpo); if (ativo !== undefined) mudarAtivo(c, id, ativo); }); refazerConta(bd); }, z.object({ ativo: z.boolean().optional(), nome: curto.min(2, 'informe o nome'), indicacao: texto.nullish(), preco: int.min(1, 'informe o valor de venda'), preco_atacado: int.min(1).nullish(), desconto_max: pos.max(10_000).nullish(), preco_min: pos.nullish(), embalagens: z.array(z.object({ id: int, preco: int.min(1, 'informe o valor da embalagem') })).max(20).optional() }));
   rota('POST', '/produtos/:id/preco', 'produtos.ver', ({ c, id, corpo }) => mudarPrecoDe(c, id, corpo), z.object({ preco: int.min(1, 'informe o preço'), onde: z.enum(['produto', 'atacado', 'embalagem']), embalagem_id: int.nullish() }));
   rota('POST', '/promocoes', 'produtos.editar', ({ c, corpo }) => {
     refazerConta(bd);

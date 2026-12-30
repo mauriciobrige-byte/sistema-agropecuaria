@@ -1,3 +1,4 @@
+import { anotarOrigem } from './componentes/voltar.tsx';
 import { useQueryClient } from '@tanstack/react-query';
 import { ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, BarChart3, Bell, Boxes, CalendarCheck, CheckCheck, ClipboardCheck, ClipboardList, FileInput, FileSpreadsheet, FileText, History, Home, LogOut, Menu, Package, Percent, Receipt, ScanBarcode, ScrollText, Search, Settings, ShieldCheck, ShoppingBasket, Smartphone, Truck, UserCog, Users, Wallet, Warehouse, XCircle, Gauge, Landmark, TrendingDown, ListOrdered, Activity, CalendarRange, Scale } from 'lucide-react';
 import { type ComponentType, type ReactNode, useEffect, useState } from 'react';
@@ -154,6 +155,7 @@ function Casca() {
   const painel = useDados<any>('/painel', { cada: 60_000 });
   const av = useAvisos();
   const selos: Record<string, number> = { ...painel.data, atencao: painel.data ? contarAtencao(painel.data) : 0, aceites: av?.lado === 'caixa' ? av.a_aceitar : 0, voltaram: av?.lado === 'vendedor' ? av.voltaram : 0 };
+  useEffect(() => { anotarOrigem(local.pathname, local.search); }, [local.pathname, local.search]);
   useEffect(() => { setMenu(false); document.querySelector('.conteudo')?.scrollTo(0, 0); }, [local.pathname]);
   useEffect(() => {
     const f = (e: KeyboardEvent) => {
