@@ -2,6 +2,10 @@
 
 Cada versão tem um título com o número e uma linha por mudança, em português simples: é o que aparece na tela de atualização da loja.
 
+## 1.2.0
+- Boletos: botão Testar chave em Configurações > Boletos. Mostra se o Asaas aceita a chave, sem criar cobrança.
+- O sistema avisa se a chave é de Produção e o ambiente está em Teste, ou o contrário.
+
 ## 1.1.0
 - Boletos de clientes: botão Dar baixa, para quem pagou na loja ou trouxe o comprovante do banco. A baixa vale só para o boleto escolhido.
 - A baixa feita à mão não conta em dobro quando o Asaas confirma, e pode ser desfeita antes disso.

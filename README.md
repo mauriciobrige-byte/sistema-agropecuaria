@@ -252,7 +252,7 @@ O produto juntado entra na próxima conferência, para confirmar o saldo na prat
 O sistema vem em **modo de teste**, com boletos que nenhum banco aceita. Para emitir de verdade:
 
 1. Crie uma conta de teste em [sandbox.asaas.com](https://sandbox.asaas.com) e gere uma chave de API nela.
-2. Em **Configurações > Boletos**, escolha Asaas, ambiente de teste, e cole a chave.
+2. Em **Configurações > Boletos**, escolha Asaas, ambiente de teste, cole a chave, salve e clique em **Testar chave**.
 3. Gere um boleto, confirme o pagamento pelo site de teste do Asaas e veja se a conta do cliente foi baixada (o sistema confere a cada 15 minutos, ou na hora em **Conferir agora**).
 4. Só então crie a chave da conta de verdade em [asaas.com](https://www.asaas.com) e mude para **produção**. O Asaas cobra tarifa por boleto pago: confira a da sua conta.
 

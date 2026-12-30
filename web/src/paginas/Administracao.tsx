@@ -2,14 +2,14 @@ import { Atualizacoes } from './Atualizacoes.tsx';
 import { CLASSES } from '../../../shared/reforma.ts';
 import { FormIA } from './ChaveIA.tsx';
 import { EnviarLogo } from './Inicio.tsx';
-import { Download, Plus } from 'lucide-react';
+import { Download, Plus, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { UFS } from '../../../shared/documentos.ts';
 import { dataHoraBr, pct, reais } from '../../../shared/numeros.ts';
 import { GRUPOS_PERMISSAO, nomePermissao, type Permissao } from '../../../shared/permissoes.ts';
 import { Abas, avisar, Campo, Cartao, Estado, Faixa, JanelaForm, Lista, Marcar, Numero, Pagina, Periodo, periodoPadrao, Tabela, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
-import { consulta } from '../lib/api.ts';
+import { api, consulta } from '../lib/api.ts';
 import { usePode, useSessao } from '../lib/sessao.tsx';
 
 /** Caixas de permissão. `base` é o perfil: o que foge dele fica marcado. `minhas`: só dá para conceder o que a própria pessoa tem. */
@@ -122,6 +122,7 @@ export function Configuracoes() {
         {aba === 'financeiro' && <Cartao><div className="form"><Campo rotulo="Limite de crédito dos clientes" dica="O sistema olha como cada um paga, uma vez por dia, e registra cada mudança com o motivo."><Lista valor={d.vendas.credito_sozinho} aoMudar={s('vendas', 'credito_sozinho')} opcoes={[['nao', 'Só sugerir: alguém aplica'], ['retirar', 'Retirar sozinho o limite de quem está muito atrasado'], ['tudo', 'Aumentar, reduzir e retirar sozinho']]} /></Campo><Campo rotulo="Multa por atraso (%)" classe="c4"><Numero valor={d.financeiro.multa} aoMudar={n0('financeiro', 'multa')} /></Campo><Campo rotulo="Juros ao mês (%)" classe="c4" dica="Cobrados por dia de atraso"><Numero valor={d.financeiro.juros_mes} aoMudar={n0('financeiro', 'juros_mes')} /></Campo><Campo rotulo="Carência (dias)" classe="c4"><Numero casas={0} valor={d.financeiro.carencia_dias} aoMudar={n0('financeiro', 'carencia_dias')} /></Campo><Campo rotulo="Taxa do débito (%)" classe="c4"><Numero valor={d.financeiro.taxa_debito} aoMudar={n0('financeiro', 'taxa_debito')} /></Campo><Campo rotulo="Taxa do crédito (%)" classe="c4"><Numero valor={d.financeiro.taxa_credito} aoMudar={n0('financeiro', 'taxa_credito')} /></Campo><Campo rotulo="Imposto sobre vendas (%)" classe="c4" dica="Estimativa para o resultado do mês"><Numero valor={d.financeiro.imposto_venda} aoMudar={n0('financeiro', 'imposto_venda')} /></Campo></div><br />{salvar('financeiro', 'vendas')}</Cartao>}
         {aba === 'boletos' && <Cartao><div className="form"><Campo rotulo="Quem emite os boletos" classe="c6"><Lista valor={d.boletos.provedor} aoMudar={s('boletos', 'provedor')} opcoes={[['simulado', 'Modo de teste (nenhum banco aceita)'], ['asaas', 'Asaas']]} /></Campo>
           {d.boletos.provedor === 'asaas' && <><Campo rotulo="Ambiente" classe="c6"><Lista valor={d.boletos.ambiente} aoMudar={s('boletos', 'ambiente')} opcoes={[['homologacao', 'Teste (sandbox do Asaas)'], ['producao', 'Produção (vale de verdade)']]} /></Campo><Campo rotulo="Chave de API do Asaas" dica={d.boletos.tem_token ? 'Já há uma chave salva. Preencha só para trocar. Teste e produção usam chaves diferentes.' : 'No site do Asaas: Configurações da conta, Integrações, Chaves de API.'}><Texto type="password" autoComplete="off" valor={d.boletos.token} aoMudar={s('boletos', 'token')} /></Campo><Marcar valor={d.boletos.avisar_cliente} aoMudar={s('boletos', 'avisar_cliente')} dica="E-mail, SMS e WhatsApp enviados pelo Asaas podem ser cobrados por ele. Vale para clientes cadastrados lá a partir de agora.">Deixar o Asaas avisar o cliente sobre o vencimento</Marcar>{d.boletos.ambiente === 'producao' ? <Faixa tipo="ruim">Em produção, cada boleto é registrado no banco e o Asaas pode cobrar por boleto pago. Teste antes no ambiente de teste.</Faixa> : <Faixa>O ambiente de teste usa outra conta, criada em sandbox.asaas.com, com a chave dela. Gere um boleto, confirme o pagamento por lá e veja a conta ser baixada aqui.</Faixa>}</>}
+          {d.boletos.provedor === 'asaas' && q.data?.boletos.tem_token && <TestarAsaas mudou={d.boletos.ambiente !== q.data.boletos.ambiente || !!d.boletos.token || q.data.boletos.provedor !== 'asaas'} />}
           <p className="fraco">A multa e os juros do boleto são os da aba Prazo e taxas.</p></div><br />{salvar('boletos')}</Cartao>}
         {aba === 'fiscal' && <Cartao><div className="form"><Campo rotulo="Emissor" classe="c6"><Lista valor={d.fiscal.provedor} aoMudar={s('fiscal', 'provedor')} opcoes={[['simulado', 'Modo de teste (sem valor fiscal)'], ['focus', 'Focus NFe']]} /></Campo>{d.fiscal.provedor === 'focus' && <><Campo rotulo="Ambiente" classe="c6"><Lista valor={d.fiscal.ambiente} aoMudar={s('fiscal', 'ambiente')} opcoes={[['homologacao', 'Homologação (teste na SEFAZ)'], ['producao', 'Produção (vale de verdade)']]} /></Campo><Campo rotulo="Token da Focus NFe" dica={d.fiscal.tem_token ? 'Já há um token salvo. Preencha só para trocar. Homologação e produção usam tokens diferentes.' : 'Está no painel da Focus NFe, nos dados da empresa.'}><Texto type="password" autoComplete="off" valor={d.fiscal.token} aoMudar={s('fiscal', 'token')} /></Campo>{d.fiscal.ambiente === 'producao' ? <Faixa tipo="ruim">Em produção, cada nota emitida tem efeito fiscal. Só mude depois de testar em homologação com o contador.</Faixa> : <Faixa>Na Focus NFe, cadastre a empresa, envie o certificado A1 e informe o CSC da NFC-e, que o contador pega na SEFAZ. Depois teste aqui em homologação.</Faixa>}</>}
           <Marcar valor={d.fiscal.emitir_nfce_auto} aoMudar={s('fiscal', 'emitir_nfce_auto')} dica="A nota já vem marcada ao receber: NF-e para empresa com endereço completo, NFC-e para os outros. Quem está no caixa ainda pode desmarcar.">Emitir nota em toda venda</Marcar><Reforma d={d} s={s} /><Campo rotulo="Informações complementares em todas as notas"><textarea className="ent" value={d.fiscal.informacoes} onChange={(e) => s('fiscal', 'informacoes')(e.target.value)} /></Campo></div><br />{salvar('fiscal')}</Cartao>}
@@ -137,6 +138,21 @@ export function Configuracoes() {
       </>}</Estado>}
     </Pagina>
   );
+}
+
+/** Pergunta ao Asaas se ele aceita a chave salva. Não cria cobrança. */
+function TestarAsaas({ mudou }: { mudou: boolean }) {
+  const [r, setR] = useState<{ bom: boolean; texto: string } | null>(null);
+  const [indo, setIndo] = useState(false);
+  useEffect(() => { if (mudou) setR(null); }, [mudou]);
+  const testar = async () => {
+    setIndo(true); setR(null);
+    try {
+      const x = await api<{ ambiente: string; conta: string | null }>('POST', '/boletos/testar-chave', {});
+      setR({ bom: true, texto: `O Asaas aceitou a chave de ${x.ambiente === 'producao' ? 'Produção' : 'Teste'}${x.conta ? `. Conta: ${x.conta}` : ''}.` });
+    } catch (e) { setR({ bom: false, texto: (e as Error).message }); } finally { setIndo(false); }
+  };
+  return <div className="pilha p" style={{ gridColumn: '1 / -1' }}><div className="linha"><button type="button" className="bt" disabled={indo || mudou} onClick={() => void testar()}><RefreshCw size={16} />{indo ? 'Testando…' : 'Testar chave'}</button><span className="fraco mini">{mudou ? 'Salve para poder testar.' : 'Só pergunta ao Asaas. Não cria cobrança.'}</span></div>{r && <Faixa tipo={r.bom ? 'bom' : 'ruim'}>{r.texto}</Faixa>}</div>;
 }
 
 /** O que vale para esta loja, conforme o regime. As alíquotas do ano já vêm no sistema. */

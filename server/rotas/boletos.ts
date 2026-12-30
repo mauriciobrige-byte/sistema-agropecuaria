@@ -26,6 +26,7 @@ export function rotasBoletos({ bd, rota, boletos }: Rotas) {
   const estado = () => ({ ligado: lerConfig(bd).boletos.provedor === 'asaas', ...estadoAsaas(bd), sem_confirmar: semConfirmar(bd) });
   rota('GET', '/boletos/estado', 'clientes.receber', estado);
   rota('POST', '/boletos/conferir', 'clientes.receber', async () => ({ baixados: await boletos.conferirPagos(), ...estado() }));
+  rota('POST', '/boletos/testar-chave', 'config.gerir', () => boletos.testarChave());
   /** Contas de clientes em aberto que ainda não têm boleto. */
   rota('GET', '/boletos/a-emitir', 'clientes.receber', ({ q }) => {
     const f = filtroBusca('c.busca', q.q ?? '');

@@ -10,7 +10,7 @@ import { criarApp } from '../server/app.ts';
 import { Banco } from '../server/banco.ts';
 import { gravarConfig, lerConfig } from '../server/config.ts';
 import { Contexto, hoje } from '../server/nucleo.ts';
-import { Asaas, asaasParado, Boletos, estadoAsaas, semConfirmar } from '../server/servicos/boletos.ts';
+import { Asaas, asaasParado, conferirAmbiente, Boletos, estadoAsaas, semConfirmar } from '../server/servicos/boletos.ts';
 import * as compras from '../server/servicos/compras.ts';
 import * as estoque from '../server/servicos/estoque.ts';
 import { receber, situacao } from '../server/servicos/fiado.ts';
@@ -55,7 +55,7 @@ test('chave de acesso: dígito e dados do DANFE', () => {
 
 /** Asaas de mentira, com o mínimo que o sistema usa. */
 function asaasFalso() {
-  const s = { clientes: [] as any[], cobrancas: [] as any[], chamadas: [] as string[], cair: null as null | 'antes' | 'depois', status: 200 };
+  const s = { clientes: [] as any[], cobrancas: [] as any[], chamadas: [] as string[], cair: null as null | 'antes' | 'depois', status: 200, conta: 'AGRORACA LTDA' };
   const buscar = (async (url: string, o: any) => {
     const u = new URL(url);
     s.chamadas.push(`${o.method} ${u.pathname}`);
@@ -67,6 +67,7 @@ function asaasFalso() {
     const p = u.pathname.replace('/v3', '');
     if (p === '/customers' && o.method === 'GET') return json({ data: s.clientes.filter((c) => c.cpfCnpj === u.searchParams.get('cpfCnpj')) });
     if (p === '/customers') { const c = { id: `cus_${s.clientes.length}`, ...corpo }; s.clientes.push(c); return json(c); }
+    if (p === '/myAccount/commercialInfo') return s.conta ? json({ companyName: s.conta }) : json({}, 404);
     if (p === '/payments' && u.searchParams.get('status')) {
       const de = u.searchParams.get('paymentDate[ge]'), l = s.cobrancas.filter((c) => !c.deleted && c.status === u.searchParams.get('status') && (!de || c.paymentDate >= de)), i = Number(u.searchParams.get('offset'));
       return json({ data: l.slice(i, i + Number(u.searchParams.get('limit'))) });
@@ -522,4 +523,25 @@ test('boleto apagado no site do Asaas: a conta segue aberta e não sai outra cob
   await bol.rotina();
   assert.equal(s.cobrancas.length, 1);
   assert.equal(bol.criar(l.dono, [tit]).length, 1); // quem quiser, gera outro
+});
+
+test('testar a chave do Asaas: diz se aceita e de quem é a conta, sem criar nada, e acusa ambiente trocado', async () => {
+  const { l, s, bol } = comBoletos();
+  assert.deepEqual(await bol.testarChave(), { ambiente: 'homologacao', conta: 'AGRORACA LTDA' });
+  assert.ok(s.chamadas.every((c) => c.startsWith('GET ')));
+  assert.equal(s.cobrancas.length + s.clientes.length, 0);
+  assert.ok(estadoAsaas(l.bd).ok);
+  s.conta = '';
+  assert.equal((await bol.testarChave()).conta, null); // sem o nome, a chave ainda vale
+  s.status = 401;
+  await assert.rejects(bol.testarChave(), /recusou o acesso/);
+  s.status = 200; s.cair = 'antes';
+  await assert.rejects(bol.testarChave(), /Confira a internet/);
+  s.cair = null; s.chamadas.length = 0;
+  gravarConfig(l.bd, 'boletos', { provedor: 'asaas', ambiente: 'homologacao', token: '$aact_prod_abc', avisar_cliente: false });
+  await assert.rejects(bol.testarChave(), /chave é de Produção.*Mude o ambiente para Produção/);
+  assert.equal(s.chamadas.length, 0);
+  assert.throws(() => conferirAmbiente({ ambiente: 'producao', token: '$aact_hmlg_abc' }), /chave é de Teste/);
+  conferirAmbiente({ ambiente: 'producao', token: '$aact_prod_abc' });
+  conferirAmbiente({ ambiente: 'producao', token: 'chave-antiga-sem-prefixo' });
 });

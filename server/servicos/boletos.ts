@@ -20,6 +20,8 @@ export interface ProvedorBoleto {
   registrar(b: Linha, cliente: Linha, descricao: string): Promise<RetornoBoleto>;
   consultar(b: Linha): Promise<RetornoBoleto | null>;
   cancelar(b: Linha): Promise<void>;
+  /** Só pergunta: não cria nem muda nada na conta. */
+  testar?(): Promise<{ conta: string | null }>;
   /** Tudo o que foi pago desde a data, em poucas perguntas. Assim a loja pode ter centenas de boletos sem estourar o limite de uso do Asaas. */
   listarPagos?(desde: string): Promise<RetornoBoleto[]>;
 }
@@ -27,6 +29,13 @@ export interface ProvedorBoleto {
 export class AcessoNegado extends Erro {}
 export type EstadoAsaas = { ok: string | null; erro: string | null; desde: string | null };
 export const estadoAsaas = (bd: Banco): EstadoAsaas => ({ ok: null, erro: null, desde: null, ...lerNota<Partial<EstadoAsaas>>(bd, 'asaas_estado') });
+/** A chave do Asaas diz no começo de qual ambiente é. As antigas não dizem: aí só o teste responde. */
+export const ambienteDaChave = (t: string) => (t.startsWith('$aact_prod_') ? 'producao' : t.startsWith('$aact_hmlg_') ? 'homologacao' : null);
+const NOME_AMB = { producao: 'Produção', homologacao: 'Teste' } as const;
+export function conferirAmbiente(b: { ambiente: string; token: string }) {
+  const da = ambienteDaChave(b.token);
+  if (da && da !== b.ambiente) throw new Erro(`Esta chave é de ${NOME_AMB[da]}, mas o ambiente escolhido é ${NOME_AMB[b.ambiente as 'producao']}. Mude o ambiente para ${NOME_AMB[da]} ou use a outra chave.`);
+}
 const DIAS_CONFIRMAR = 5;
 /** Baixas à mão que o Asaas ainda não confirmou, passado o prazo do banco. */
 export const semConfirmar = (bd: Banco) => bd.valor(`SELECT COUNT(*) FROM boletos WHERE manual_em < ? AND confirmado_em IS NULL AND status = 'pago'`, somaDias(hoje(), -DIAS_CONFIRMAR));
@@ -125,6 +134,15 @@ export class Asaas implements ProvedorBoleto {
     if (http >= 300) throw new SemConexao(this.erro(j, http));
     const r = this.traduzir(j);
     return b.linha ? r : this.comLinha(r);
+  }
+  async testar() {
+    // A mesma pergunta que a baixa automática faz: se esta passa, a baixa também passa.
+    const { http, j } = await this.chamar('GET', '/payments?limit=1');
+    if (http >= 300) throw new Erro(this.erro(j, http), 422, 'BOLETO');
+    // O nome é só para a pessoa ver que é a conta certa. Chave sem essa permissão continua valendo.
+    const c = await this.chamar('GET', '/myAccount/commercialInfo').catch(() => null);
+    const nome = c && c.http < 300 ? c.j?.companyName || c.j?.name : null;
+    return { conta: nome ? String(nome) : null };
   }
   async listarPagos(desde: string) {
     const r: RetornoBoleto[] = [];
@@ -341,6 +359,21 @@ export class Boletos {
     return this.um(id);
   }
 
+  /** Usa a chave que está salva. Não cria cobrança. */
+  async testarChave() {
+    const cfg = lerConfig(this.bd).boletos;
+    if (cfg.provedor !== 'asaas' || !cfg.token) throw new Erro('Escolha Asaas, cole a chave e salve antes de testar.');
+    conferirAmbiente(cfg);
+    try {
+      const r = await this.criarProvedor('asaas', cfg.ambiente).testar!();
+      this.descanso = 0;
+      this.anotar('asaas', null);
+      return { ambiente: cfg.ambiente, ...r };
+    } catch (e) {
+      this.falhou('asaas', e);
+      throw e instanceof SemConexao ? new Erro(`${e.message} Confira a internet e tente de novo.`) : e;
+    }
+  }
   private falhou(prov: string, e: unknown) {
     this.falha = e instanceof SemConexao ? 'rede' : e instanceof AcessoNegado ? 'acesso' : null;
     if (this.falha) this.anotar(prov, (e as Error).message);

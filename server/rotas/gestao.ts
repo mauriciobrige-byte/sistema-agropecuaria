@@ -1,3 +1,4 @@
+import { conferirAmbiente } from '../servicos/boletos.ts';
 import { atualizar, estado, procurar } from '../servicos/atualizacao.ts';
 import { NA_FILA } from '../servicos/estoque.ts';
 import { mudancas } from '../servicos/mudancas.ts';
@@ -61,6 +62,7 @@ export function rotasGestao({ bd, rota, ia }: Rotas) {
     if (s === 'boletos') {
       v.token ||= lerConfig(bd).boletos.token;
       if (v.provedor === 'asaas' && !v.token) throw new Erro('Informe a chave de API do Asaas.');
+      if (v.provedor === 'asaas') conferirAmbiente(v);
       // Boleto já registrado vive na conta em que nasceu: trocar de conta o deixaria sem acompanhamento.
       const antes = lerConfig(bd).boletos;
       const vivos = bd.valor(`SELECT COUNT(*) FROM boletos WHERE provedor = ? AND ambiente = ? AND provedor <> 'simulado' AND status IN ('pendente','registrado','cancelando')`, antes.provedor, antes.ambiente);
