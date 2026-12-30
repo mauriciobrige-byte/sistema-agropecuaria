@@ -179,7 +179,7 @@ export function rotasVendas({ bd, rota, fiscal, boletos }: Rotas) {
     const { vendas: _v, ...espera } = caixa.semCaixa(bd);
     return { aberto: null, vende_sem: !outro, espera: c.pode('caixa.operar') && caixa.recebeSemCaixa(c) && espera.n ? espera : null };
   });
-  rota('POST', '/caixa/abrir', 'caixa.operar', ({ c, corpo }) => ({ id: caixa.abrir(c, corpo.valor) }), z.object({ valor: pos }));
+  rota('POST', '/caixa/abrir', 'caixa.operar', ({ c, corpo }) => ({ id: caixa.abrir(c, corpo.valor, corpo.troco) }), z.object({ valor: pos, troco: pos.default(0) }));
   rota('POST', '/caixa/movimento', 'caixa.sangria', ({ c, corpo }) => caixa.movimentar(c, corpo.tipo, corpo.valor, corpo.obs), z.object({ tipo: z.enum(['sangria', 'suprimento']), valor: int.min(1), obs: curto.min(4, 'diga o motivo') }));
   rota('POST', '/caixa/fechar', 'caixa.operar', ({ c, corpo }) => { const r = cego(c, fechamento.fechar(c, corpo.contagem, corpo.obs)); pedirCopia(); return r; }, z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));
   rota('POST', '/caixa/conferir', 'caixa.operar', ({ c, corpo }) => fechamento.conferir(c, corpo.contagem, corpo.obs), z.object({ contagem: z.record(z.string(), pos), obs: texto.default('') }));

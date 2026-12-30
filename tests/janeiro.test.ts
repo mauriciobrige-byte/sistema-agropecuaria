@@ -795,3 +795,19 @@ test('desativar pelas telas de alterar: grava junto, fica na auditoria, exige pe
   assert.equal((await a.chamar('PUT', `/produtos/${p}`, { ...base, ativo: 1 }, d)).status, 200);
   assert.deepEqual([l.p(p).ativo, conta('produto.reativado')], [1, 1]);
 });
+
+test('abrir o caixa com troco: suprimento registrado, separado do que já estava na gaveta', async () => {
+  const l = loja();
+  l.bd.exec("UPDATE caixas SET fechado_em = aberto_em"); // a loja de teste já nasce com o caixa do dono aberto
+  const a = await api(l.bd), ana = await a.entrar(usuario(l.bd, 'Ana', 'Caixa').codigo);
+  const abre = (x: object) => a.chamar('POST', '/caixa/abrir', x, ana);
+  assert.notEqual((await abre({ valor: 0, troco: -1 })).status, 200);
+  assert.equal(l.bd.valor('SELECT COUNT(*) FROM caixas WHERE fechado_em IS NULL'), 0);
+  const id = (await abre({ valor: 2_000, troco: 15_000 })).j.id;
+  assert.deepEqual({ ...l.bd.um('SELECT tipo, forma, valor, obs FROM caixa_movimentos WHERE caixa_id = ?', id)! }, { tipo: 'suprimento', forma: 'dinheiro', valor: 15_000, obs: 'Troco' });
+  assert.equal(l.bd.valor('SELECT abertura FROM caixas WHERE id = ?', id), 2_000);
+  assert.equal((await a.chamar('POST', '/caixa/fechar', { contagem: { dinheiro: 17_000 } }, ana)).status, 200);
+  assert.equal(l.bd.valor('SELECT diferenca FROM caixas WHERE id = ?', id), 0); // não conta em dobro
+  const sem = (await abre({ valor: 5_000 })).j.id; // sem troco, nenhum lançamento
+  assert.equal(l.bd.valor('SELECT COUNT(*) FROM caixa_movimentos WHERE caixa_id = ?', sem), 0);
+});

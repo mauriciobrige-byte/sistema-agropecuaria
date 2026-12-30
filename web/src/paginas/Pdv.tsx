@@ -538,9 +538,22 @@ function Mais({ c, trava, aoFechar, aoSalvar }: { c: Carrinho; trava: boolean; a
 
 export function AbrirCaixa({ aoFechar, aoAbrir }: { aoFechar: () => void; aoAbrir: () => void }) {
   const espera = useDados<any>('/caixa').data?.espera;
-  const [v, setV] = useState<number | null>(0);
+  const [v, setV] = useState<number | null>(null);
+  const [troco, setTroco] = useState<number | null>(null);
+  const [quer, setQuer] = useState<'' | 'sim' | 'nao'>('');
   const [indo, setIndo] = useState(false);
-  return <JanelaForm titulo="Abrir o caixa" botao="Abrir caixa" gravando={indo} aoFechar={aoFechar} aoGravar={async () => { setIndo(true); try { await api('POST', '/caixa/abrir', { valor: v ?? 0 }); avisar('Caixa aberto. Boas vendas!'); aoAbrir(); } catch (e) { avisarErro(e); } finally { setIndo(false); } }}><div className="pilha"><Campo rotulo="Dinheiro para troco na gaveta"><Numero valor={v} aoMudar={setV} className="grande" autoFocus /></Campo>{espera && <Faixa tipo="alerta">{espera.n === 1 ? '1 venda feita' : `${espera.n} vendas feitas`} sem caixa aberto {espera.n === 1 ? 'entra' : 'entram'} neste caixa: {espera.formas.map((f: any) => `${nomeForma(f.forma)} ${reais(f.valor)}`).join(', ')}.{espera.dinheiro > 0 && ` Não some os ${reais(espera.dinheiro)} em dinheiro no troco.`}</Faixa>}</div></JanelaForm>;
+  const poe = quer === 'sim' ? troco ?? 0 : 0;
+  const abrir = async () => {
+    if (!quer) return avisarErro('Responda se quer colocar troco no caixa.');
+    if (quer === 'sim' && !poe) return avisarErro('Informe quanto vai colocar de troco.');
+    setIndo(true);
+    try { await api('POST', '/caixa/abrir', { valor: v ?? 0, troco: poe }); avisar(poe ? `Caixa aberto, com ${reais(poe)} de troco lançado como suprimento.` : 'Caixa aberto. Boas vendas!'); aoAbrir(); } catch (e) { avisarErro(e); } finally { setIndo(false); }
+  };
+  return <JanelaForm titulo="Abrir o caixa" botao="Abrir caixa" gravando={indo} aoFechar={aoFechar} aoGravar={() => void abrir()}><div className="pilha">
+    <div className="pilha" style={{ gap: 8 }} role="group" aria-label="Suprimento de troco"><b>Quer fazer um suprimento do caixa com troco?</b><div><Segmento valor={quer} aoMudar={setQuer} opcoes={[['sim', 'Sim, colocar troco'], ['nao', 'Não']]} /></div></div>
+    {quer === 'sim' && <Campo rotulo="Quanto vai colocar de troco" dica="Fica registrado como suprimento, com o motivo “Troco”."><Numero valor={troco} aoMudar={setTroco} className="grande" autoFocus /></Campo>}
+    <Campo rotulo="Dinheiro que já estava na gaveta" dica={quer === 'sim' ? 'Sem contar o troco de agora. Se não tinha nada, deixe em branco.' : 'Se não tinha nada, deixe em branco.'}><Numero valor={v} aoMudar={setV} /></Campo>
+    <p>O caixa começa com <b className="num">{reais((v ?? 0) + poe)}</b> em dinheiro.</p>{espera && <Faixa tipo="alerta">{espera.n === 1 ? '1 venda feita' : `${espera.n} vendas feitas`} sem caixa aberto {espera.n === 1 ? 'entra' : 'entram'} neste caixa: {espera.formas.map((f: any) => `${nomeForma(f.forma)} ${reais(f.valor)}`).join(', ')}.{espera.dinheiro > 0 && ` Não some os ${reais(espera.dinheiro)} em dinheiro nesses valores.`}</Faixa>}</div></JanelaForm>;
 }
 
 function FormReceita({ itens, valores, cliente, aoFechar, aoSalvar }: { itens: Item[]; valores: Record<string, any>; cliente: Cli | null; aoFechar: () => void; aoSalvar: (r: Record<string, any>) => void }) {

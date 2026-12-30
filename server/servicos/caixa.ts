@@ -35,14 +35,19 @@ function adotar(c: Contexto, caixa_id: number) {
   return vendas.length;
 }
 
-export function abrir(c: Contexto, valor: number) {
+/** `valor` já estava na gaveta. `troco` é colocado agora e fica registrado como suprimento. */
+export function abrir(c: Contexto, valor: number, troco = 0) {
   c.exigir('caixa.operar');
-  if (valor < 0) throw new Erro('O fundo de troco não pode ser negativo.');
+  if (valor < 0 || troco < 0) throw new Erro('O valor não pode ser negativo.');
   return c.bd.transacao(() => {
     const ja = c.bd.um('SELECT x.aberto_em, x.usuario_id, u.nome FROM caixas x JOIN usuarios u ON u.id = x.usuario_id WHERE x.fechado_em IS NULL ORDER BY x.usuario_id = ? DESC LIMIT 1', c.dono_caixa);
     if (ja) throw new Erro(ja.usuario_id === c.dono_caixa ? 'Este caixa já está aberto.' : `O caixa já foi aberto por ${ja.nome}, em ${dataHoraBr(ja.aberto_em)}. Só pode haver um caixa aberto por vez.`, 409, 'CAIXA_ABERTO');
     const id = c.bd.inserir('caixas', { usuario_id: c.dono_caixa, aberto_em: agora(), abertura: valor });
     const vendas = recebeSemCaixa(c) ? adotar(c, id) : 0;
+    if (troco) {
+      lancar(c, id, 'suprimento', 'dinheiro', troco, { obs: 'Troco' });
+      c.auditar('caixa.suprimento', 'caixa', id, { valor: troco, obs: 'Troco' });
+    }
     c.auditar('caixa.abertura', 'caixa', id, { valor, ...(vendas ? { vendas_sem_caixa: vendas } : {}) });
     return id;
   });
