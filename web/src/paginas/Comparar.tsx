@@ -1,11 +1,12 @@
 import { ArrowLeft, Download, Printer } from 'lucide-react';
-import { useState } from 'react';
-import { Link } from 'react-router';
+import { type ReactNode, useState } from 'react';
+import { Link, useSearchParams } from 'react-router';
 import { dataBr, dataHoraBr, pct, reais } from '../../../shared/numeros.ts';
 import { Campo, Cartao, Estado, hojeIso, JanelaForm, Lista, Numero, Pagina, type Per, Periodo, periodoPadrao, Segmento, Texto, useDados, useGravar, Vazio } from '../componentes/base.tsx';
 import { Colunas } from '../componentes/graficos-comparar.tsx';
 import { baixarArquivo, consulta, paraCsv } from '../lib/api.ts';
 import { usePode } from '../lib/sessao.tsx';
+import { Acerto } from './Acerto.tsx';
 
 const MES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -16,8 +17,8 @@ const de = (m: Pick<M, 'n' | 'total' | 'lucro'> | undefined | null, k: Medida): 
 /** Variação em centésimos de %. Sem base para comparar, não há percentual. */
 const varia = (a: number | null, b: number | null) => (a === null || !b || b < 0 ? null : Math.round(((a - b) / b) * 10_000));
 const Var = ({ v }: { v: number | null }) => (v === null ? <span className="fraco">–</span> : <span className={`num forte ${v >= 0 ? 'bom' : 'ruim'}`}>{v >= 0 ? '▲ +' : '▼ −'}{pct(Math.round(Math.abs(v) / 10) * 10)}</span>);
-const Acoes = ({ aoBaixar }: { aoBaixar: () => void }) => <span className="linha nao-imprime"><button className="bt" onClick={() => window.print()}><Printer size={16} />Imprimir</button><button className="bt" onClick={aoBaixar}><Download size={16} />Abrir no Excel</button></span>;
-const planilha = (v: number | null | undefined) => (v === null || v === undefined ? '' : (v / 100).toFixed(2).replace('.', ','));
+export const Acoes = ({ aoBaixar }: { aoBaixar: () => void }) => <span className="linha nao-imprime"><button className="bt" onClick={() => window.print()}><Printer size={16} />Imprimir</button><button className="bt" onClick={aoBaixar}><Download size={16} />Abrir no Excel</button></span>;
+export const planilha = (v: number | null | undefined) => (v === null || v === undefined ? '' : (v / 100).toFixed(2).replace('.', ','));
 
 export function Comparar() {
   const [visao, setVisao] = useState<'mes' | 'ano'>('mes');
@@ -115,16 +116,23 @@ function Metas() {
 export const PaginaMetas = () => <Pagina titulo="Metas da equipe" acoes={<Link className="bt" to="/relatorio-individual">Voltar</Link>}><Metas /></Pagina>;
 /** Só para quem paga. O funcionário não vê o valor, nem o dele. */
 export function Comissoes() {
+  const [ps, setPs] = useSearchParams();
   const [p, setP] = useState<Per>(periodoPadrao('mes'));
+  const por = ps.get('por') === 'venda' ? 'venda' : 'recebimento';
+  const troca = <Segmento valor={por} aoMudar={(v) => setPs(v === 'venda' ? { por: 'venda' } : {}, { replace: true })} opcoes={[['recebimento', 'Acerto: só o que foi recebido'], ['venda', 'Pela data da venda']]} />;
+  return por === 'venda' ? <PorVenda p={p} setP={setP} troca={troca} /> : <Acerto p={p} setP={setP} troca={troca} />;
+}
+function PorVenda({ p, setP, troca }: { p: Per; setP: (p: Per) => void; troca: ReactNode }) {
   const q = useDados<{ linhas: any[] }>(`/comissoes${consulta(p)}`);
   const [ver, setVer] = useState<number | null>(null);
   const d = q.data;
   const s = (k: string) => (d?.linhas ?? []).reduce((a, x) => a + x[k], 0);
   return (
-    <Pagina titulo="Comissões" sub={`De ${dataBr(p.de)} a ${dataBr(p.ate)}`} acoes={!ver && d && d.linhas.length > 0 && <Acoes aoBaixar={() => baixarArquivo(`comissoes-${p.de}-${p.ate}.csv`, paraCsv([['Vendedor', 'Vendas', 'Total vendido', 'A receber dos clientes', 'Comissão média (%)', 'Comissão'], ...d.linhas.map((x) => [x.nome, x.n, planilha(x.total), planilha(x.em_aberto), planilha(x.pct), planilha(x.comissao)])]))} />}>
+    <Pagina titulo="Comissões pela data da venda" sub={`De ${dataBr(p.de)} a ${dataBr(p.ate)}`} acoes={!ver && d && d.linhas.length > 0 && <Acoes aoBaixar={() => baixarArquivo(`comissoes-${p.de}-${p.ate}.csv`, paraCsv([['Vendedor', 'Vendas', 'Total vendido', 'A receber dos clientes', 'Comissão média (%)', 'Comissão'], ...d.linhas.map((x) => [x.nome, x.n, planilha(x.total), planilha(x.em_aberto), planilha(x.pct), planilha(x.comissao)])]))} />}>
+      <div className="nao-imprime">{troca}</div>
       <div className="nao-imprime linha">{ver && <button className="bt" onClick={() => setVer(null)}><ArrowLeft size={16} />Todos</button>}<Periodo valor={p} aoMudar={setP} /></div>
-      <Estado q={q}>{d && (ver ? <Detalhe id={ver} p={p} /> : <section className="cartao rolagem">{d.linhas.length ? <table><thead><tr><th>Vendedor</th><th className="dir">Vendas</th><th className="dir">Total vendido</th><th className="dir">A receber dos clientes</th><th className="dir">Comissão</th><th className="dir">A pagar</th></tr></thead><tbody>{d.linhas.map((x) => <tr key={x.id} className="toca" onClick={() => setVer(x.id)}><td><button className="bt leve p" style={{ margin: '-4px -10px', color: 'var(--verde)' }} onClick={(e) => { e.stopPropagation(); setVer(x.id); }}>{x.nome}</button></td><td className="dir num">{x.n}</td><td className="dir num">{reais(x.total)}</td><td className="dir num">{x.em_aberto ? reais(x.em_aberto) : ''}</td><td className="dir num">{pct(Math.round(x.pct / 10) * 10)}</td><td className="dir num forte">{reais(x.comissao)}</td></tr>)}</tbody><tfoot><tr><td>Total</td><td className="dir num">{s('n')}</td><td className="dir num">{reais(s('total'))}</td><td className="dir num">{reais(s('em_aberto'))}</td><td /><td className="dir num">{reais(s('comissao'))}</td></tr></tfoot></table> : <Vazio>Nenhuma venda neste período.</Vazio>}</section>)}</Estado>
-      <p className="fraco mini">Conta sobre o total da venda, sem frete e sem o que foi devolvido. O percentual é o que a pessoa tinha no dia da venda: mudar em Usuários só vale para as próximas. A coluna “A receber” mostra quanto dessas vendas o cliente ainda não pagou.</p>
+      <Estado q={q}>{d && (ver ? <Detalhe id={ver} p={p} /> : <section className="cartao rolagem">{d.linhas.length ? <table><thead><tr><th>Vendedor</th><th className="dir">Vendas</th><th className="dir">Total vendido</th><th className="dir">A receber dos clientes</th><th className="dir">Comissão</th><th className="dir">Valor</th></tr></thead><tbody>{d.linhas.map((x) => <tr key={x.id} className="toca" onClick={() => setVer(x.id)}><td><button className="bt leve p" style={{ margin: '-4px -10px', color: 'var(--verde)' }} onClick={(e) => { e.stopPropagation(); setVer(x.id); }}>{x.nome}</button></td><td className="dir num">{x.n}</td><td className="dir num">{reais(x.total)}</td><td className="dir num">{x.em_aberto ? reais(x.em_aberto) : ''}</td><td className="dir num">{pct(Math.round(x.pct / 10) * 10)}</td><td className="dir num forte">{reais(x.comissao)}</td></tr>)}</tbody><tfoot><tr><td>Total</td><td className="dir num">{s('n')}</td><td className="dir num">{reais(s('total'))}</td><td className="dir num">{reais(s('em_aberto'))}</td><td /><td className="dir num">{reais(s('comissao'))}</td></tr></tfoot></table> : <Vazio>Nenhuma venda neste período.</Vazio>}</section>)}</Estado>
+      <p className="fraco mini">Aqui a venda conta no dia em que foi feita, mesmo sem o cliente ter pago. Para pagar os funcionários, use o Acerto. Conta sobre o total da venda, sem frete e sem o que foi devolvido. O percentual é o que a pessoa tinha no dia da venda: mudar em Usuários só vale para as próximas. A coluna “A receber” mostra quanto dessas vendas o cliente ainda não pagou.</p>
     </Pagina>
   );
 }

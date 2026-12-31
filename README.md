@@ -83,6 +83,8 @@ Para vender no computador que está no acesso de outra pessoa, digite seu códig
 
 A comissão de cada pessoa é definida em **Usuários**. O valor a pagar fica em **Relatórios > Comissões**, só para quem tem a permissão de relatórios: o funcionário não vê, nem o dele. Mudar o percentual vale só para as próximas vendas.
 
+**Acerto com os funcionários:** em **Relatórios > Comissões e acerto**, a comissão conta só sobre o que os clientes já pagaram, no mês do pagamento. Venda de 31/12 paga em fevereiro entra só em fevereiro; paga em três parcelas, entra um pouco em cada mês. À vista, Pix e cartão contam no dia da venda. Juros e frete não contam. Devolução, cancelamento e pagamento desfeito descontam no mês em que acontecem, para o acerto já pago não mudar. Pagamento de um mês anterior que só foi lançado depois aparece em separado, para conferir. A aba **Pela data da venda** mostra a conta antiga, só para comparar.
+
 **Desconto:** cada pessoa dá desconto até o próprio limite, definido no perfil ou em **Usuários**. Baixar o preço do item na venda conta no mesmo limite. Acima dele, só com o código e a senha do acesso master (Administrador); nenhum outro perfil libera. Um orçamento já liberado fecha sem nova liberação enquanto estiver na validade e não mudar. A mesma regra vale para desconto ao dar baixa em contas a receber.
 
 **Trava de desconto:** no produto, marque **Travar o desconto deste produto** e informe a porcentagem máxima (zero: não entra em desconto) e, se quiser, o preço mínimo. O desconto da venda é dividido só entre os produtos que aceitam. A trava geral da loja fica em **Configurações > Vendas e Pix > Desconto máximo da loja**. Acima da trava aparece "Desconto acima do permitido", e só o administrador libera.

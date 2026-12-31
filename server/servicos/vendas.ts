@@ -483,6 +483,9 @@ export function trocarPagamento(c: Contexto, d: TrocaPagamento) {
       if (ehPrazo(p.forma)) criarParcelas(c, cliente_id!, v.id, p);
     }
     if (prazo) boletosDaVenda(c, v.id);
+    // Para o acerto com os funcionários: a parte à vista passa a contar, ou deixa de contar, no dia da troca.
+    const aVista = (l: { forma: string; valor: number }[]) => l.reduce((s, p) => s + (ehPrazo(p.forma) ? 0 : p.valor), 0), diferenca = aVista(pags) - aVista(antes as any);
+    if (diferenca) c.bd.inserir('venda_trocas', { venda_id: v.id, quando: agora(), diferenca });
     const texto = (l: { forma: string; valor: number }[]) => l.map((p) => `${nomeForma(p.forma)} ${reais(p.valor)}`).join(' e ');
     const de = texto(antes as any), para = texto(pags);
     c.bd.inserir('trilha', { quando: agora(), area: 'caixa', acao: 'venda.pagamento', caixa_id: cx?.id ?? null, ref_tipo: 'venda', ref_id: v.id, texto: `De ${de} para ${para}. ${d.motivo.trim()}`, usuario_id: c.usuario.id, autorizador_id: c.autorizador?.id });

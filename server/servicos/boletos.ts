@@ -294,7 +294,7 @@ export class Boletos {
       if (b.status !== 'pago' || !b.manual_em || b.confirmado_em) throw new Erro('Só dá para desfazer uma baixa feita à mão que o Asaas ainda não confirmou.');
       const x = this.baixaDe(b);
       if (!x) throw new Erro('Não achei a baixa deste boleto.');
-      this.bd.atualizar('baixas', x.id, { estornada: 1 });
+      this.bd.atualizar('baixas', x.id, { estornada: 1, estornada_em: agora() });
       this.bd.exec(`UPDATE titulos SET pago = pago - ?, status = 'aberto' WHERE id = ?`, x.principal + x.desconto, b.titulo_id);
       this.bd.atualizar('boletos', id, { status: 'registrado', pago_em: null, valor_pago: null, manual_em: null, manual_por: null, mensagem: null });
       c.auditar('boleto.manual_desfeita', 'boleto', id, { valor: b.valor_pago });

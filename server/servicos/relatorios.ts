@@ -97,7 +97,7 @@ export const RELATORIOS: Record<string, Relatorio> = {
     colunas: [col('nome', 'Categoria'), col('total', 'Total', 'dinheiro'), ...lucro],
     dados: (bd, de, ate) => comMargem(bd.todos(`SELECT COALESCE(c.nome,'Sem categoria') AS nome, SUM(${LIQ}) AS total, SUM(${CUS}) AS custo FROM venda_itens i JOIN vendas v ON v.id=i.venda_id JOIN produtos p ON p.id=i.produto_id LEFT JOIN categorias c ON c.id=p.categoria_id WHERE ${V} GROUP BY c.id ORDER BY total DESC`, de, fim(ate))) },
   comissoes: { nome: 'Vendas por vendedor', descricao: 'Total, descontos dados e comissão de cada pessoa', grupo: 'Vendas', periodo: true,
-    colunas: [col('nome', 'Vendedor'), col('n', 'Vendas', 'numero', { soma: true }), col('desconto', 'Descontos dados', 'dinheiro'), col('total', 'Total vendido', 'dinheiro'), col('pct', 'Comissão', 'pct'), col('comissao', 'Comissão a pagar', 'dinheiro')],
+    colunas: [col('nome', 'Vendedor'), col('n', 'Vendas', 'numero', { soma: true }), col('desconto', 'Descontos dados', 'dinheiro'), col('total', 'Total vendido', 'dinheiro'), col('pct', 'Comissão', 'pct'), col('comissao', 'Comissão pela data da venda', 'dinheiro')],
     dados: (bd, de, ate) => porVendedor(bd, de, ate) },
   formas: { nome: 'Formas de pagamento', descricao: 'Quanto foi vendido em dinheiro, Pix, cartão, boleto e carteira', grupo: 'Vendas', periodo: true,
     colunas: [col('forma', 'Forma'), col('n', 'Pagamentos', 'numero', { soma: true }), col('total', 'Total', 'dinheiro')],

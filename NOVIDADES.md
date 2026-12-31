@@ -2,6 +2,11 @@
 
 Cada versão tem um título com o número e uma linha por mudança, em português simples: é o que aparece na tela de atualização da loja.
 
+## 1.3.0
+- Relatórios > Comissões e acerto: acerto com os funcionários só pelas vendas realmente recebidas. A comissão cai no mês em que o cliente pagou.
+- Conta paga em partes gera comissão em partes. Devolução e cancelamento descontam no mês em que acontecem.
+- O acerto de cada pessoa pode ser impresso, com lugar para assinar, e mostra a comissão que ainda depende de o cliente pagar.
+
 ## 1.2.0
 - Boletos: botão Testar chave em Configurações > Boletos. Mostra se o Asaas aceita a chave, sem criar cobrança.
 - O sistema avisa se a chave é de Produção e o ambiente está em Teste, ou o contrário.

@@ -321,3 +321,7 @@ body:has(.veu) .flutua .espera { display: none; }
 
 .caixinha { width: 22px; height: 22px; accent-color: var(--verde); cursor: pointer; vertical-align: middle; } .caixinha:disabled { cursor: default; }
 tr.ja-pedido td { background: var(--verde-claro); }
+.so-imprime { display: none; } @media print { .so-imprime { display: block; } }
+.assina { margin-top: 24px; break-inside: avoid; } .assina div { display: grid; grid-template-columns: 2fr 2fr 1fr; gap: 28px; margin-top: 52px; } .assina span { border-top: 1px solid #333; padding-top: 5px; text-align: center; }
+@media print { .acerto td { padding-block: 4px !important; } }
+@media print { .acerto { display: block; } .acerto > * { margin-bottom: 14px; } }

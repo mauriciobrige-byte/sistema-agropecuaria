@@ -13,6 +13,7 @@ import { baixar } from '../servicos/fiado.ts';
 import { conferirCodigo } from '../servicos/compras.ts';
 import { exportar, importarContas } from '../servicos/dados.ts';
 import { definirMeta, metas } from '../servicos/metas.ts';
+import { acerto, acertoDe } from '../servicos/acerto.ts';
 import { comissoes, comissoesDe, compararVendas, fluxo, gerar, livroCaixa, painel, RELATORIOS, resultado } from '../servicos/relatorios.ts';
 import { curto, data, int, periodo, pos, texto } from './comum.ts';
 
@@ -139,7 +140,7 @@ export function rotasFinanceiro({ bd, rota, boletos }: Rotas) {
     if (!b) throw new Erro('Esta conta não tem pagamento para estornar.');
     if (bd.um(`SELECT 1 FROM boletos WHERE titulo_id = ? AND status = 'pago'`, id)) throw new Erro('Esta conta foi paga por boleto. Se a baixa foi feita à mão, desfaça em Boletos.');
     if (b.recebimento_id || b.caixa_id || b.forma === 'devolucao') throw new Erro('Este pagamento passou pelo caixa ou por uma devolução e não pode ser estornado aqui.');
-    bd.atualizar('baixas', b.id, { estornada: 1 });
+    bd.atualizar('baixas', b.id, { estornada: 1, estornada_em: agora() });
     bd.exec(`UPDATE titulos SET pago = pago - ?, status = 'aberto' WHERE id = ?`, b.principal + b.desconto, id);
     c.auditar('conta.estorno', 'titulo', id, { valor: b.principal });
   }));
@@ -160,6 +161,9 @@ export function rotasFinanceiro({ bd, rota, boletos }: Rotas) {
   rota('GET', '/como-vai', 'financeiro.ver', ({ c, q }) => { const h = hoje().slice(0, 7), m = q.mes ?? h; return saude(c, /^\d{4}-(0[1-9]|1[0-2])$/.test(m) && m <= h ? m : h); });
   rota('GET', '/abc', 'relatorios.ver', ({ c, q }) => { const p = periodo(q); return curvaAbc(c, { ...p, por: z.enum(Object.keys(CRITERIOS) as [Criterio, ...Criterio[]]).catch('faturamento').parse(q.por), categoria_id: Number(q.categoria) || null }); });
   rota('GET', '/relatorios/comparar', 'relatorios.ver', ({ c, q }) => compararVendas(c, { vendedor_id: Number(q.vendedor) || null, categoria_id: Number(q.categoria) || null }));
+  /** Só o que foi recebido, no mês em que o cliente pagou. */
+  rota('GET', '/acerto', 'relatorios.ver', ({ c, q }) => { const p = periodo(q); return acerto(c, p.de, p.ate); });
+  rota('GET', '/acerto/:id', 'relatorios.ver', ({ c, id, q }) => { const p = periodo(q); return acertoDe(c, id, p.de, p.ate); });
   /** O valor da comissão é só para quem paga: o funcionário não vê, nem o dele. */
   rota('GET', '/comissoes', 'relatorios.ver', ({ c, q }) => { const p = periodo(q); return comissoes(c, p.de, p.ate); });
   rota('GET', '/comissoes/:id', 'relatorios.ver', ({ c, id, q }) => { const p = periodo(q); return comissoesDe(c, id, p.de, p.ate); });
